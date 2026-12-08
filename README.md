@@ -30,6 +30,19 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   shortcut it turns grey and a tap shows the app's reason; if the app deletes it, or is
   uninstalled, it disappears. Shortcuts don't get notification dots. Only the default home
   app is offered these requests.
+- **Widgets**: long-press the home background → *Widgets* lists every app's widgets
+  (personal and work, never private space) with previews and sizes. Tap one to add it to
+  the first home area it fits (a new page if none has room). The first time, Android asks
+  whether Hearth may add widgets; widgets that need setting up open their setup screen,
+  and backing out adds nothing. Apps can also ask to pin a widget (e.g. from their own
+  settings); Hearth confirms with the same sheet as shortcuts. Widgets respond to taps and
+  scrolling as usual (a vertical swipe on a widget's list scrolls it rather than opening
+  the drawer); long-press one for *Resize* (drag the handles; sizes snap to cells
+  within the widget's own limits), *Widget settings* (if it has them) and *Remove*, or
+  long-press and move to drag it to another spot or page, or to *Remove* at the top.
+  Dropping an icon on a widget puts it in the nearest free cell; a widget dropped on icons
+  goes to the nearest area with room. If the grid gets smaller, a widget that no longer
+  fits shrinks (not below its minimum size) or moves to a page with room.
 - **Unavailable items** stay in their cell as a greyed placeholder instead of leaving a gap
   that can't be used: apps and shortcuts of paused work apps (tap to unpause), apps that are
   disabled or mid-update, and items Hearth can't show (a profile that isn't available, a
@@ -170,7 +183,8 @@ to `main` and on pull requests.
 
 ## Roadmap ideas
 
-- Widgets (`AppWidgetHost`), including widgets other apps ask to pin.
+- Widgets: drag one from the picker to a chosen spot; reflow icons out of a widget's way
+  instead of looking for the nearest free area (as Pixel does); live resizing.
 - Pinned shortcuts: drag one from the confirmation sheet straight to a chosen cell, as Pixel
   does, and badge shortcut icons with their app's icon.
 - More At a Glance items: tomorrow morning's alarm, a running timer, Do Not Disturb.

@@ -54,12 +54,16 @@ class UnresolvedItemsTest {
     }
 
     @Test
-    fun `an item moved onto a multi-cell item is refused, onto a one-cell one it swaps`() {
+    fun `an item moved onto a multi-cell item goes beside it, onto a one-cell one it swaps`() {
         val big = PlacedItem<StoredItem>(opaque(spanX = 2, spanY = 2), home(0, 0))
         val small = PlacedItem<StoredItem>(opaque(), home(3, 3))
         val a = PlacedItem<StoredItem>(app("a"), home(3, 0))
         val ws = Workspace(listOf(big, small, a))
-        assertNull(ws.drop(a.key, from = a.pos, to = home(1, 1), size))
+        // The nearest free cell to (1,1): (2,1) and (1,2) are one away; the upper row wins.
+        assertEquals(
+            mapOf(home(0, 0) to big.key, home(3, 3) to small.key, home(2, 1) to a.key),
+            ws.drop(a.key, from = a.pos, to = home(1, 1), size)!!.layout(),
+        )
         assertEquals(
             mapOf(home(0, 0) to big.key, home(3, 0) to small.key, home(3, 3) to a.key),
             ws.drop(a.key, from = a.pos, to = home(3, 3), size)!!.layout(),

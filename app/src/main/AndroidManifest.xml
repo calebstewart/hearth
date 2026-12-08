@@ -27,6 +27,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Every app with widgets (providers are APPWIDGET_UPDATE receivers), for the
+             widget picker. -->
+        <intent>
+            <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent>
     </queries>
 
     <application
@@ -71,8 +76,8 @@
             </intent-filter>
         </activity>
 
-        <!-- Shortcuts other apps ask to pin to the home screen (LauncherApps.PinItemRequest).
-             Only the default home app receives these. -->
+        <!-- Shortcuts and widgets other apps ask to pin to the home screen
+             (LauncherApps.PinItemRequest). Only the default home app receives these. -->
         <activity
             android:name=".AddShortcutActivity"
             android:autoRemoveFromRecents="true"
@@ -82,6 +87,9 @@
             android:theme="@style/Theme.Launcher.Sheet">
             <intent-filter>
                 <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_APPWIDGET" />
             </intent-filter>
         </activity>
 

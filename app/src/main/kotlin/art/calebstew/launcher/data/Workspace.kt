@@ -7,42 +7,69 @@ enum class Container { Home, Dock }
 
 /**
  * A position in the workspace. [page] is the home page index; the dock is shared by all
- * pages, so dock positions always use page 0.
+ * pages, so dock positions always use page 0. For an item spanning several cells this is
+ * its top-left cell.
  */
 data class ItemPos(val container: Container, val x: Int, val y: Int = 0, val page: Int = 0)
 
-data class PlacedItem<K>(val key: K, val pos: ItemPos) {
-    /**
-     * Whether this item occupies [cell]: its own position, or for a [Spanned] key on a home
-     * page, any cell of the [Spanned.spanX] by [Spanned.spanY] block it anchors (top-left).
-     * In the dock every item takes one slot.
-     */
-    fun covers(cell: ItemPos): Boolean {
-        val span = key as? Spanned
-        if (span == null || pos.container != Container.Home) return pos == cell
-        if (cell.container != Container.Home || cell.page != pos.page) return false
-        // Long arithmetic: stored positions can be anywhere in Int range.
-        return cell.x.toLong() - pos.x in 0 until span.spanX && cell.y.toLong() - pos.y in 0 until span.spanY
-    }
+/** How many cells an item covers, across ([x]) and down ([y]). Apps and shortcuts are 1×1. */
+data class Span(val x: Int, val y: Int) {
+    override fun toString() = "${x}×$y"
 
-    /** Whether this item takes more than one cell. */
-    val isMultiCell: Boolean
-        get() = pos.container == Container.Home && (key as? Spanned)?.let { it.spanX > 1 || it.spanY > 1 } == true
+    companion object {
+        val ONE = Span(1, 1)
+    }
 }
 
 /**
- * A key that can cover more than one cell on a home page: [spanX] columns by [spanY] rows,
- * with its position as the top-left cell. Keys that aren't [Spanned] take one cell.
+ * A key that knows its own footprint: [spanX] columns by [spanY] rows. Used by entries this
+ * build can't read (`WorkspaceItem.Unresolved`, `StoredItem.Opaque`), whose span comes from
+ * the stored line; it is the default [PlacedItem.span] for such a key.
  */
 interface Spanned {
     val spanX: Int
     val spanY: Int
 }
 
+/** The span a key brings with it: its own for a [Spanned] key, otherwise one cell. */
+fun spanOf(key: Any?): Span =
+    (key as? Spanned)?.let { Span(it.spanX.coerceAtLeast(1), it.spanY.coerceAtLeast(1)) } ?: Span.ONE
+
+/**
+ * An item at [pos] (its top-left cell) covering [span] cells of a home page. In the dock
+ * every item takes one slot, whatever its span.
+ */
+data class PlacedItem<K>(val key: K, val pos: ItemPos, val span: Span = spanOf(key)) {
+    /** Cells actually taken: [span] on a home page, one slot in the dock. */
+    val footprint: Span get() = if (pos.container == Container.Home) span else Span.ONE
+
+    /** Whether this item takes more than one cell. */
+    val isMultiCell: Boolean get() = footprint != Span.ONE
+
+    /** Whether this item's rectangle includes the cell [cell]. */
+    fun covers(cell: ItemPos): Boolean = overlaps(cell, Span.ONE)
+
+    /** Whether this item's rectangle overlaps the [span] rectangle at [at]. */
+    fun overlaps(at: ItemPos, span: Span): Boolean {
+        if (pos.container != at.container || pos.page != at.page) return false
+        val own = footprint
+        // Long arithmetic: stored positions can be anywhere in Int range.
+        return pos.x.toLong() < at.x.toLong() + span.x && at.x.toLong() < pos.x.toLong() + own.x &&
+            pos.y.toLong() < at.y.toLong() + span.y && at.y.toLong() < pos.y.toLong() + own.y
+    }
+}
+
 data class GridSize(val homeColumns: Int, val homeRows: Int, val dockSlots: Int) {
-    fun contains(pos: ItemPos): Boolean = when (pos.container) {
-        Container.Home -> pos.page >= 0 && pos.x in 0 until homeColumns && pos.y in 0 until homeRows
-        Container.Dock -> pos.page == 0 && pos.x in 0 until dockSlots && pos.y == 0
+    fun contains(pos: ItemPos): Boolean = contains(pos, Span.ONE)
+
+    /**
+     * Whether the [span] rectangle with its top-left at [pos] lies inside the grid. The dock
+     * only takes single cells.
+     */
+    fun contains(pos: ItemPos, span: Span): Boolean = span.x >= 1 && span.y >= 1 && when (pos.container) {
+        Container.Home -> pos.page >= 0 && pos.x >= 0 && pos.y >= 0 &&
+            pos.x <= homeColumns - span.x && pos.y <= homeRows - span.y
+        Container.Dock -> span == Span.ONE && pos.page == 0 && pos.x in 0 until dockSlots && pos.y == 0
     }
 
     /** Every position in [container] (on home page [page]), in reading order. */
@@ -50,19 +77,24 @@ data class GridSize(val homeColumns: Int, val homeRows: Int, val dockSlots: Int)
         Container.Home -> (0 until homeRows).flatMap { y -> (0 until homeColumns).map { x -> ItemPos(container, x, y, page) } }
         Container.Dock -> (0 until dockSlots).map { ItemPos(container, it) }
     }
+
+    /** The largest span no bigger than [span] that fits on a home page. */
+    fun clamp(span: Span): Span = Span(span.x.coerceIn(1, homeColumns), span.y.coerceIn(1, homeRows))
 }
 
 /**
- * Immutable layout of the home pages and dock: one item per position (an item may cover
- * several cells, see [Spanned]). Generic in the key so the placement rules can be
- * unit-tested without Android types.
+ * Immutable layout of the home pages and dock. Generic in the key so the placement rules
+ * can be unit-tested without Android types.
+ *
+ * Items are rectangles: apps and shortcuts cover one cell, widgets several ([Span]). No two
+ * items overlap, and every operation here keeps it that way. The dock only takes 1×1 items.
  *
  * Home pages are numbered from 0. Operations here may leave a page empty;
  * [removeEmptyPages] tidies that up (the persisted layout always applies it).
  */
 data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
 
-    /** The item occupying [pos], whether placed there or covering it ([PlacedItem.covers]). */
+    /** The item covering [pos], if any (for a widget, any of its cells). */
     fun at(pos: ItemPos): PlacedItem<K>? = items.firstOrNull { it.covers(pos) }
 
     fun inContainer(container: Container): List<PlacedItem<K>> = items.filter { it.pos.container == container }
@@ -71,64 +103,97 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
     val pageCount: Int get() = (items.filter { it.pos.container == Container.Home }.maxOfOrNull { it.pos.page } ?: 0) + 1
 
     /**
-     * Drop [key] at [to].
+     * Whether a [span] item fits with its top-left at [pos]: inside the grid, and not
+     * overlapping any item other than [ignoring].
+     */
+    fun isFree(pos: ItemPos, span: Span, size: GridSize, ignoring: PlacedItem<K>? = null): Boolean =
+        size.contains(pos, span) && items.none { it !== ignoring && it.overlaps(pos, span) }
+
+    /**
+     * Drop [key] with its top-left cell at [to].
      *
-     * @param from where the item was dragged from, or null if it is new (from the drawer or a
-     *   suggestion).
+     * @param from where the item was dragged from (its top-left cell), or null if it is new
+     *   (from the drawer, a suggestion or the widget picker).
+     * @param span the item's size if it is new; a moved item keeps its own span.
      * @return the new layout, or null if there's nowhere to put it.
      *
-     * Rules, simplified from Pixel:
-     *  - empty target: the item moves (or is added) there. This includes a page past the
-     *    last one, which is how a new page gets created;
-     *  - occupied target, item came from another position: the two swap, unless the
-     *    occupant covers several cells and can't fit in one: then the drop is refused;
-     *  - occupied target, new item: it goes in the nearest empty position on the same page
-     *    (or in the dock).
+     * Rules, simplified from Pixel (which reflows other items out of the way instead):
+     *  - free target area: the item moves (or is added) there. This includes a page past the
+     *    last one, which is how a new page gets created. A moved item's own old area counts
+     *    as free, so a widget can shift by one cell;
+     *  - the area is taken by exactly one item of the same size at exactly that position,
+     *    and the item came from somewhere else: the two swap. For apps and shortcuts this is
+     *    the usual swap; two widgets of the same size swap too;
+     *  - otherwise (an icon dropped on a widget, a widget dropped on icons, a new item on an
+     *    occupied cell): the item goes to the nearest free area on the same page (or in the
+     *    dock), or the drop is rejected if there is none.
      */
-    fun drop(key: K, from: ItemPos?, to: ItemPos, size: GridSize): Workspace<K>? {
-        if (!size.contains(to)) return null
-        if (from == to) return this
-        val occupant = at(to)
-        val source = from?.let(::at)?.takeIf { it.key == key }
+    fun drop(key: K, from: ItemPos?, to: ItemPos, size: GridSize, span: Span = Span.ONE): Workspace<K>? {
+        val source = from?.let { f -> items.firstOrNull { it.pos == f && it.key == key } }
+        val itemSpan = source?.span ?: span
+        if (!size.contains(to, itemSpan)) return null
+        if (source != null && source.pos == to) return this
+        val others = items.filterNot { it === source }
+        val occupants = others.filter { it.overlaps(to, itemSpan) }
 
+        fun placeAt(pos: ItemPos) = Workspace(others + PlacedItem(key, pos, itemSpan))
+
+        val occupant = occupants.singleOrNull()
         return when {
-            occupant == null -> Workspace(items.filterNot { it === source } + PlacedItem(key, to))
-            source != null && occupant.isMultiCell -> null
-            source != null -> Workspace(
+            occupants.isEmpty() -> placeAt(to)
+            source != null && occupant != null && occupant.pos == to && occupant.span == itemSpan &&
+                size.contains(source.pos, occupant.span) -> Workspace(
                 items.map {
                     when {
-                        it === source -> PlacedItem(key, to)
-                        it === occupant -> PlacedItem(occupant.key, source.pos)
+                        it === source -> PlacedItem(key, to, itemSpan)
+                        it === occupant -> occupant.copy(pos = source.pos)
                         else -> it
                     }
                 },
             )
-            else -> nearestEmpty(to, size)?.let { Workspace(items + PlacedItem(key, it)) }
+            else -> nearestEmpty(to, size, itemSpan, ignoring = source)?.let(::placeAt)
         }
     }
 
     /**
-     * Add [key] to the first free position in [container] (reading order). For home, pages
-     * are tried in order, and a new page is added after the last if they are all full.
+     * Add [key] at the first free area for [span] in [container] (reading order of the
+     * top-left cell). For home, pages are tried in order, and a new page is added after the
+     * last if none has room. Null if [span] can't fit at all (bigger than a page, or not 1×1
+     * for the dock).
      */
-    fun add(key: K, container: Container, size: GridSize): Workspace<K>? {
+    fun add(key: K, container: Container, size: GridSize, span: Span = Span.ONE): Workspace<K>? =
+        firstFree(container, size, span)?.let { Workspace(items + PlacedItem(key, it, span)) }
+
+    /** Where [add] would put a [span] item, or null if it can't fit. */
+    fun firstFree(container: Container, size: GridSize, span: Span = Span.ONE, fromPage: Int = 0): ItemPos? {
         val candidates = when (container) {
             Container.Dock -> size.positions(Container.Dock).asSequence()
-            Container.Home -> (0..pageCount).asSequence().flatMap { size.positions(Container.Home, it) }
+            Container.Home -> (fromPage.coerceAtLeast(0)..maxOf(pageCount, fromPage)).asSequence()
+                .flatMap { size.positions(Container.Home, it) }
         }
-        return candidates.firstOrNull { at(it) == null }?.let { Workspace(items + PlacedItem(key, it)) }
+        return candidates.firstOrNull { isFree(it, span, size) }
     }
 
+    /**
+     * Move and/or resize the item whose top-left is [from] so it covers [span] at [to]
+     * (resizing from the left or top edge moves the top-left). Null if there is no item at
+     * [from], or the new area is outside the grid or overlaps another item.
+     */
+    fun resize(from: ItemPos, to: ItemPos, span: Span, size: GridSize): Workspace<K>? {
+        val item = items.firstOrNull { it.pos == from } ?: return null
+        if (to.container != from.container || to.page != from.page) return null
+        if (!isFree(to, span, size, ignoring = item)) return null
+        return Workspace(items.map { if (it === item) it.copy(pos = to, span = span) else it })
+    }
+
+    /** Remove the item whose top-left is [pos]. */
     fun remove(pos: ItemPos): Workspace<K> = Workspace(items.filterNot { it.pos == pos })
 
     fun removeAll(predicate: (K) -> Boolean): Workspace<K> = Workspace(items.filterNot { predicate(it.key) })
 
     /** The same layout with every key converted; items whose key converts to null are dropped. */
     fun <R> mapKeysNotNull(transform: (K) -> R?): Workspace<R> =
-        Workspace(items.mapNotNull { item -> transform(item.key)?.let { PlacedItem(it, item.pos) } })
-
-    /** Whether home page [page] has nothing on it. */
-    fun isPageEmpty(page: Int): Boolean = items.none { it.pos.container == Container.Home && it.pos.page == page }
+        Workspace(items.mapNotNull { item -> transform(item.key)?.let { PlacedItem(it, item.pos, item.span) } })
 
     /**
      * Remove empty home pages, moving later pages down to close the gaps. Page 0 always
@@ -155,48 +220,66 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
         items.filter { it.pos.container == Container.Home }.mapTo(sortedSetOf()) { it.pos.page }
 
     /**
-     * Adapt the layout to a new grid size. Items that still fit stay put. Items now out of
-     * bounds move to the free position nearest their old spot on the same page, clamped
-     * into the new grid, processed in page and reading order. Home items with no room left
-     * on their page go to the first free cell on any page (a new page if need be); dock
-     * items with no room are dropped.
-     *
-     * Only an item's top-left cell counts as in or out of bounds, and an item that moves is
-     * placed by that cell alone. That's enough while the only multi-cell items are ones
-     * this build can't read (kept where they are unless the grid shrinks past them).
+     * Adapt the layout to a new grid size. Items that still fit (inside the grid, not
+     * overlapping an earlier item) stay put. The rest are placed again, in page and reading
+     * order:
+     *  - an item keeps its span if that still fits on a page, otherwise it shrinks to fit,
+     *    though not below [minSpan] (a widget's smallest size; 1×1 for icons). A widget whose
+     *    smallest size is still bigger than a page is squeezed to the whole page rather than
+     *    lost;
+     *  - it goes to the free area nearest its old spot on the same page (clamped into the
+     *    new grid); failing that, a widget tries its smallest size there; failing that, the
+     *    first page from its own onwards with room for the first size (a new page if need be);
+     *  - dock items with no room are dropped.
      */
-    fun fitTo(size: GridSize): Workspace<K> {
-        val (inside, outside) = items.partition { size.contains(it.pos) }
+    fun fitTo(size: GridSize, minSpan: (PlacedItem<K>) -> Span = { Span.ONE }): Workspace<K> {
+        val kept = ArrayList<PlacedItem<K>>(items.size)
+        val outside = ArrayList<PlacedItem<K>>()
+        for (item in items) {
+            val fits = size.contains(item.pos, item.footprint) && kept.none { it.overlaps(item.pos, item.footprint) }
+            if (fits) kept += item else outside += item
+        }
         if (outside.isEmpty()) return this
-        var ws = Workspace(inside)
+        var ws = Workspace<K>(kept)
         outside
             .sortedWith(compareBy({ it.pos.container }, { it.pos.page }, { it.pos.y }, { it.pos.x }))
             .forEach { item ->
                 val pos = item.pos
-                val clamped = pos.copy(
-                    x = pos.x.coerceIn(0, maxX(pos.container, size)),
-                    y = pos.y.coerceIn(0, maxY(pos.container, size)),
-                    page = if (pos.container == Container.Home) pos.page.coerceAtLeast(0) else 0,
-                )
-                val placed = ws.nearestEmpty(clamped, size)?.let { Workspace(ws.items + PlacedItem(item.key, it)) }
-                    ?: if (pos.container == Container.Home) ws.add(item.key, Container.Home, size) else null
-                if (placed != null) ws = placed
+                if (pos.container == Container.Dock) {
+                    // One slot each in the dock; the item keeps its span for if it moves home.
+                    val slot = ws.nearestEmpty(pos.copy(page = 0).clampedInto(size, Span.ONE), size)
+                    if (slot != null) ws = Workspace(ws.items + item.copy(pos = slot))
+                    return@forEach
+                }
+                val min = minSpan(item).let { Span(minOf(it.x, item.span.x), minOf(it.y, item.span.y)) }
+                // As big as it was, as far as the grid allows, but not below its minimum…
+                val shrunk = Span(maxOf(minOf(item.span.x, size.homeColumns), min.x), maxOf(minOf(item.span.y, size.homeRows), min.y))
+                // …unless even the minimum is bigger than a page.
+                val spans = listOf(size.clamp(shrunk), size.clamp(min)).distinct()
+                val clamped = pos.copy(page = pos.page.coerceAtLeast(0))
+                val placed = spans.firstNotNullOfOrNull { span ->
+                    ws.nearestEmpty(clamped.clampedInto(size, span), size, span)?.let { PlacedItem(item.key, it, span) }
+                } ?: spans.firstNotNullOfOrNull { span ->
+                    ws.firstFree(Container.Home, size, span, fromPage = clamped.page)?.let { PlacedItem(item.key, it, span) }
+                }
+                // Always found: a new page has room for a span clamped to the grid.
+                if (placed != null) ws = Workspace(ws.items + placed)
             }
         return ws
     }
 
-    private fun maxX(container: Container, size: GridSize) =
-        if (container == Container.Home) size.homeColumns - 1 else size.dockSlots - 1
-
-    private fun maxY(container: Container, size: GridSize) =
-        if (container == Container.Home) size.homeRows - 1 else 0
+    private fun ItemPos.clampedInto(size: GridSize, span: Span): ItemPos = when (container) {
+        Container.Home -> copy(x = x.coerceIn(0, size.homeColumns - span.x), y = y.coerceIn(0, size.homeRows - span.y))
+        Container.Dock -> copy(x = x.coerceIn(0, size.dockSlots - 1), y = 0)
+    }
 
     /**
-     * Nearest free position to [target] within the same container, and for home the same
-     * page (Manhattan distance).
+     * Nearest top-left position to [target] where a [span] item fits, within the same
+     * container, and for home the same page (Manhattan distance between top-left cells).
+     * [ignoring] is treated as already gone (the item being moved).
      */
-    fun nearestEmpty(target: ItemPos, size: GridSize): ItemPos? =
+    fun nearestEmpty(target: ItemPos, size: GridSize, span: Span = Span.ONE, ignoring: PlacedItem<K>? = null): ItemPos? =
         size.positions(target.container, target.page)
-            .filter { at(it) == null }
+            .filter { isFree(it, span, size, ignoring) }
             .minWithOrNull(compareBy<ItemPos>({ abs(it.x - target.x) + abs(it.y - target.y) }, { it.y }, { it.x }))
 }
