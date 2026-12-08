@@ -95,6 +95,8 @@ private fun SettingsScreen(
     val drawerSuggestions by settings.drawerSuggestions.collectAsStateWithLifecycle()
     val swipeDown by settings.swipeDownForNotifications.collectAsStateWithLifecycle()
     val blocked by settings.blockedSuggestions.collectAsStateWithLifecycle()
+    // Large screens always rotate (see homeOrientation), so there's nothing to choose there.
+    val rotationOption = LocalConfiguration.current.smallestScreenWidthDp < ROTATING_SMALLEST_WIDTH_DP
 
     // Usage access is granted in system Settings; re-check whenever we come back.
     // The same goes for notification access (notification dots).
@@ -147,6 +149,17 @@ private fun SettingsScreen(
                     checked = swipeDown,
                     onChange = settings::setSwipeDownForNotifications,
                 )
+            }
+            if (rotationOption) {
+                item(key = "rotation") {
+                    val allowRotation by settings.allowRotation.collectAsStateWithLifecycle()
+                    SwitchItem(
+                        title = "Allow home screen rotation",
+                        summary = "When phone is rotated",
+                        checked = allowRotation,
+                        onChange = settings::setAllowRotation,
+                    )
+                }
             }
             item(key = "wallpaper") {
                 LinkItem("Wallpaper & style", onClick = actions::openWallpaperPicker)
