@@ -18,7 +18,9 @@ import androidx.lifecycle.lifecycleScope
 import art.calebstew.launcher.ui.HomeEvent
 import art.calebstew.launcher.ui.HomeScreen
 import art.calebstew.launcher.ui.LauncherTheme
+import art.calebstew.launcher.data.pendingOnCreate
 import art.calebstew.launcher.widgets.PendingWidget
+import art.calebstew.launcher.widgets.Widgets
 import art.calebstew.launcher.widgets.needsConfiguration
 import art.calebstew.launcher.widgets.sizeOptions
 import kotlinx.coroutines.channels.BufferOverflow
@@ -42,6 +44,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        // Before anything touches the view model: its start-up sweep must see a restored add.
+        resumePendingWidget(savedInstanceState)
         setContent {
             LauncherTheme {
                 HomeScreen(vm, events, onAddWidget = ::addWidget)
@@ -61,6 +65,34 @@ class MainActivity : ComponentActivity() {
     private fun applyOrientation() {
         val wanted = homeOrientation(vm.settings.allowRotation.value, resources.configuration.smallestScreenWidthDp)
         if (requestedOrientation != wanted) requestedOrientation = wanted
+    }
+
+    /**
+     * Carry on with a widget add from the picker that was waiting for the bind dialog or
+     * the widget's setup screen when this activity was recreated: kept in memory if the
+     * process survived, otherwise restored from [state] (the process was killed meanwhile;
+     * the result still arrives here). A fresh start means the activity that started an add
+     * is gone, and its result with it: that add is abandoned and its id freed.
+     */
+    private fun resumePendingWidget(state: Bundle?) {
+        val widgets = Widgets.get(this)
+        val next = pendingOnCreate(inMemory = widgets.pending, saved = widgets.restore(state), recreated = state != null)
+        widgets.pending = next.keep
+        next.abandon?.let {
+            Log.i(TAG, "abandoning the add of widget ${it.appWidgetId}")
+            widgets.delete(it.appWidgetId)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        Widgets.get(this).let { it.save(it.pending, outState) }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // Finished (not recreated) with an add still waiting: its result will never arrive.
+        if (isFinishing) vm.widgets.pending?.let(vm::cancelAddWidget)
     }
 
     override fun onStart() {
@@ -121,14 +153,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun afterBind(pending: PendingWidget) {
-        if (!pending.info.needsConfiguration) {
+        // As bound, from the system: also right for an add restored after the process died
+        // (and null if the id isn't bound after all, or its provider went meanwhile).
+        val info = vm.widgets.info(pending.appWidgetId)
+        if (info == null) {
+            Log.w(TAG, "widget ${pending.appWidgetId} (${pending.provider}) isn't bound")
+            vm.cancelAddWidget(pending)
+            toast("Couldn't add the widget")
+            return
+        }
+        if (!info.needsConfiguration) {
             place(pending)
             return
         }
         // Started through the host, since the configure activity may be in the work profile.
         // The result arrives in onActivityResult.
         runCatching { vm.widgets.startConfigure(this, pending.appWidgetId, REQUEST_CONFIGURE_WIDGET) }.onFailure {
-            Log.w(TAG, "configuring ${pending.info.provider} failed", it)
+            Log.w(TAG, "configuring ${pending.provider} failed", it)
             vm.cancelAddWidget(pending)
             toast("Couldn't set up the widget")
         }

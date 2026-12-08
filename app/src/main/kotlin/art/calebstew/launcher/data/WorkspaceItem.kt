@@ -113,3 +113,40 @@ fun <K> Workspace<K>.reconcileProfiles(
         else -> resolve(stored) ?: key.takeUnless { stored.userSerial.let { it != null && it !in liveSerials } }
     }
 }
+
+/**
+ * Whether two stored entries are the same item: the same app activity (whether its component
+ * was written in full or in short form) or the same shortcut, in the same profile. Widgets
+ * match only with the same id; unreadable entries never match anything.
+ */
+fun StoredItem.isSameItem(other: StoredItem): Boolean = when {
+    this is StoredItem.Opaque || other is StoredItem.Opaque -> false
+    this is StoredItem.App && other is StoredItem.App ->
+        userSerial == other.userSerial && normalizeComponent(component) == normalizeComponent(other.component)
+    else -> this == other
+}
+
+/** `pkg/.Cls` → `pkg/pkg.Cls`, as `ComponentName.unflattenFromString` reads it. */
+internal fun normalizeComponent(flat: String): String {
+    val pkg = flat.substringBefore('/')
+    val cls = flat.substringAfter('/', "")
+    return if (cls.startsWith('.')) "$pkg/$pkg$cls" else flat
+}
+
+/**
+ * Whether [key] is already placed (in [container], or anywhere if null), counting an
+ * unresolved entry that will turn into it once it resolves (its profile wasn't available
+ * at start-up, say): one stored as [stored]. Without that, adding the item again while its
+ * placeholder shows gives two copies once the placeholder resolves.
+ *
+ * @param unresolved the stored entry of an unresolved key, or null for a resolved one.
+ */
+fun <K> Workspace<K>.holds(
+    key: K,
+    stored: StoredItem,
+    container: Container? = null,
+    unresolved: (K) -> StoredItem?,
+): Boolean = items.any { placed ->
+    (container == null || placed.pos.container == container) &&
+        (placed.key == key || unresolved(placed.key)?.isSameItem(stored) == true)
+}

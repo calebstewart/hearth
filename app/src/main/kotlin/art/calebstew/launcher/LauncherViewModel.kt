@@ -15,6 +15,7 @@ import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.PlacedItem
 import art.calebstew.launcher.data.Span
+import art.calebstew.launcher.data.WidgetIds
 import art.calebstew.launcher.data.WidgetSizeSpec
 import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.data.Workspace
@@ -139,7 +140,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         combine(placedTiles, prefs.workspace, suggestions, grid, settings.dockSuggestions) { tiles, ws, suggested, size, suggest ->
             val shown = tiles.filter { it.pos.container == Container.Dock }.associate { it.pos to it.tile }
             val pinned = ws.inContainer(Container.Dock).associateBy { it.pos }
-            val pinnedApps = pinned.values.mapNotNullTo(HashSet()) { (it.key as? WorkspaceItem.App)?.packageName }
+            // Counting apps whose entry is unresolved for now: their slot is still theirs.
+            val pinnedApps = pinned.values.mapNotNullTo(HashSet()) { dockedPackage(it.key) }
             val fill = (if (suggest) suggested else emptyList())
                 .filterNot { it.packageName in pinnedApps }
                 .iterator()
@@ -181,14 +183,17 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { grid.collect { size -> prefs.updateWorkspace { it.fitTo(size) { placed -> minSpan(placed, size) } } } }
 
         // Widget ids the host holds but the layout doesn't (lost placements) only waste the
-        // provider's updates: free them once at start-up. After that, free each widget's id
-        // as it leaves the layout, however it left (Remove, its app uninstalled, ...).
+        // provider's updates: free them once at start-up, except those of adds in progress.
+        // After that, free each widget's id as it leaves the layout, however it left
+        // (Remove, its app uninstalled, its profile removed, ...). Nothing else takes an
+        // entry out of the layout: a smaller grid, or an entry that can't be read or
+        // resolved, never does.
         widgets.deleteOrphans(prefs.referencedWidgetIds())
         viewModelScope.launch {
             var before: Set<Int>? = null
             prefs.workspace.collect { ws ->
                 val after = prefs.referencedWidgetIds(ws)
-                before?.let { old -> (old - after).forEach(widgets::delete) }
+                before?.let { old -> WidgetIds.freedByChange(old, after, widgets.inFlightIds()).forEach(widgets::delete) }
                 before = after
             }
         }
@@ -259,10 +264,29 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun remove(pos: ItemPos) = prefs.updateWorkspace { it.remove(pos) }
     fun addToHome(key: AppKey) =
         mayPlace(key.user) && prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Home, grid.value) }
-    fun pinToDock(key: AppKey) =
-        mayPlace(key.user) && prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Dock, grid.value) }
-    fun isInDock(key: AppKey): Boolean =
-        prefs.workspace.value.inContainer(Container.Dock).any { it.key == WorkspaceItem.App(key) }
+    /** Pin [key] to the first free dock slot, unless it is already there ([isInDock]). */
+    fun pinToDock(key: AppKey): Boolean {
+        if (!mayPlace(key.user)) return false
+        val item = WorkspaceItem.App(key)
+        // Checked under the layout's lock, so a concurrent change can't slip in between.
+        return prefs.updateWorkspace { ws ->
+            if (prefs.isPlaced(item, ws, Container.Dock)) null else ws.add(item, Container.Dock, grid.value)
+        }
+    }
+
+    /**
+     * Whether the app is pinned to the dock, including as a placeholder that will turn into
+     * it (its profile wasn't available at start-up, say): pinning it again would give two
+     * copies once that resolves.
+     */
+    fun isInDock(key: AppKey): Boolean = prefs.isPlaced(WorkspaceItem.App(key), container = Container.Dock)
+
+    /** The package of a dock entry that is an app, resolved or not. */
+    private fun dockedPackage(item: WorkspaceItem): String? = when (item) {
+        is WorkspaceItem.App -> item.packageName
+        is WorkspaceItem.Unresolved -> (item.stored as? StoredItem.App)?.component?.substringBefore('/')
+        else -> null
+    }
 
     // Widgets
 
@@ -327,7 +351,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         widgets.pending?.let(::cancelAddWidget)
         val span = WidgetSizing.defaultSpan(widgetSpec(info), cellSize(), grid.value)
         val id = runCatching { widgets.allocate() }.getOrNull() ?: return null
-        return PendingWidget(id, info, span).also { widgets.pending = it }
+        return PendingWidget(id, info.provider, info.profile, span).also { widgets.pending = it }
     }
 
     /**
@@ -338,14 +362,15 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun finishAddWidget(pending: PendingWidget): Int? {
         if (widgets.pending?.appWidgetId == pending.appWidgetId) widgets.pending = null
-        val item = WorkspaceItem.Widget(pending.appWidgetId, pending.info.provider, pending.info.profile)
+        val item = WorkspaceItem.Widget(pending.appWidgetId, pending.provider, pending.user)
         var page: Int? = null
         val ok = mayPlace(item.user) && prefs.updateWorkspace { ws ->
             val size = grid.value
             ws.add(item, Container.Home, size, size.clamp(pending.span))
                 ?.also { out -> page = out.items.last().pos.page.let(out::pageAfterRemovingEmpty) }
         }
-        if (!ok) widgets.delete(pending.appWidgetId)
+        // Placed: the layout holds the id now. Otherwise nothing does.
+        if (ok) widgets.finishedInFlight(pending.appWidgetId) else widgets.delete(pending.appWidgetId)
         return page.takeIf { ok }
     }
 
