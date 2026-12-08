@@ -184,7 +184,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun launch(shortcut: PinnedShortcut, view: android.view.View, bounds: android.graphics.Rect?): String? {
         if (!shortcut.enabled) return shortcut.disabledMessage ?: SHORTCUT_UNAVAILABLE
         if (!actions.launchPinned(shortcut.info, view, bounds)) return SHORTCUT_UNAVAILABLE
-        history.recordLaunch(shortcut.key.packageName)
+        val kind = repo.state.value.profileOf(shortcut.key.user)?.kind ?: ProfileKind.Personal
+        if (mayRecordLaunch(kind)) history.recordLaunch(shortcut.key.packageName)
         return null
     }
 

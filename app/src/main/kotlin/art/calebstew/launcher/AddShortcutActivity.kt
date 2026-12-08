@@ -2,7 +2,10 @@ package art.calebstew.launcher
 
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
+import android.os.Build
 import android.os.Bundle
+import android.os.UserHandle
+import android.os.UserManager
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -72,6 +75,13 @@ class AddShortcutActivity : ComponentActivity() {
             finish()
             return
         }
+        // Private space apps never go on home or the dock (as on Pixel), so don't accept
+        // (pin) a shortcut that would only sit invisibly in a cell.
+        if (isPrivateSpace(shortcut.userHandle)) {
+            Toast.makeText(this, "Private space shortcuts can't be added to the home screen", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
         val settings = LauncherSettings(this)
         val icons = IconCache(this)
         setContent {
@@ -101,14 +111,24 @@ class AddShortcutActivity : ComponentActivity() {
             return
         }
         val item = WorkspaceItem.Shortcut(ShortcutKey(shortcut.`package`, shortcut.id, shortcut.userHandle))
-        val prefs = LauncherPrefs.get(this)
-        if (prefs.workspace.value.items.any { it.key == item }) {
-            Toast.makeText(this, "Already on the home screen", Toast.LENGTH_SHORT).show()
-        } else {
-            prefs.updateWorkspace { it.add(item, Container.Home, settings.grid.value.size) }
+        // Check and add under the layout's lock, so a concurrent change can't slip in between.
+        var alreadyPlaced = false
+        LauncherPrefs.get(this).updateWorkspace { ws ->
+            alreadyPlaced = ws.items.any { it.key == item }
+            if (alreadyPlaced) null else ws.add(item, Container.Home, settings.grid.value.size)
         }
+        if (alreadyPlaced) Toast.makeText(this, "Already on the home screen", Toast.LENGTH_SHORT).show()
         finish()
     }
+
+    /**
+     * Whether [user] is private space. Classified like `AppRepository`: only known from
+     * Android 15, and a failed lookup doesn't count as private.
+     */
+    private fun isPrivateSpace(user: UserHandle): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+            runCatching { launcherApps.getLauncherUserInfo(user)?.userType == UserManager.USER_TYPE_PROFILE_PRIVATE }
+                .getOrDefault(false)
 
     private suspend fun appLabel(shortcut: ShortcutInfo): String? = withContext(Dispatchers.IO) {
         runCatching {
