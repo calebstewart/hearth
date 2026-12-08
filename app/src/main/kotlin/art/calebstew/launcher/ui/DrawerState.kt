@@ -1,0 +1,103 @@
+package art.calebstew.launcher.ui
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/**
+ * Position of the all-apps drawer: 0 = closed (home), 1 = fully open.
+ *
+ * While a finger is down, [progress] is set directly from the drag, 1:1 with finger
+ * movement. On release it settles with a spring that carries on from the finger's velocity.
+ *
+ * Read [progress] only inside draw/layout lambdas (e.g. `graphicsLayer { }`) so a drag
+ * redraws the screen without recomposing it.
+ */
+class DrawerState(
+    private val scope: CoroutineScope,
+    private val flingThresholdPx: Float,
+) {
+    var progress by mutableFloatStateOf(0f)
+        private set
+
+    /** Drag distance (px) for a full open/close. Set from layout to the screen height. */
+    var travelPx: Float = 1f
+
+    /** Where the drawer is heading or resting. Composition reads this, not [progress]. */
+    var target by mutableFloatStateOf(0f)
+        private set
+
+    val isOpen: Boolean get() = target == 1f
+
+    private var animation: Job? = null
+
+    /** Stop any running animation so a new touch can grab the drawer mid-flight. */
+    fun stop() {
+        animation?.cancel()
+    }
+
+    /** Positive [deltaPx] = finger moving down (closing). */
+    fun dragBy(deltaPx: Float) {
+        animation?.cancel()
+        progress = (progress - deltaPx / travelPx).coerceIn(0f, 1f)
+    }
+
+    fun snapTo(value: Float) {
+        animation?.cancel()
+        progress = value.coerceIn(0f, 1f)
+    }
+
+    /**
+     * Release after a drag with vertical [velocityPx] (positive = downwards). A deliberate
+     * flick decides the direction. Otherwise the drawer goes to whichever end is nearer.
+     */
+    fun settle(velocityPx: Float) {
+        val to = when {
+            abs(velocityPx) > flingThresholdPx -> if (velocityPx < 0) 1f else 0f
+            else -> if (progress > 0.5f) 1f else 0f
+        }
+        animateTo(to, velocityPx)
+    }
+
+    fun open() = animateTo(1f)
+    fun close() = animateTo(0f)
+
+    fun snapClosed() {
+        animation?.cancel()
+        target = 0f
+        progress = 0f
+    }
+
+    private fun animateTo(to: Float, velocityPx: Float = 0f) {
+        animation?.cancel()
+        target = to
+        animation = scope.launch {
+            animate(
+                initialValue = progress,
+                targetValue = to,
+                // Carry the finger's speed into the spring so release feels continuous.
+                initialVelocity = -velocityPx / travelPx,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 400f),
+            ) { value, _ -> progress = value }
+        }
+    }
+}
+
+@Composable
+fun rememberDrawerState(): DrawerState {
+    val scope = rememberCoroutineScope()
+    val flingThreshold = with(LocalDensity.current) { 250.dp.toPx() } // per second
+    return remember { DrawerState(scope, flingThreshold) }
+}

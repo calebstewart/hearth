@@ -1,0 +1,20 @@
+# Gradle / build
+.gradle/
+build/
+.kotlin/
+local.properties
+
+# Nix / direnv
+.direnv/
+result
+result-*
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+
+# Signing material — never commit
+*.jks
+*.keystore
+keystore.properties
