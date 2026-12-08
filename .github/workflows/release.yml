@@ -1,0 +1,108 @@
+name: Release
+
+# Push a tag like v0.2.0 to build a signed APK and publish it as a GitHub Release
+# (which Obtainium on the phone watches).
+#
+# Required repository secrets:
+#   RELEASE_KEYSTORE_BASE64   base64 of the PKCS12 (.p12) keystore
+#   RELEASE_KEYSTORE_PASSWORD
+#   RELEASE_KEY_ALIAS
+#   RELEASE_KEY_PASSWORD
+# Optional repository variable:
+#   RELEASE_CERT_SHA256       expected signing-certificate SHA-256 (hex, no colons); the
+#                             build fails if the APK is signed by anything else.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Validate tag
+        id: version
+        run: |
+          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag '$TAG' is not of the form vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+
+      - name: Write signing config
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          for v in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [[ -n "${!v}" ]] || { echo "::error::Missing release signing secret for $v"; exit 1; }
+          done
+          keystore="$RUNNER_TEMP/release.p12"
+          base64 --decode <<<"$KEYSTORE_BASE64" > "$keystore"
+          {
+            echo "storeFile=$keystore"
+            echo "storePassword=$STORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > keystore.properties
+
+      - name: Test, lint and build release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          nix develop --command ./gradlew \
+            testDebugUnitTest lintDebug assembleRelease \
+            -Phearth.version="$VERSION" \
+            -Phearth.requireReleaseSigning=true
+
+      - name: Verify signature
+        id: apk
+        env:
+          EXPECTED_CERT: ${{ vars.RELEASE_CERT_SHA256 }}
+        run: |
+          apk="$RUNNER_TEMP/hearth-$TAG.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          # apksigner isn't on PATH in the SDK env; keep the build-tools version in sync with flake.nix.
+          # shellcheck disable=SC2016 # $ANDROID_HOME/$0 expand in the inner shell
+          certs=$(nix develop --command bash -c \
+            '"$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$0"' "$apk")
+          echo "$certs"
+          if grep -q 'CN=Android Debug' <<<"$certs"; then
+            echo "::error::Release APK is signed with the debug key"
+            exit 1
+          fi
+          actual=$(sed -n 's/.*certificate SHA-256 digest: //p' <<<"$certs" | head -1)
+          if [[ -n "$EXPECTED_CERT" && "${actual,,}" != "${EXPECTED_CERT,,}" ]]; then
+            echo "::error::APK signed with $actual, expected $EXPECTED_CERT"
+            exit 1
+          fi
+          echo "path=$apk" >> "$GITHUB_OUTPUT"
+          echo "cert=$actual" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK: ${{ steps.apk.outputs.path }}
+          CERT: ${{ steps.apk.outputs.cert }}
+        run: |
+          gh release create "$TAG" "$APK" \
+            --title "Hearth $TAG" \
+            --generate-notes \
+            --notes "Signing certificate SHA-256: \`$CERT\`"
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f keystore.properties "$RUNNER_TEMP/release.p12"

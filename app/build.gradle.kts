@@ -6,13 +6,32 @@ plugins {
 }
 
 // Release signing is read from an untracked keystore.properties at the repo root:
-//   storeFile=/home/you/.android/launcher-release.jks
+//   storeFile=/home/you/.android/hearth-release.p12   (PKCS12 or JKS)
 //   storePassword=...
 //   keyAlias=launcher
 //   keyPassword=...
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use(::load)
+}
+
+// Release version comes from -Phearth.version=X.Y.Z (CI passes the git tag without its
+// leading "v"). versionCode is derived from it so every release upgrades the previous one:
+// 1.2.3 -> 1_002_003. Local builds default to 0.0.0-dev / versionCode 1.
+val hearthVersion: String = providers.gradleProperty("hearth.version").getOrElse("0.0.0-dev")
+val hearthVersionCode: Int = run {
+    val match = Regex("""^(\d+)\.(\d+)\.(\d+)$""").matchEntire(hearthVersion)
+        ?: return@run 1
+    val (major, minor, patch) = match.destructured.toList().map(String::toInt)
+    require(minor < 1000 && patch < 1000) { "minor/patch must be < 1000: $hearthVersion" }
+    major * 1_000_000 + minor * 1_000 + patch
+}
+
+// CI sets -Phearth.requireReleaseSigning=true so a missing keystore fails the build instead
+// of silently producing a debug-signed release.
+val requireReleaseSigning = providers.gradleProperty("hearth.requireReleaseSigning").orNull == "true"
+if (requireReleaseSigning && keystoreProps.isEmpty) {
+    throw GradleException("hearth.requireReleaseSigning is set but keystore.properties is missing")
 }
 
 android {
@@ -26,8 +45,8 @@ android {
         applicationId = "art.calebstew.launcher"
         minSdk = 31
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = hearthVersionCode
+        versionName = hearthVersion
     }
 
     signingConfigs {

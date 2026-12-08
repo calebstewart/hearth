@@ -43,6 +43,7 @@
             packages = [
               androidSdk
               jdk
+              pkgs.gh
             ];
 
             JAVA_HOME = jdk.home;
