@@ -9,6 +9,11 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
   place it on the home grid or dock. Dropping on an occupied cell swaps; dragging an
   already-placed app to the top of the screen removes it.
+- Multiple home pages: swipe sideways between them (page dots show while swiping or
+  dragging). Hold a dragged icon at the left or right edge to turn the page; at the last
+  page's edge that makes a new page. Empty pages disappear (except the first), and Home
+  returns to the first page. The wallpaper scrolls with the pages if it's wider than the
+  screen.
 - Swipe up anywhere for the app drawer (search, suggested-apps row, A–Z grid). Swipe down
   on home pulls the notification shade.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
@@ -112,6 +117,6 @@ to `main` and on pull requests.
 
 ## Roadmap ideas
 
-- Widgets (`AppWidgetHost`), pinned shortcuts from other apps, and multiple home pages.
+- Widgets (`AppWidgetHost`) and pinned shortcuts from other apps.
 - Private space section (needs `ACCESS_HIDDEN_PROFILES`).
 - At a Glance extras (next calendar event, weather).

@@ -16,10 +16,13 @@ class LauncherPrefs(context: Context, private val repo: AppRepository) {
     private val _workspace = MutableStateFlow(loadWorkspace())
     val workspace: StateFlow<Workspace<AppKey>> = _workspace.asStateFlow()
 
-    /** Apply [change] to the layout; a null result (rejected drop) leaves it untouched. */
+    /**
+     * Apply [change] to the layout; a null result (rejected drop) leaves it untouched.
+     * Empty home pages (other than page 0) are removed from the result.
+     */
     @Synchronized
     fun updateWorkspace(change: (Workspace<AppKey>) -> Workspace<AppKey>?): Boolean {
-        val next = change(_workspace.value) ?: return false
+        val next = change(_workspace.value)?.removeEmptyPages() ?: return false
         if (next != _workspace.value) saveWorkspace(next)
         return true
     }
@@ -36,25 +39,22 @@ class LauncherPrefs(context: Context, private val repo: AppRepository) {
 
     // Must not touch _workspace: also called from its initializer (migration).
     private fun persist(ws: Workspace<AppKey>) {
-        val encoded = ws.items.joinToString("\n") { item ->
-            listOf(item.pos.container.name, item.pos.x, item.pos.y, encodeKey(item.key)).joinToString("\t")
-        }
-        prefs.edit { putString(KEY_WORKSPACE, encoded) }
+        prefs.edit { putString(workspaceKey(WorkspaceFormat.CURRENT), WorkspaceFormat.encode(ws, ::encodeKey)) }
     }
 
+    /**
+     * Load the newest stored layout. An older format is migrated: re-saved in the current
+     * format, then the old entry is removed.
+     */
     private fun loadWorkspace(): Workspace<AppKey> {
-        val saved = prefs.getString(KEY_WORKSPACE, null)
-        if (saved != null) {
-            val items = saved.lineSequence().mapNotNull { line ->
-                val parts = line.split('\t')
-                if (parts.size != 4) return@mapNotNull null
-                val container = runCatching { Container.valueOf(parts[0]) }.getOrNull() ?: return@mapNotNull null
-                val x = parts[1].toIntOrNull() ?: return@mapNotNull null
-                val y = parts[2].toIntOrNull() ?: return@mapNotNull null
-                val key = decodeKey(parts[3]) ?: return@mapNotNull null
-                PlacedItem(key, ItemPos(container, x, y))
-            }.toList()
-            return Workspace(items)
+        for (version in WorkspaceFormat.CURRENT downTo 1) {
+            val saved = prefs.getString(workspaceKey(version), null) ?: continue
+            val ws = WorkspaceFormat.decode(saved, version, ::decodeKey).removeEmptyPages()
+            if (version != WorkspaceFormat.CURRENT) {
+                persist(ws)
+                prefs.edit { remove(workspaceKey(version)) }
+            }
+            return ws
         }
         return migrateLegacyDock()
     }
@@ -82,7 +82,8 @@ class LauncherPrefs(context: Context, private val repo: AppRepository) {
     }
 
     private companion object {
-        const val KEY_WORKSPACE = "workspace_v1"
+        /** Each format version has its own key: "workspace_v1", "workspace_v2", ... */
+        fun workspaceKey(version: Int) = "workspace_v$version"
         const val KEY_LEGACY_DOCK = "dock"
     }
 }

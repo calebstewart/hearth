@@ -27,7 +27,8 @@ private enum class Mode { Undecided, Drawer, Shade }
  *  - drawer closed: swipe up drags the drawer; swipe down opens the notification shade;
  *  - drawer open: swipe down while the list is at the top drags the drawer closed;
  *  - drawer moving: any touch grabs it where it is;
- *  - never once an icon has been long-pressed (that becomes an icon drag).
+ *  - never once an icon has been long-pressed (that becomes an icon drag);
+ *  - never horizontal swipes: those reach the home pager.
  */
 fun Modifier.launcherGestures(
     drawer: DrawerState,
