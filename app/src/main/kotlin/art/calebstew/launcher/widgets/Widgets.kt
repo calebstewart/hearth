@@ -12,17 +12,23 @@ import android.os.UserManager
 import android.util.Log
 import android.util.SizeF
 import androidx.core.content.edit
+import androidx.core.os.BundleCompat
 import art.calebstew.launcher.data.CellSize
+import art.calebstew.launcher.data.GridCells
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.InFlightWidgets
+import art.calebstew.launcher.data.MeasuredCell
 import art.calebstew.launcher.data.SavedWidgetAdd
 import art.calebstew.launcher.data.Span
 import art.calebstew.launcher.data.WidgetIds
 import art.calebstew.launcher.data.WidgetSizeSpec
 import art.calebstew.launcher.data.WidgetSizing
+import art.calebstew.launcher.ui.LANDSCAPE_SIDE_FRACTION
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Hearth's app widget host: allocates, binds and frees widget ids, and creates the views
@@ -67,23 +73,94 @@ class Widgets private constructor(context: Context) {
      */
     @Volatile var pending: PendingWidget? = null
 
-    /** The home grid's cell size as last laid out, for that grid size. Set by the home screen. */
-    @Volatile var measuredCell: Pair<GridSize, CellSize>? = null
+    private val _measured = MutableStateFlow(
+        MeasuredCells(
+            portrait = MeasuredCell.decode(prefs.getString(KEY_CELL_PORTRAIT, null)),
+            landscape = MeasuredCell.decode(prefs.getString(KEY_CELL_LANDSCAPE, null)),
+        ),
+    )
 
     /**
-     * The home grid's cell size for [grid]: as last laid out, or an estimate from the
-     * screen size before the home screen has been laid out (or for another grid size).
+     * The home grid's cells as last laid out in each orientation. Kept with the host's
+     * prefs, so the sizes widgets are told (see [gridCells]) don't go back to an estimate,
+     * and get sent again, each time the process starts.
      */
-    fun cellSize(grid: GridSize): CellSize {
-        measuredCell?.takeIf { it.first == grid }?.let { return it.second }
-        val metrics = appContext.resources.configuration
-        // Portrait, like the measured cells (home only reports its portrait layout), so a
-        // widget added before home has been laid out in portrait gets its portrait span.
-        val width = minOf(metrics.screenWidthDp, metrics.screenHeightDp).toFloat()
-        val height = maxOf(metrics.screenWidthDp, metrics.screenHeightDp).toFloat()
-        // Roughly what At a Glance, the dock, the search pill and system bars leave over.
-        val gridHeight = maxOf(height - ESTIMATED_CHROME_DP, height / 2)
-        return CellSize((width - 16f) / grid.homeColumns, gridHeight / grid.homeRows)
+    val measured: StateFlow<MeasuredCells> = _measured.asStateFlow()
+
+    /** The home grid was laid out with cells of [cell] for [grid], in landscape or not. Set by the home screen. */
+    fun onCellMeasured(grid: GridSize, cell: CellSize, landscape: Boolean) {
+        val (long, short) = displaySidesDp()
+        val next = MeasuredCell(grid, cell, long, short)
+        val current = _measured.value
+        if ((if (landscape) current.landscape else current.portrait) == next) return
+        _measured.value = if (landscape) current.copy(landscape = next) else current.copy(portrait = next)
+        prefs.edit { putString(if (landscape) KEY_CELL_LANDSCAPE else KEY_CELL_PORTRAIT, next.encode()) }
+    }
+
+    /**
+     * The home grid's cells for [grid] in both orientations: as last laid out in each, or
+     * estimated from the display size for an orientation home hasn't been laid out in with
+     * that grid size and display size (landscape, when home never rotates; the other
+     * orientation after a display size or density change).
+     */
+    fun gridCells(grid: GridSize, measured: MeasuredCells = this.measured.value): GridCells {
+        val (long, short) = displaySidesDp()
+        val estimate = WidgetSizing.estimateCells(long.toFloat(), short.toFloat(), grid, landscapeGridFraction = 1f - LANDSCAPE_SIDE_FRACTION)
+        return GridCells(
+            portrait = measured.portrait?.takeIf { it.matches(grid, long, short) }?.cell ?: estimate.portrait,
+            landscape = measured.landscape?.takeIf { it.matches(grid, long, short) }?.cell ?: estimate.landscape,
+        )
+    }
+
+    /**
+     * The display's long and short sides in dp: the whole display (this app targets Android
+     * 15+, so it includes the system bars), the same whichever way the device is held.
+     */
+    private fun displaySidesDp(): Pair<Int, Int> {
+        val config = appContext.resources.configuration
+        return maxOf(config.screenWidthDp, config.screenHeightDp) to minOf(config.screenWidthDp, config.screenHeightDp)
+    }
+
+    /**
+     * The home grid's portrait cell size for [grid], which new widgets' spans are worked
+     * out from: a widget added in landscape, whose cells are wide and short, gets the same
+     * span as in portrait.
+     */
+    fun cellSize(grid: GridSize): CellSize = gridCells(grid).portrait
+
+    /**
+     * Tell [appWidgetId], shown at [span], its size in portrait and landscape ([sizeOptions]),
+     * unless it already has those sizes: as in Launcher3, the options are sent only when
+     * they change (a resize, another grid size, a new display size), not on every rotation
+     * or recomposition. Runs on [sizeDispatcher], one at a time and in the order called, so
+     * an older report can't overwrite a newer one (as Launcher3's single helper thread).
+     */
+    suspend fun reportSize(appWidgetId: Int, span: Span, cells: GridCells) {
+        val options = sizeOptions(span, cells)
+        withContext(sizeDispatcher) {
+            runCatching {
+                if (!sameSizes(manager.getAppWidgetOptions(appWidgetId), options)) {
+                    manager.updateAppWidgetOptions(appWidgetId, options)
+                }
+            }.onFailure {
+                // The system server can refuse (e.g. the widget was just deleted); nothing to do.
+                Log.w(TAG, "updating the size of widget $appWidgetId failed", it)
+            }
+        }
+    }
+
+    /** Where [reportSize] talks to the system server: off the main thread, one at a time. */
+    private val sizeDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+    private fun sameSizes(a: Bundle?, b: Bundle): Boolean {
+        a ?: return false
+        val keys = listOf(
+            AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,
+            AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,
+        )
+        return keys.all { a.getInt(it, -1) == b.getInt(it, -2) } &&
+            BundleCompat.getParcelableArrayList(a, AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java) ==
+            BundleCompat.getParcelableArrayList(b, AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
     }
 
     /** Pixels per dp on this display. */
@@ -246,7 +323,8 @@ class Widgets private constructor(context: Context) {
         /** Identifies Hearth's host to the system; widget ids are allocated per host id. */
         private const val HOST_ID = 0x4ea7
 
-        private const val ESTIMATED_CHROME_DP = 380f
+        private const val KEY_CELL_PORTRAIT = "cell.portrait"
+        private const val KEY_CELL_LANDSCAPE = "cell.landscape"
 
         private const val KEY_IN_FLIGHT = "in_flight"
         private const val KEY_ID = "pendingWidget.id"
@@ -287,25 +365,25 @@ val AppWidgetProviderInfo.needsConfiguration: Boolean
 val AppWidgetProviderInfo.isReconfigurable: Boolean
     get() = configure != null && widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE != 0
 
-/** The widget's size for [span], as the options a provider reads (sizes in dp). */
-fun sizeOptions(span: Span, cell: CellSize): Bundle {
-    val (w, h) = WidgetSizing.contentSize(span, cell)
-    return Bundle().apply {
-        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, w.toInt())
-        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, h.toInt())
-        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, w.toInt())
-        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, h.toInt())
-        putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(SizeF(w, h)))
-    }
-}
+/** The home grid's cells as last laid out in portrait and in landscape (null if not yet). */
+data class MeasuredCells(val portrait: MeasuredCell?, val landscape: MeasuredCell?)
 
-/** Tell the widget the size it is shown at, so it can pick a layout (Android 12+ responsive layouts). */
-fun AppWidgetHostView.updateSize(span: Span, cell: CellSize) {
-    val (w, h) = WidgetSizing.contentSize(span, cell)
-    try {
-        updateAppWidgetSize(Bundle(), listOf(SizeF(w, h)))
-    } catch (e: RuntimeException) {
-        // The system server can refuse (e.g. the widget was just deleted); nothing to do.
-        Log.w("Widgets", "updating the size of widget $appWidgetId failed", e)
+/**
+ * The widget's sizes for [span] in portrait and landscape, as the options a provider reads
+ * (sizes in dp): `OPTION_APPWIDGET_SIZES` and the legacy min/max width and height.
+ *
+ * These are the only size options Hearth sends (at bind and through [Widgets.reportSize]);
+ * it doesn't call `AppWidgetHostView.updateAppWidgetSize`, which would replace them with
+ * the size of the current orientation alone. The host view still picks among a widget's
+ * size-mapped `RemoteViews` by its actual laid-out size.
+ */
+fun sizeOptions(span: Span, cells: GridCells): Bundle {
+    val reported = WidgetSizing.reportedSizes(span, cells)
+    return Bundle().apply {
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, reported.minWidth)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, reported.minHeight)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, reported.maxWidth)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, reported.maxHeight)
+        putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, reported.sizes.mapTo(ArrayList()) { (w, h) -> SizeF(w, h) })
     }
 }
