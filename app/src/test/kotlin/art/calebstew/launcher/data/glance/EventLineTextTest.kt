@@ -38,12 +38,13 @@ class EventLineTextTest {
             .map { File(it, "strings.xml") }
             .filter { it.isFile }
         val names = Regex("""<(string|plurals) name="(event_now|event_at|event_in_minutes)"[^>]*>(.*?)</\1>""", RegexOption.DOT_MATCHES_ALL)
-        val items = Regex("""<item quantity="[a-z]+">(.*?)</item>""")
+        val items = Regex("""<item\b[^>]*>(.*?)</item>""", RegexOption.DOT_MATCHES_ALL)
         var checked = 0
         for (file in files) {
             for (match in names.findAll(file.readText())) {
                 val (kind, name, body) = match.destructured
                 val texts = if (kind == "plurals") items.findAll(body).map { it.groupValues[1] }.toList() else listOf(body)
+                assertTrue("${file.parentFile?.name}/$name: no items found", texts.isNotEmpty())
                 for (text in texts) {
                     assertEquals("${file.parentFile?.name}/$name: \"$text\"", 1, text.split("%1\$s").size - 1)
                     checked++
