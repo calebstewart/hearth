@@ -55,10 +55,10 @@ class ShortcutIndex(context: Context, private val scope: CoroutineScope) {
     private var hostPermission = false
 
     private val callback = object : LauncherApps.Callback() {
-        override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) {
-            val list = shortcuts.toList()
-            update { if (user in users && hostPermission) put(PackageUser(packageName, user), list.toIndexed()) }
-        }
+        // The list passed here has key fields only (no labels: ShortcutInfo.hasKeyFieldsOnly),
+        // so indexing it would drop every shortcut of the package. Query them in full instead.
+        override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) =
+            update { requery(packageName, user) }
         override fun onPackageRemoved(packageName: String, user: UserHandle) = update { remove(packageName, user) }
         override fun onPackageAdded(packageName: String, user: UserHandle) = update { requery(packageName, user) }
         override fun onPackageChanged(packageName: String, user: UserHandle) = update { requery(packageName, user) }
