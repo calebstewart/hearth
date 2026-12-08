@@ -1,5 +1,6 @@
 package art.calebstew.launcher.data
 
+import android.content.ComponentName
 import android.os.UserHandle
 
 /** Identifies a shortcut pinned by another app (for example Chrome's *Add to home screen*). */
@@ -8,8 +9,9 @@ data class ShortcutKey(val packageName: String, val id: String, val user: UserHa
 /**
  * What can be placed on the home pages or in the dock.
  *
- * Every resolved kind takes one cell for now. Widgets (#2) will add a kind with a span of
- * several cells; [Spanned] is how [Workspace] learns an item's footprint.
+ * Apps and shortcuts take one cell; widgets cover several. A widget's span belongs with its
+ * placement ([PlacedItem.span]), not here: resizing it doesn't change what it is. Entries
+ * this build can't read carry their span with them ([Spanned]).
  */
 sealed interface WorkspaceItem {
     /** An item this build understands, in a profile that exists. */
@@ -29,6 +31,15 @@ sealed interface WorkspaceItem {
     data class Shortcut(val key: ShortcutKey) : Resolved {
         override val packageName: String get() = key.packageName
         override val user: UserHandle get() = key.user
+    }
+
+    /**
+     * An app widget. [appWidgetId] is allocated from Hearth's `AppWidgetHost` and bound to
+     * [provider] in [user]'s profile; the id is what identifies it. [provider] is kept so the
+     * widget goes when its app is uninstalled.
+     */
+    data class Widget(val appWidgetId: Int, val provider: ComponentName, override val user: UserHandle) : Resolved {
+        override val packageName: String get() = provider.packageName
     }
 
     /**
@@ -53,6 +64,9 @@ sealed interface StoredItem {
 
     data class Shortcut(val packageName: String, val id: String, val userSerial: Long) : StoredItem
 
+    /** [provider] is a flattened `ComponentName`. Its span is the placement's ([PlacedItem.span]). */
+    data class Widget(val appWidgetId: Int, val provider: String, val userSerial: Long) : StoredItem
+
     /**
      * A stored line with a valid position whose item this build can't read: an unknown kind
      * (a newer version's widget, say) or values it doesn't accept. [line] is kept verbatim
@@ -68,6 +82,7 @@ val StoredItem.userSerial: Long?
     get() = when (this) {
         is StoredItem.App -> userSerial
         is StoredItem.Shortcut -> userSerial
+        is StoredItem.Widget -> userSerial
         is StoredItem.Opaque -> null
     }
 

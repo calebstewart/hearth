@@ -1,5 +1,6 @@
 package art.calebstew.launcher.ui
 
+import android.appwidget.AppWidgetProviderInfo
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -63,6 +65,7 @@ import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.PlacedTile
 import art.calebstew.launcher.R
 import art.calebstew.launcher.Tile
+import art.calebstew.launcher.data.CellSize
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.WorkspaceItem
@@ -77,10 +80,17 @@ import kotlin.math.roundToInt
 sealed interface HomeEvent {
     data object HomePressed : HomeEvent
     data object Hidden : HomeEvent
+
+    /** Something was placed on home page [page] (e.g. a new widget): show that page. */
+    data class ShowPage(val page: Int) : HomeEvent
 }
 
+/**
+ * @param onAddWidget called with the widget the user picked in the widget picker; the
+ *   activity binds, configures and places it.
+ */
 @Composable
-fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
+fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (AppWidgetProviderInfo) -> Unit) {
     val drawer = rememberDrawerState()
     val drawerContent = rememberDrawerContentState()
     val haptics = LocalHapticFeedback.current
@@ -105,14 +115,25 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
     pages.isDragging = { drag.session != null }
     drag.homePage = { pages.pager.currentPage }
     drag.edgeWidthPx = with(LocalDensity.current) { PAGE_EDGE_WIDTH.toPx() }
+    drag.widgetInsetPx = with(LocalDensity.current) { WidgetInset.toPx() }
+
+    val widgetUi = remember { WidgetUi(vm.widgets) }
+    DisposableEffect(widgetUi) { onDispose { widgetUi.clear() } }
+    var pickerOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(events) {
         events.collect {
             drag.cancel()
+            widgetUi.resizing = null
+            pickerOpen = false
             when (it) {
                 // Pixel: Home closes the drawer, or if home is already showing, goes to page 0.
                 HomeEvent.HomePressed -> if (drawer.progress > 0f) drawer.close() else launch { pages.pager.animateScrollToPage(0) }
                 HomeEvent.Hidden -> drawer.snapClosed()
+                is HomeEvent.ShowPage -> {
+                    drawer.snapClosed()
+                    pages.showAfterDrop(it.page)
+                }
             }
         }
     }
@@ -126,6 +147,14 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
             focusManager.clearFocus()
             keyboard?.hide()
             drawer.close()
+            widgetUi.resizing = null
+        }
+    }
+
+    // Resize mode ends when the page changes or the drawer starts to open.
+    LaunchedEffect(widgetUi) {
+        snapshotFlow { pages.pager.currentPage to (drawer.progress > 0f) }.distinctUntilChanged().collect {
+            widgetUi.resizing = null
         }
     }
 
@@ -147,7 +176,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
 
     val iconStyle = rememberIconStyle(vm.settings)
 
-    CompositionLocalProvider(LocalDragController provides drag, LocalIconStyle provides iconStyle) {
+    CompositionLocalProvider(LocalDragController provides drag, LocalIconStyle provides iconStyle, LocalWidgetUi provides widgetUi) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val heightPx = constraints.maxHeight.toFloat()
             drawer.travelPx = heightPx
@@ -159,7 +188,8 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                     .launcherGestures(
                         drawer = drawer,
                         isListAtTop = { drawerContent.isAtTop },
-                        isIconHeld = { drag.iconHeld || drag.session != null },
+                        // Also while resizing a widget: its handles take vertical drags.
+                        isIconHeld = { drag.iconHeld || drag.session != null || widgetUi.resizing != null },
                         shadeTriggerPx = shadeTrigger,
                         onDrawerDragStart = {
                             focusManager.clearFocus()
@@ -175,6 +205,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                     pagerEnabled = !drawerShowing,
                     onSearch = drawer::open, // opening focuses search anyway
                     onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                    onWidgets = { pickerOpen = true },
                     modifier = Modifier
                         .fillMaxSize()
                         .hiddenFromAccessibility(drawerShowing)
@@ -210,6 +241,17 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                 )
 
                 DragOverlay(drag)
+
+                if (pickerOpen) {
+                    WidgetPicker(
+                        vm,
+                        onPick = { info ->
+                            pickerOpen = false
+                            onAddWidget(info)
+                        },
+                        onDismiss = { pickerOpen = false },
+                    )
+                }
             }
         }
     }
@@ -256,6 +298,7 @@ private fun HomeContent(
     pagerEnabled: Boolean,
     onSearch: () -> Unit,
     onLongPressBackground: () -> Unit,
+    onWidgets: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val drag = LocalDragController.current
@@ -267,7 +310,9 @@ private fun HomeContent(
 
     Box(
         modifier.pointerInput(Unit) {
-            detectTapGestures(onLongPress = { openMenu() })
+            // A widget's views take its touches without consuming them where Compose can
+            // see, so a long-press on a widget would reach here too: it has its own menu.
+            detectTapGestures(onLongPress = { if (!drag.widgetTouched) openMenu() })
         },
     ) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -304,6 +349,7 @@ private fun HomeContent(
         Box(Modifier.align(Alignment.Center)) {
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(text = { Text("Wallpaper & style") }, onClick = { menuOpen = false; vm.actions.openWallpaperPicker() })
+                DropdownMenuItem(text = { Text("Widgets") }, onClick = { menuOpen = false; onWidgets() })
                 DropdownMenuItem(text = { Text("Home settings") }, onClick = { menuOpen = false; vm.actions.openLauncherSettings() })
             }
         }
@@ -319,6 +365,10 @@ private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean,
     val items by vm.homeItems.collectAsStateWithLifecycle()
     val byPage = remember(items) { items.groupBy { it.pos.page } }
     val drag = LocalDragController.current
+    val widgetUi = LocalWidgetUi.current
+    LaunchedEffect(items) {
+        widgetUi.retain(items.mapNotNullTo(HashSet()) { (it.tile as? Tile.Widget)?.item?.appWidgetId })
+    }
 
     Box(modifier) {
         HorizontalPager(
@@ -326,7 +376,8 @@ private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean,
             modifier = Modifier.fillMaxSize(),
             // Off while the drawer shows: horizontal swipes through gaps in the drawer (status
             // bar, around the search field) would otherwise page the hidden home screen.
-            userScrollEnabled = enabled,
+            // Off while resizing a widget too, so handle drags don't turn the page.
+            userScrollEnabled = enabled && widgetUi.resizing == null,
             // Keep every page composed: a dragged icon's gesture lives in its source page, so
             // that page must not be disposed when an edge drag turns away from it.
             beyondViewportPageCount = pages.count,
@@ -350,28 +401,40 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
     val grid by vm.grid.collectAsStateWithLifecycle()
     val drag = LocalDragController.current
     val target by remember(drag) { derivedStateOf { (drag.target as? DropTarget.Cell)?.pos } }
+    val widgetUi = LocalWidgetUi.current
 
     BoxWithConstraints(modifier) {
         val cellW = maxWidth / grid.homeColumns
         val cellH = maxHeight / grid.homeRows
+        // Widgets are sized from the cells (and told their size in dp).
+        LaunchedEffect(grid, cellW, cellH) { vm.onCellSize(grid, CellSize(cellW.value, cellH.value)) }
 
         target?.takeIf { it.container == Container.Home && it.page == page }?.let { pos ->
-            Box(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH), contentAlignment = Alignment.Center) {
-                DropOutline(showLabel = true)
+            val widgetSpan = drag.session?.takeIf { it.isWidget }?.span
+            if (widgetSpan != null) {
+                WidgetDropOutline(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW * widgetSpan.x, cellH * widgetSpan.y).padding(WidgetInset))
+            } else {
+                Box(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH), contentAlignment = Alignment.Center) {
+                    DropOutline(showLabel = true)
+                }
             }
         }
 
-        items.forEach { (tile, pos) ->
+        items.forEach { (tile, pos, span) ->
             key(pos, tile.itemKey) {
-                // A placeholder for a multi-cell item is centred in its block (within the grid).
-                val spanX = (tile as? Tile.Unavailable)?.spanX?.coerceIn(1, maxOf(1, grid.homeColumns - pos.x)) ?: 1
-                val spanY = (tile as? Tile.Unavailable)?.spanY?.coerceIn(1, maxOf(1, grid.homeRows - pos.y)) ?: 1
+                // Widgets fill their block; a placeholder for a multi-cell item is centred in
+                // it (within the grid).
+                val spanX = span.x.coerceIn(1, maxOf(1, grid.homeColumns - pos.x))
+                val spanY = span.y.coerceIn(1, maxOf(1, grid.homeRows - pos.y))
                 Box(
                     Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW * spanX, cellH * spanY),
                     contentAlignment = Alignment.Center,
                 ) {
                     val remove = listOf(IconMenuAction("Remove") { vm.remove(pos) })
                     when (tile) {
+                        is Tile.Widget -> Box(Modifier.fillMaxSize().padding(WidgetInset)) {
+                            WidgetTile(tile, pos, span, cellW, cellH, vm, hidden = drag.isDragSource(pos))
+                        }
                         is Tile.App -> AppIcon(
                             app = tile.app,
                             vm = vm,
@@ -391,6 +454,22 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                     }
                 }
             }
+        }
+
+        // Resize mode: above everything on the page, so taps elsewhere end it.
+        val resizing = widgetUi.resizing
+        items.firstOrNull { (it.tile as? Tile.Widget)?.item?.appWidgetId == resizing }?.let { placed ->
+            val info = (placed.tile as Tile.Widget).info ?: return@let
+            WidgetResizeFrame(
+                pos = placed.pos,
+                span = placed.span,
+                spec = vm.widgetSpec(info),
+                grid = grid,
+                cellW = cellW,
+                cellH = cellH,
+                vm = vm,
+                onExit = { widgetUi.resizing = null },
+            )
         }
     }
 }
@@ -415,7 +494,8 @@ private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier) {
 @Composable
 private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
     val app = when (val tile = slot.tile) {
-        null -> {
+        // Widgets never go in the dock; an empty slot just in case.
+        null, is Tile.Widget -> {
             Spacer(Modifier.padding(vertical = 6.dp).size(IconSize))
             return
         }
@@ -527,6 +607,23 @@ private fun RemovePill(hovered: Boolean) {
 private fun DragOverlay(drag: DragController) {
     val session = drag.session ?: return
     val icon = session.icon ?: return
+    if (session.isWidget) {
+        // The widget's snapshot at full size, held where it was grabbed.
+        Image(
+            icon,
+            contentDescription = null,
+            modifier = Modifier
+                .offset {
+                    val p = session.pointer - session.grab
+                    if (session.pointer.isSpecified) IntOffset(p.x.roundToInt(), p.y.roundToInt()) else IntOffset.Zero
+                }
+                .graphicsLayer {
+                    alpha = 0.85f
+                    shadowElevation = 12.dp.toPx()
+                },
+        )
+        return
+    }
     val half = with(LocalDensity.current) { (IconSize / 2).roundToPx() }
     Image(
         icon,

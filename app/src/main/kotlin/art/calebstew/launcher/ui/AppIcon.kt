@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -210,7 +211,7 @@ internal fun Modifier.iconGestures(
     }
 }
 
-private suspend fun AwaitPointerEventScope.trackAfterLongPress(
+internal suspend fun AwaitPointerEventScope.trackAfterLongPress(
     id: PointerId,
     start: Offset,
     slop: Float,
@@ -220,13 +221,16 @@ private suspend fun AwaitPointerEventScope.trackAfterLongPress(
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
     onGestureEnd: (cancelled: Boolean) -> Unit,
+    // Widgets track in the Initial pass, so their views (which see events in a later pass)
+    // only get a cancel.
+    pass: PointerEventPass = PointerEventPass.Main,
 ) {
     onLongPress()
     var dragging = false
     var finished = false
     try {
         while (true) {
-            val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: break
+            val change = awaitPointerEvent(pass).changes.firstOrNull { it.id == id } ?: break
             change.consume()
             if (!change.pressed) {
                 if (dragging) onDragEnd()

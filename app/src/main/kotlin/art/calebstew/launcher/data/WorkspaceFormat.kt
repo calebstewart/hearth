@@ -22,7 +22,11 @@ data class StoredLayout(val workspace: Workspace<StoredItem> = Workspace(), val 
  *    `{"container":"Home","page":0,"x":1,"y":2,"item":{"kind":"app",...}}`. The position
  *    fields are shared by every kind; `item` holds the kind and its own fields (see
  *    [encodeItem]). JSON escapes line breaks, so free text (shortcut ids) can't split a line.
- *    Optional `spanX`/`spanY` next to `x`/`y` give a multi-cell item's size (1 when absent).
+ *    Optional `spanX`/`spanY` next to `x`/`y` give a multi-cell item's size (1 when absent),
+ *    i.e. a widget (`"kind":"widget"`). Both were added without a version bump: older v3
+ *    builds keep a line of a kind they don't know, with its footprint, as an opaque entry,
+ *    and every line they could read means the same to them as before (spans are only
+ *    written for items bigger than one cell).
  *
  * In versions 1 and 2 the key is `<flattened component>#<user serial>`.
  *
@@ -42,10 +46,11 @@ object WorkspaceFormat {
 
     private const val KIND_APP = "app"
     private const val KIND_SHORTCUT = "shortcut"
+    private const val KIND_WIDGET = "widget"
 
     /** Encode [ws] in the current format, then the [unplaced] lines exactly as they were. */
     fun encode(ws: Workspace<StoredItem>, unplaced: List<String> = emptyList()): String =
-        (ws.items.map { placed -> encodeLine(placed.key, placed.pos) } + unplaced).joinToString("\n")
+        (ws.items.map { placed -> encodeLine(placed.key, placed.pos, placed.span) } + unplaced).joinToString("\n")
 
     fun encode(layout: StoredLayout): String = encode(layout.workspace, layout.unplaced)
 
@@ -64,6 +69,17 @@ object WorkspaceFormat {
         return StoredLayout(Workspace(items), unplaced)
     }
 
+    /**
+     * The widget id in a v3 [line] that otherwise couldn't be read (bad position, a widget
+     * where this build doesn't accept one), or null if it isn't a widget line. Such ids are
+     * still in use and must not be freed.
+     */
+    fun widgetIdIn(line: String): Int? {
+        val item = runCatching { JSONObject(line).opt("item") as? JSONObject }.getOrNull() ?: return null
+        if (item.string("kind") != KIND_WIDGET) return null
+        return item.int("id")?.takeIf { it > 0 }
+    }
+
     /** The app key used by versions 1 and 2 (and the pre-v1 dock list). */
     fun decodeLegacyKey(key: String): StoredItem.App? {
         if ('#' !in key) return null
@@ -72,13 +88,17 @@ object WorkspaceFormat {
         return StoredItem.App(component, serial)
     }
 
-    private fun encodeLine(item: StoredItem, pos: ItemPos): String {
+    private fun encodeLine(item: StoredItem, pos: ItemPos, span: Span): String {
         if (item is StoredItem.Opaque) return encodeOpaque(item, pos)
         return JSONObject()
             .put("container", pos.container.name)
             .put("page", pos.page)
             .put("x", pos.x)
             .put("y", pos.y)
+            .apply {
+                // Only for items bigger than a cell, so other lines read as before.
+                if (span != Span.ONE) put("spanX", span.x).put("spanY", span.y)
+            }
             .put("item", encodeItem(item))
             .toString()
     }
@@ -124,9 +144,14 @@ object WorkspaceFormat {
             return null
         }
         val pos = decodePos(obj) ?: return null
+        val span = Span(obj.span("spanX"), obj.span("spanY"))
         val item = (obj.opt("item") as? JSONObject)?.let(::decodeItem)
-            ?: StoredItem.Opaque(line, spanX = obj.span("spanX"), spanY = obj.span("spanY"))
-        return PlacedItem(item, pos)
+            // Spans that are there but not valid, or a widget in the dock: not something this
+            // build would write, so keep the line as it is.
+            ?.takeIf { obj.validSpan("spanX") && obj.validSpan("spanY") }
+            ?.takeUnless { it is StoredItem.Widget && pos.container == Container.Dock }
+            ?: StoredItem.Opaque(line, spanX = span.x, spanY = span.y)
+        return PlacedItem(item, pos, span)
     }
 
     private fun decodePos(obj: JSONObject): ItemPos? {
@@ -153,6 +178,11 @@ object WorkspaceFormat {
             .put("package", item.packageName)
             .put("id", item.id)
             .put("user", item.userSerial)
+        is StoredItem.Widget -> JSONObject()
+            .put("kind", KIND_WIDGET)
+            .put("id", item.appWidgetId)
+            .put("provider", item.provider)
+            .put("user", item.userSerial)
         is StoredItem.Opaque -> error("Opaque items are encoded as their whole line")
     }
 
@@ -167,6 +197,12 @@ object WorkspaceFormat {
                 val packageName = obj.string("package")?.takeIf { it.isNotEmpty() } ?: return null
                 val id = obj.string("id")?.takeIf { it.isNotEmpty() } ?: return null
                 StoredItem.Shortcut(packageName, id, user)
+            }
+            KIND_WIDGET -> {
+                // AppWidgetManager.INVALID_APPWIDGET_ID is 0; real ids are positive.
+                val id = obj.int("id")?.takeIf { it > 0 } ?: return null
+                val provider = obj.string("provider")?.takeIf { '/' in it } ?: return null
+                StoredItem.Widget(id, provider, user)
             }
             else -> null
         }
@@ -186,4 +222,7 @@ object WorkspaceFormat {
 
     /** An optional span: 1 when absent or not a positive whole number. */
     private fun JSONObject.span(name: String): Int = int(name)?.takeIf { it >= 1 } ?: 1
+
+    /** Whether an optional span field is absent or a positive whole number. */
+    private fun JSONObject.validSpan(name: String): Boolean = !has(name) || (int(name) ?: 0) >= 1
 }

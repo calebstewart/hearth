@@ -1,5 +1,8 @@
 package art.calebstew.launcher
 
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
 import android.os.Build
@@ -11,6 +14,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,9 +52,14 @@ import art.calebstew.launcher.data.IconCache
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.data.ShortcutKey
+import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.ui.LauncherTheme
+import art.calebstew.launcher.ui.loadWidgetPreview
 import art.calebstew.launcher.ui.rememberIconStyle
+import art.calebstew.launcher.widgets.Widgets
+import art.calebstew.launcher.widgets.sizeOptions
+import art.calebstew.launcher.widgets.sizeSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -58,18 +69,43 @@ import kotlinx.coroutines.withContext
  * accepts the request and places it in the first free home cell (a new page if all are
  * full), like the app menu's *Add to home screen*.
  *
- * Only the default home app receives these requests. Widgets (`CONFIRM_PIN_APPWIDGET`) are
- * not handled yet.
+ * Widgets another app asks to pin (`CONFIRM_PIN_APPWIDGET`, e.g. from its own settings) are
+ * confirmed the same way: *Add* allocates and binds a widget id (asking for the bind
+ * permission if Hearth doesn't have it yet), accepts the request with that id, and places
+ * the widget in the first home area it fits. The requesting app configures it itself, so
+ * no configure activity is started (as in Launcher3).
+ *
+ * Only the default home app receives these requests.
  */
 class AddShortcutActivity : ComponentActivity() {
     private val launcherApps by lazy { getSystemService(LauncherApps::class.java) }
+    private val widgets by lazy { Widgets.get(this) }
+
+    /** Widget id waiting for the bind permission dialog, or 0. */
+    private var pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+
+    private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val id = pendingWidgetId
+        val request = pinRequest()
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID || request == null) return@registerForActivityResult finish()
+        pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+        if (result.resultCode == RESULT_OK) acceptWidget(request, id, LauncherSettings(this)) else cancelWidget(id)
+    }
+
+    private fun pinRequest(): LauncherApps.PinItemRequest? =
+        runCatching { launcherApps.getPinItemRequest(intent) }.getOrNull()?.takeIf { it.isValid }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val request = runCatching { launcherApps.getPinItemRequest(intent) }.getOrNull()
+        pendingWidgetId = savedInstanceState?.getInt(KEY_PENDING_WIDGET) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        val request = pinRequest()
+        if (request?.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_APPWIDGET) {
+            confirmWidget(request)
+            return
+        }
         val shortcut = request
-            ?.takeIf { it.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT && it.isValid }
+            ?.takeIf { it.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT }
             ?.shortcutInfo
         if (request == null || shortcut == null) {
             finish()
@@ -86,18 +122,116 @@ class AddShortcutActivity : ComponentActivity() {
         val icons = IconCache(this)
         setContent {
             LauncherTheme {
+                val label = remember(shortcut) {
+                    (shortcut.shortLabel ?: shortcut.longLabel)?.toString()?.trim().orEmpty().ifEmpty { shortcut.id }
+                }
                 ConfirmSheet(
-                    shortcut = shortcut,
-                    icon = { px ->
+                    label = label,
+                    image = {
+                        val iconSize = 72.dp
+                        val px = with(LocalDensity.current) { iconSize.roundToPx() }
                         val style = rememberIconStyle(settings)
-                        produceState<ImageBitmap?>(null, style) { value = icons.pinned(shortcut, px, style) }.value
+                        val bitmap = produceState<ImageBitmap?>(null, style) { value = icons.pinned(shortcut, px, style) }.value
+                        Box(Modifier.size(iconSize)) {
+                            bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.size(iconSize)) }
+                        }
                     },
-                    appLabel = { appLabel(shortcut) },
+                    appLabel = { appLabel(shortcut.`package`, shortcut.userHandle) },
                     onAdd = { add(request, shortcut, settings) },
                     onCancel = ::finish,
                 )
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_PENDING_WIDGET, pendingWidgetId)
+    }
+
+    private fun confirmWidget(request: LauncherApps.PinItemRequest) {
+        val info = runCatching { request.getAppWidgetProviderInfo(this) }.getOrNull()
+        if (info == null) {
+            finish()
+            return
+        }
+        // As for shortcuts: private space widgets never go on home.
+        if (isPrivateSpace(info.profile)) {
+            Toast.makeText(this, "Private space widgets can't be added to the home screen", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        val settings = LauncherSettings(this)
+        val label = runCatching { info.loadLabel(packageManager) }.getOrNull() ?: info.provider.shortClassName
+        setContent {
+            LauncherTheme {
+                ConfirmSheet(
+                    label = label,
+                    image = {
+                        val maxPx = with(LocalDensity.current) { 160.dp.roundToPx() * 2 }
+                        val preview = produceState<ImageBitmap?>(null, info) { value = loadWidgetPreview(this@AddShortcutActivity, info, maxPx) }.value
+                        Box(Modifier.heightIn(min = 72.dp, max = 160.dp), contentAlignment = Alignment.Center) {
+                            preview?.let { Image(it, contentDescription = null, contentScale = ContentScale.Fit) }
+                        }
+                    },
+                    appLabel = { appLabel(info.provider.packageName, info.profile) },
+                    onAdd = { addWidget(request, info, settings) },
+                    onCancel = ::finish,
+                )
+            }
+        }
+    }
+
+    private fun addWidget(request: LauncherApps.PinItemRequest, info: AppWidgetProviderInfo, settings: LauncherSettings) {
+        if (pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) return // already waiting for the dialog
+        val grid = settings.grid.value.size
+        val cell = widgets.cellSize(grid)
+        val span = WidgetSizing.defaultSpan(info.sizeSpec(widgets.density), cell, grid)
+        val id = runCatching { widgets.allocate() }.getOrNull()
+        if (id == null) {
+            Toast.makeText(this, "Couldn't add the widget", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        val options = sizeOptions(span, cell)
+        val bound = runCatching { widgets.manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, options) }
+            .onFailure { Log.w(TAG, "binding ${info.provider} failed", it) }
+            .getOrDefault(false)
+        if (bound) {
+            acceptWidget(request, id, settings)
+            return
+        }
+        pendingWidgetId = id
+        val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
+        runCatching { bindWidget.launch(ask) }.onFailure {
+            pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+            cancelWidget(id)
+        }
+    }
+
+    /** The widget [id] is bound: hand it to the requesting app, then place it. */
+    private fun acceptWidget(request: LauncherApps.PinItemRequest, id: Int, settings: LauncherSettings) {
+        val info = runCatching { request.getAppWidgetProviderInfo(this) }.getOrNull() ?: return cancelWidget(id)
+        val accepted = runCatching { request.accept(Bundle().apply { putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, id) }) }
+            .onFailure { Log.w(TAG, "accepting widget ${info.provider} failed", it) }
+            .getOrDefault(false)
+        if (!accepted) return cancelWidget(id)
+        val grid = settings.grid.value.size
+        val span = WidgetSizing.defaultSpan(info.sizeSpec(widgets.density), widgets.cellSize(grid), grid)
+        val item = WorkspaceItem.Widget(id, info.provider, info.profile)
+        val placed = LauncherPrefs.get(this).updateWorkspace { it.add(item, Container.Home, grid, span) }
+        if (!placed) return cancelWidget(id)
+        finish()
+    }
+
+    private fun cancelWidget(id: Int) {
+        widgets.delete(id)
+        Toast.makeText(this, "Couldn't add the widget", Toast.LENGTH_SHORT).show()
+        finish()
     }
 
     private fun add(request: LauncherApps.PinItemRequest, shortcut: ShortcutInfo, settings: LauncherSettings) {
@@ -130,30 +264,29 @@ class AddShortcutActivity : ComponentActivity() {
             runCatching { launcherApps.getLauncherUserInfo(user)?.userType == UserManager.USER_TYPE_PROFILE_PRIVATE }
                 .getOrDefault(false)
 
-    private suspend fun appLabel(shortcut: ShortcutInfo): String? = withContext(Dispatchers.IO) {
+    private suspend fun appLabel(packageName: String, user: UserHandle): String? = withContext(Dispatchers.IO) {
         runCatching {
-            launcherApps.getApplicationInfo(shortcut.`package`, 0, shortcut.userHandle).loadLabel(packageManager).toString()
+            launcherApps.getApplicationInfo(packageName, 0, user).loadLabel(packageManager).toString()
         }.getOrNull()
     }
 
     private companion object {
         const val TAG = "AddShortcutActivity"
+        const val KEY_PENDING_WIDGET = "pendingWidgetId"
     }
 }
 
+/** The confirmation sheet: [image] (the shortcut's icon or widget's preview), [label] and the app's name. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ConfirmSheet(
-    shortcut: ShortcutInfo,
-    icon: @Composable (sizePx: Int) -> ImageBitmap?,
+    label: String,
+    image: @Composable () -> Unit,
     appLabel: suspend () -> String?,
     onAdd: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    val label = remember(shortcut) { (shortcut.shortLabel ?: shortcut.longLabel)?.toString()?.trim().orEmpty().ifEmpty { shortcut.id } }
-    val app by produceState<String?>(null, shortcut) { value = appLabel() }
-    val iconSize = 72.dp
-    val bitmap = icon(with(LocalDensity.current) { iconSize.roundToPx() })
+    val app by produceState<String?>(null, label) { value = appLabel() }
 
     ModalBottomSheet(onDismissRequest = onCancel, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))) {
         Column(
@@ -165,9 +298,7 @@ private fun ConfirmSheet(
         ) {
             Text("Add to home screen", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(24.dp))
-            Box(Modifier.size(iconSize)) {
-                bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.size(iconSize)) }
-            }
+            image()
             Spacer(Modifier.height(12.dp))
             Text(
                 label,

@@ -16,7 +16,9 @@ import androidx.compose.ui.layout.boundsInRoot
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.ItemPos
+import art.calebstew.launcher.data.Span
 import art.calebstew.launcher.data.WorkspaceItem
+import kotlin.math.roundToInt
 
 /** Where a dragged icon came from. */
 sealed interface DragSource {
@@ -32,9 +34,23 @@ sealed interface DropTarget {
     data object Remove : DropTarget
 }
 
-class DragSession(val item: WorkspaceItem, val source: DragSource, val icon: ImageBitmap?) {
+/**
+ * A drag in progress. Icons are drawn at icon size centred on the finger. A widget is drawn
+ * at its own size from its snapshot [icon], held at [grab] (the finger's offset from the
+ * snapshot's top-left corner, in px), and drops by the top-left cell of its [span].
+ */
+class DragSession(
+    val item: WorkspaceItem,
+    val source: DragSource,
+    val icon: ImageBitmap?,
+    val span: Span = Span.ONE,
+    val grab: Offset = Offset.Zero,
+) {
     /** Finger position in root coordinates. */
     var pointer by mutableStateOf(Offset.Unspecified)
+
+    /** Widgets are drawn as a snapshot at full size rather than as an icon. */
+    val isWidget: Boolean get() = item is WorkspaceItem.Widget
 }
 
 /**
@@ -68,8 +84,11 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
     /** Width of the page-turn zone inside each side of the home grid. */
     var edgeWidthPx = 0f
 
+    /** Gap between a widget's cells and the widget itself, on each side. */
+    var widgetInsetPx = 0f
+
     /** Current drop target, recomputed as the finger moves. */
-    val target: DropTarget? get() = session?.let { targetAt(it.pointer, it.source) }
+    val target: DropTarget? get() = session?.let(::targetOf)
 
     /**
      * -1 or 1 while the dragged icon is held near the left or right edge of the home grid
@@ -87,8 +106,14 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
             }
         }
 
-    fun start(item: WorkspaceItem, source: DragSource, icon: ImageBitmap?, pointer: Offset) {
-        session = DragSession(item, source, icon).also { it.pointer = pointer }
+    /**
+     * True while a finger is down on a widget. The widget's own views take the touch, so the
+     * home background's long-press menu would otherwise open alongside the widget's.
+     */
+    var widgetTouched = false
+
+    fun start(item: WorkspaceItem, source: DragSource, icon: ImageBitmap?, pointer: Offset, span: Span = Span.ONE, grab: Offset = Offset.Zero) {
+        session = DragSession(item, source, icon, span, grab).also { it.pointer = pointer }
     }
 
     fun move(pointer: Offset) {
@@ -98,7 +123,7 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
     fun end() {
         val s = session ?: return
         session = null
-        onDrop(s, targetAt(s.pointer, s.source))
+        onDrop(s, targetOf(s))
     }
 
     fun cancel() {
@@ -109,14 +134,30 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
     /** Whether [pos] is the dragged item's original position (shown empty while dragging). */
     fun isDragSource(pos: ItemPos): Boolean = (session?.source as? DragSource.Placed)?.pos == pos
 
-    private fun targetAt(p: Offset, source: DragSource): DropTarget? {
+    private fun targetOf(s: DragSession): DropTarget? {
+        val p = s.pointer
         if (!p.isSpecified) return null
         return when {
-            source is DragSource.Placed && p in removeArea.bounds -> DropTarget.Remove
+            s.source is DragSource.Placed && p in removeArea.bounds -> DropTarget.Remove
+            p in homeArea.bounds && s.isWidget ->
+                widgetCellIn(homeArea.bounds, p - s.grab - Offset(widgetInsetPx, widgetInsetPx), s.span)
             p in homeArea.bounds -> cellIn(homeArea.bounds, p, Container.Home, grid.homeColumns, grid.homeRows)
-            p in dockArea.bounds -> cellIn(dockArea.bounds, p, Container.Dock, grid.dockSlots, 1)
+            // Widgets only go on home pages.
+            p in dockArea.bounds && !s.isWidget -> cellIn(dockArea.bounds, p, Container.Dock, grid.dockSlots, 1)
             else -> null
         }
+    }
+
+    /**
+     * The top-left cell for a widget whose top-left corner is at [corner]: the nearest cell
+     * corner, kept so the whole widget is on the page.
+     */
+    private fun widgetCellIn(bounds: Rect, corner: Offset, span: Span): DropTarget {
+        val cellW = bounds.width / grid.homeColumns
+        val cellH = bounds.height / grid.homeRows
+        val x = ((corner.x - bounds.left) / cellW).roundToInt().coerceIn(0, (grid.homeColumns - span.x).coerceAtLeast(0))
+        val y = ((corner.y - bounds.top) / cellH).roundToInt().coerceIn(0, (grid.homeRows - span.y).coerceAtLeast(0))
+        return DropTarget.Cell(ItemPos(Container.Home, x, y, homePage()))
     }
 
     private fun cellIn(bounds: Rect, p: Offset, container: Container, cols: Int, rows: Int): DropTarget {

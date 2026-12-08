@@ -1,6 +1,7 @@
 package art.calebstew.launcher
 
 import android.app.Application
+import android.appwidget.AppWidgetProviderInfo
 import android.os.SystemClock
 import android.os.UserHandle
 import androidx.lifecycle.AndroidViewModel
@@ -9,8 +10,17 @@ import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.AppKey
 import art.calebstew.launcher.data.AppRepository
 import art.calebstew.launcher.data.AppsState
+import art.calebstew.launcher.data.CellSize
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.GridSize
+import art.calebstew.launcher.data.PlacedItem
+import art.calebstew.launcher.data.Span
+import art.calebstew.launcher.data.WidgetSizeSpec
+import art.calebstew.launcher.data.WidgetSizing
+import art.calebstew.launcher.data.Workspace
+import art.calebstew.launcher.widgets.PendingWidget
+import art.calebstew.launcher.widgets.Widgets
+import art.calebstew.launcher.widgets.sizeSpec
 import art.calebstew.launcher.data.IconCache
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.LauncherPrefs
@@ -45,12 +55,14 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
 
 class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     val repo = AppRepository(app, viewModelScope)
     val prefs = LauncherPrefs.get(app)
     private val pinned = PinnedShortcuts(app, viewModelScope)
+    val widgets = Widgets.get(app)
     val settings = LauncherSettings(app)
     val icons = IconCache(app)
     val actions = SystemActions(app)
@@ -103,10 +115,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * every item would flash as a placeholder.
      */
     private val placedTiles: StateFlow<List<PlacedTile>> =
-        combine(repo.state, prefs.workspace, pinned.shortcuts, lastKnownApps) { state, ws, shortcuts, known ->
+        combine(repo.state, prefs.workspace, pinned.shortcuts, lastKnownApps, widgets.providersChanged) { state, ws, shortcuts, known, _ ->
             if (state.profiles.isEmpty()) return@combine emptyList()
             val byKey = placeable(state.apps)
-            ws.items.map { placed -> PlacedTile(tileFor(placed.key, state, byKey, shortcuts, known), placed.pos) }
+            ws.items.map { placed -> PlacedTile(tileFor(placed.key, placed.span, state, byKey, shortcuts, known), placed.pos, placed.footprint) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Items on the home pages. */
@@ -166,7 +178,20 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 .collect { users -> prefs.reconcileProfiles(users) }
         }
         // Fit the layout whenever the grid size changes (including at start-up).
-        viewModelScope.launch { grid.collect { size -> prefs.updateWorkspace { it.fitTo(size) } } }
+        viewModelScope.launch { grid.collect { size -> prefs.updateWorkspace { it.fitTo(size) { placed -> minSpan(placed, size) } } } }
+
+        // Widget ids the host holds but the layout doesn't (lost placements) only waste the
+        // provider's updates: free them once at start-up. After that, free each widget's id
+        // as it leaves the layout, however it left (Remove, its app uninstalled, ...).
+        widgets.deleteOrphans(prefs.referencedWidgetIds())
+        viewModelScope.launch {
+            var before: Set<Int>? = null
+            prefs.workspace.collect { ws ->
+                val after = prefs.referencedWidgetIds(ws)
+                before?.let { old -> (old - after).forEach(widgets::delete) }
+                before = after
+            }
+        }
 
         pinned.onGone = { gone ->
             prefs.updateWorkspace { ws -> ws.removeAll { it is WorkspaceItem.Shortcut && it.key in gone } }
@@ -221,6 +246,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun drop(item: WorkspaceItem, from: ItemPos?, to: ItemPos): ItemPos? {
         if (item !is WorkspaceItem.Resolved || !mayPlace(item.user)) return null
+        // Widgets only go on home pages.
+        if (item is WorkspaceItem.Widget && to.container != Container.Home) return null
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
             ws.drop(item, from, to, grid.value)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
@@ -236,6 +263,104 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         mayPlace(key.user) && prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Dock, grid.value) }
     fun isInDock(key: AppKey): Boolean =
         prefs.workspace.value.inContainer(Container.Dock).any { it.key == WorkspaceItem.App(key) }
+
+    // Widgets
+
+    /** Size rules of a widget provider, in dp. */
+    fun widgetSpec(info: AppWidgetProviderInfo): WidgetSizeSpec = info.sizeSpec(widgets.density)
+
+    /** The home grid's cell size (measured, or estimated before the first layout). */
+    fun cellSize(): CellSize = widgets.cellSize(grid.value)
+
+    /** The home grid was laid out with cells of [cell] for [size]. */
+    fun onCellSize(size: GridSize, cell: CellSize) {
+        widgets.measuredCell = size to cell
+    }
+
+    /** The smallest span [placed] may shrink to when the grid gets smaller: 1×1 for icons. */
+    private fun minSpan(placed: PlacedItem<WorkspaceItem>, size: GridSize): Span {
+        // Entries this build can't read keep their size; icons can go down to one cell.
+        if (placed.key is WorkspaceItem.Unresolved) return placed.span
+        val widget = placed.key as? WorkspaceItem.Widget ?: return Span.ONE
+        val info = widgets.info(widget.appWidgetId) ?: return placed.span
+        return WidgetSizing.minSpan(widgetSpec(info), widgets.cellSize(size), placed.span)
+    }
+
+    /**
+     * Widget providers that may be placed, grouped by app: personal and work profiles,
+     * never private space ([mayPlace]). Sorted by app name, personal before work.
+     */
+    suspend fun widgetProviders(): List<WidgetGroup> = withContext(Dispatchers.IO) {
+        val app = getApplication<Application>()
+        val pm = app.packageManager
+        val known = repo.state.value.profiles
+        val profiles = known.filter { mayPlaceOnHome(it.kind) }.map { it.user to it.kind }
+            .ifEmpty { listOf(android.os.Process.myUserHandle() to ProfileKind.Personal) }
+        val labels = repo.apps.value.associate { (it.packageName to it.key.user) to it.label }
+        profiles.flatMap { (user, kind) ->
+            widgets.providers(user)
+                .filter { mayPlace(it.profile) }
+                .groupBy { it.provider.packageName }
+                .map { (pkg, infos) ->
+                    val label = labels[pkg to user]
+                        ?: runCatching { infos.first().loadLabel(pm) }.getOrNull()
+                        ?: pkg
+                    WidgetGroup(
+                        appLabel = label,
+                        packageName = pkg,
+                        user = user,
+                        work = kind == ProfileKind.Work,
+                        providers = infos.map { WidgetChoice(it, runCatching { it.loadLabel(pm) }.getOrNull() ?: it.provider.shortClassName) }
+                            .sortedBy { it.label.lowercase() },
+                    )
+                }
+        }.sortedWith(compareBy({ it.appLabel.lowercase() }, { it.work }))
+    }
+
+    /**
+     * Start adding a widget for [info]: checks it may be placed, picks its default span and
+     * allocates its id. The caller then binds it and, if needed, configures it, and ends
+     * with [finishAddWidget] or [cancelAddWidget]. Null if it can't be added.
+     */
+    fun beginAddWidget(info: AppWidgetProviderInfo): PendingWidget? {
+        if (!mayPlace(info.profile)) return null
+        widgets.pending?.let(::cancelAddWidget)
+        val span = WidgetSizing.defaultSpan(widgetSpec(info), cellSize(), grid.value)
+        val id = runCatching { widgets.allocate() }.getOrNull() ?: return null
+        return PendingWidget(id, info, span).also { widgets.pending = it }
+    }
+
+    /**
+     * Place a bound (and configured) widget in the first home area it fits, on a new page
+     * if none has room.
+     *
+     * @return the page it went to, or null if it couldn't be placed (its id is freed).
+     */
+    fun finishAddWidget(pending: PendingWidget): Int? {
+        if (widgets.pending?.appWidgetId == pending.appWidgetId) widgets.pending = null
+        val item = WorkspaceItem.Widget(pending.appWidgetId, pending.info.provider, pending.info.profile)
+        var page: Int? = null
+        val ok = mayPlace(item.user) && prefs.updateWorkspace { ws ->
+            val size = grid.value
+            ws.add(item, Container.Home, size, size.clamp(pending.span))
+                ?.also { out -> page = out.items.last().pos.page.let(out::pageAfterRemovingEmpty) }
+        }
+        if (!ok) widgets.delete(pending.appWidgetId)
+        return page.takeIf { ok }
+    }
+
+    /** The user backed out of binding or configuring: free the id, place nothing. */
+    fun cancelAddWidget(pending: PendingWidget) {
+        if (widgets.pending?.appWidgetId == pending.appWidgetId) widgets.pending = null
+        widgets.delete(pending.appWidgetId)
+    }
+
+    /** Whether the widget at [from] could be moved/resized to cover [span] at [to]. */
+    fun canResize(from: ItemPos, to: ItemPos, span: Span): Boolean =
+        prefs.workspace.value.resize(from, to, span, grid.value) != null
+
+    fun resizeWidget(from: ItemPos, to: ItemPos, span: Span): Boolean =
+        prefs.updateWorkspace { it.resize(from, to, span, grid.value) }
 
     /** The drawer is starting to open: make sure its suggestion row is current. */
     fun onDrawerOpening() = refreshSuggestions(force = false)
@@ -268,6 +393,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun tileFor(
         item: WorkspaceItem,
+        span: Span,
         state: AppsState,
         placeable: Map<AppKey, AppEntry>,
         shortcuts: Map<ShortcutKey, PinnedShortcut>,
@@ -276,7 +402,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         val resolved = when (item) {
             is WorkspaceItem.Unresolved -> {
                 val reason = if (item.stored is StoredItem.Opaque) UnavailableReason.Unreadable else UnavailableReason.Hidden
-                return Tile.Unavailable(item, reason, spanX = item.spanX, spanY = item.spanY)
+                return Tile.Unavailable(item, reason, spanX = span.x, spanY = span.y)
             }
             is WorkspaceItem.Resolved -> item
         }
@@ -289,6 +415,13 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 ?: Tile.Unavailable(item, reason, app = known[resolved.key]?.takeIf { lastKnown })
             is WorkspaceItem.Shortcut -> shortcuts[resolved.key]?.takeIf { visible }?.let(Tile::Shortcut)
                 ?: Tile.Unavailable(item, reason, shortcut = shortcuts[resolved.key]?.takeIf { lastKnown })
+            // Shown even if the system has no provider info for it right now: the host view
+            // then shows the system's "couldn't load" view in its area.
+            is WorkspaceItem.Widget -> if (visible) {
+                Tile.Widget(resolved, widgets.info(resolved.appWidgetId))
+            } else {
+                Tile.Unavailable(item, reason, spanX = span.x, spanY = span.y)
+            }
         }
     }
 
@@ -333,6 +466,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
+
 /** Something shown on the home pages or in the dock. */
 sealed interface Tile {
     /** Identifies what is shown (for Compose keys). */
@@ -345,6 +479,11 @@ sealed interface Tile {
     /** A pinned shortcut. No notification dot: those belong to the app's own icon. */
     data class Shortcut(val shortcut: PinnedShortcut) : Tile {
         override val itemKey: Any get() = shortcut.key
+    }
+
+    /** An app widget; [info] is null if the system doesn't know its provider right now. */
+    data class Widget(val item: WorkspaceItem.Widget, val info: AppWidgetProviderInfo?) : Tile {
+        override val itemKey: Any get() = item
     }
 
     /**
@@ -368,8 +507,19 @@ sealed interface Tile {
     }
 }
 
-/** A tile on the home grid or in the dock at [pos]. */
-data class PlacedTile(val tile: Tile, val pos: ItemPos)
+/** A tile on the home grid or in the dock at [pos] (its top-left cell), covering [span]. */
+data class PlacedTile(val tile: Tile, val pos: ItemPos, val span: Span = Span.ONE)
+
+/** An app's widget providers, for the picker. [work] marks the work profile's copy. */
+data class WidgetGroup(
+    val appLabel: String,
+    val packageName: String,
+    val user: UserHandle,
+    val work: Boolean,
+    val providers: List<WidgetChoice>,
+)
+
+data class WidgetChoice(val info: AppWidgetProviderInfo, val label: String)
 
 /** A dock slot: a pinned item, a suggestion filling an empty slot, or nothing. */
 data class DockSlot(val pos: ItemPos, val tile: Tile?, val pinned: Boolean)

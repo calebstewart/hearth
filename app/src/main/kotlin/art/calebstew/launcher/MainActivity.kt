@@ -1,22 +1,36 @@
 package art.calebstew.launcher
 
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.Lifecycle
 import art.calebstew.launcher.ui.HomeEvent
 import art.calebstew.launcher.ui.HomeScreen
 import art.calebstew.launcher.ui.LauncherTheme
+import art.calebstew.launcher.widgets.PendingWidget
+import art.calebstew.launcher.widgets.needsConfiguration
+import art.calebstew.launcher.widgets.sizeOptions
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 
 class MainActivity : ComponentActivity() {
     private val vm: LauncherViewModel by viewModels()
     private val events = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** The system's "Allow Hearth to create widgets and access their data?" dialog. */
+    private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val pending = vm.widgets.pending ?: return@registerForActivityResult
+        if (result.resultCode == RESULT_OK) afterBind(pending) else vm.cancelAddWidget(pending)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Light system-bar icons: home content sits on the wallpaper, drawer on a dark/tinted scrim.
@@ -27,9 +41,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             LauncherTheme {
-                HomeScreen(vm, events)
+                HomeScreen(vm, events, onAddWidget = ::addWidget)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Widgets update only while home can be seen, as in Launcher3.
+        vm.widgets.startListening()
     }
 
     override fun onResume() {
@@ -39,6 +59,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        vm.widgets.stopListening()
         // Coming back from an app should land on the home screen, not the drawer.
         events.tryEmit(HomeEvent.Hidden)
     }
@@ -53,5 +74,68 @@ class MainActivity : ComponentActivity() {
         ) {
             events.tryEmit(HomeEvent.HomePressed)
         }
+    }
+
+    /**
+     * Add the widget picked in the picker: allocate an id, bind it (asking the user the
+     * first time, through the system dialog), configure it if the provider wants that, then
+     * place it in the first home area it fits. Backing out of any step frees the id.
+     */
+    private fun addWidget(info: AppWidgetProviderInfo) {
+        val pending = vm.beginAddWidget(info) ?: return toast("Couldn't add the widget")
+        val options = sizeOptions(pending.span, vm.cellSize())
+        val bound = runCatching {
+            vm.widgets.manager.bindAppWidgetIdIfAllowed(pending.appWidgetId, info.profile, info.provider, options)
+        }.onFailure { Log.w(TAG, "binding ${info.provider} failed", it) }.getOrDefault(false)
+        if (bound) {
+            afterBind(pending)
+            return
+        }
+        val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pending.appWidgetId)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
+        runCatching { bindWidget.launch(ask) }.onFailure {
+            Log.w(TAG, "can't ask to bind ${info.provider}", it)
+            vm.cancelAddWidget(pending)
+            toast("Couldn't add the widget")
+        }
+    }
+
+    private fun afterBind(pending: PendingWidget) {
+        if (!pending.info.needsConfiguration) {
+            place(pending)
+            return
+        }
+        // Started through the host, since the configure activity may be in the work profile.
+        // The result arrives in onActivityResult.
+        runCatching { vm.widgets.startConfigure(this, pending.appWidgetId, REQUEST_CONFIGURE_WIDGET) }.onFailure {
+            Log.w(TAG, "configuring ${pending.info.provider} failed", it)
+            vm.cancelAddWidget(pending)
+            toast("Couldn't set up the widget")
+        }
+    }
+
+    private fun place(pending: PendingWidget) {
+        val page = vm.finishAddWidget(pending) ?: return toast("Couldn't add the widget")
+        events.tryEmit(HomeEvent.ShowPage(page))
+    }
+
+    // AppWidgetHost.startAppWidgetConfigureActivityForResult only reports back here: it
+    // starts the activity through an IntentSender the Activity Result API can't wrap.
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_CONFIGURE_WIDGET) return
+        val pending = vm.widgets.pending ?: return
+        if (resultCode == RESULT_OK) place(pending) else vm.cancelAddWidget(pending)
+    }
+
+    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+
+    private companion object {
+        const val TAG = "MainActivity"
+        const val REQUEST_CONFIGURE_WIDGET = 0x4ea9
     }
 }

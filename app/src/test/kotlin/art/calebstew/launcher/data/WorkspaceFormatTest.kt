@@ -104,7 +104,8 @@ class WorkspaceFormatTest {
 
     @Test
     fun `unknown kinds round-trip byte for byte, with their span`() {
-        // A newer build may add kinds (widgets) and fields (spans).
+        // A newer build may add kinds and fields. (This widget line has no provider, so this
+        // build can't read it either.)
         val widget = """{"container":"Home","page":1,"x":0,"y":0,"spanX":2,"spanY":3,"item":{"kind":"widget","id":42,"user":0}}"""
         val text = listOf(
             widget,
@@ -162,6 +163,89 @@ class WorkspaceFormatTest {
             ),
         )
         assertEquals(layout, decode(WorkspaceFormat.encode(layout)))
+    }
+
+    // Widgets
+
+    private fun widget(id: Int, user: Long = 0) = StoredItem.Widget(id, "com.example.clock/.ClockWidget", user)
+
+    @Test
+    fun `widgets round-trip with their spans`() {
+        val layout = Workspace(
+            listOf(
+                PlacedItem(widget(7), home(0, 0), Span(4, 2)),
+                PlacedItem(widget(8, user = 10), home(1, 2, page = 2), Span(2, 3)),
+                PlacedItem(widget(9), home(3, 3), Span.ONE),
+                PlacedItem(app("a"), home(0, 2)),
+            ),
+        )
+        assertEquals(layout, decode(WorkspaceFormat.encode(layout)))
+    }
+
+    @Test
+    fun `a widget line carries its span and the widget's own fields`() {
+        val text = WorkspaceFormat.encode(Workspace(listOf(PlacedItem(widget(42, user = 3), home(1, 0), Span(3, 2)))))
+        val obj = JSONObject(text)
+        assertEquals(3, obj.getInt("spanX"))
+        assertEquals(2, obj.getInt("spanY"))
+        val item = obj.getJSONObject("item")
+        assertEquals("widget", item.getString("kind"))
+        assertEquals(42, item.getInt("id"))
+        assertEquals("com.example.clock/.ClockWidget", item.getString("provider"))
+        assertEquals(3L, item.getLong("user"))
+    }
+
+    @Test
+    fun `single-cell items are written without span fields`() {
+        // So lines for apps and shortcuts are exactly what builds before widgets wrote.
+        val text = WorkspaceFormat.encode(Workspace(listOf(PlacedItem(app("a"), home(0, 0)), PlacedItem(widget(1), home(1, 0)))))
+        text.lines().forEach { line ->
+            val obj = JSONObject(line)
+            assertTrue(!obj.has("spanX") && !obj.has("spanY"))
+        }
+    }
+
+    @Test
+    fun `lines without a span are one cell, as written before widgets`() {
+        val text = """{"container":"Home","page":0,"x":1,"y":0,"item":{"kind":"app","component":"a/.A","user":0}}"""
+        assertEquals(Span.ONE, decode(text).items.single().span)
+    }
+
+    @Test
+    fun `malformed widget lines are kept as they are, not read`() {
+        val good = """{"container":"Home","page":0,"x":0,"y":0,"spanX":2,"spanY":2,"item":{"kind":"widget","id":5,"provider":"p/.W","user":0}}"""
+        val bad = listOf(
+            // Bad spans.
+            """{"container":"Home","page":0,"x":0,"y":2,"spanX":0,"spanY":2,"item":{"kind":"widget","id":6,"provider":"p/.W","user":0}}""",
+            """{"container":"Home","page":0,"x":0,"y":2,"spanX":2,"spanY":-1,"item":{"kind":"widget","id":6,"provider":"p/.W","user":0}}""",
+            """{"container":"Home","page":0,"x":0,"y":2,"spanX":"2","spanY":2,"item":{"kind":"widget","id":6,"provider":"p/.W","user":0}}""",
+            """{"container":"Home","page":0,"x":0,"y":2,"spanX":2.5,"spanY":2,"item":{"kind":"widget","id":6,"provider":"p/.W","user":0}}""",
+            // Bad widget fields.
+            """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":0,"provider":"p/.W","user":0}}""",
+            """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":-3,"provider":"p/.W","user":0}}""",
+            """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":"6","provider":"p/.W","user":0}}""",
+            """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","provider":"p/.W","user":0}}""",
+            """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":6,"provider":"no-slash","user":0}}""",
+            """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":6,"user":0}}""",
+            """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":6,"provider":"p/.W"}}""",
+            // Widgets don't go in the dock.
+            """{"container":"Dock","page":0,"x":0,"y":0,"item":{"kind":"widget","id":6,"provider":"p/.W","user":0}}""",
+        )
+        val layout = WorkspaceFormat.decode((listOf(good) + bad).joinToString("\n"), WorkspaceFormat.CURRENT)
+        val items = layout.workspace.items
+        assertEquals(PlacedItem<StoredItem>(StoredItem.Widget(5, "p/.W", 0), home(0, 0), Span(2, 2)), items.first())
+        assertEquals(bad, items.drop(1).map { (it.key as StoredItem.Opaque).line })
+        // Written back unchanged.
+        assertEquals(bad, WorkspaceFormat.encode(layout).lines().drop(1))
+    }
+
+    @Test
+    fun `widget ids are found in lines this build couldn't read`() {
+        assertEquals(6, WorkspaceFormat.widgetIdIn("""{"container":"Dock","page":0,"x":0,"y":0,"item":{"kind":"widget","id":6,"provider":"p/.W","user":0}}"""))
+        assertEquals(7, WorkspaceFormat.widgetIdIn("""{"container":"Attic","item":{"kind":"widget","id":7}}"""))
+        assertNull(WorkspaceFormat.widgetIdIn("""{"item":{"kind":"app","id":7}}"""))
+        assertNull(WorkspaceFormat.widgetIdIn("""{"item":{"kind":"widget","id":0}}"""))
+        assertNull(WorkspaceFormat.widgetIdIn("not json"))
     }
 
     @Test

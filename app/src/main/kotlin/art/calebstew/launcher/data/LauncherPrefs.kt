@@ -42,7 +42,7 @@ class LauncherPrefs private constructor(context: Context) {
         return true
     }
 
-    /** Forget items (apps and shortcuts) whose package is no longer installed. */
+    /** Forget items (apps, shortcuts and widgets) whose package is no longer installed. */
     fun pruneUninstalled(isInstalled: (packageName: String, user: UserHandle) -> Boolean) {
         updateWorkspace { ws -> ws.removeAll { it is WorkspaceItem.Resolved && !isInstalled(it.packageName, it.user) } }
     }
@@ -65,6 +65,28 @@ class LauncherPrefs private constructor(context: Context) {
                 isRemoved = { it is WorkspaceItem.Resolved && it.user !in live && userManager.getSerialNumberForUser(it.user) == -1L },
             )
         }
+    }
+
+    /**
+     * Ids of every widget [ws] refers to, including entries that can't be resolved or read
+     * right now and stored lines without a position: none of those may be freed as orphans,
+     * or the widget would be gone when the entry comes back.
+     */
+    fun referencedWidgetIds(ws: Workspace<WorkspaceItem> = _workspace.value): Set<Int> {
+        val ids = HashSet<Int>()
+        ws.items.forEach { placed ->
+            when (val key = placed.key) {
+                is WorkspaceItem.Widget -> ids += key.appWidgetId
+                is WorkspaceItem.Unresolved -> when (val stored = key.stored) {
+                    is StoredItem.Widget -> ids += stored.appWidgetId
+                    is StoredItem.Opaque -> WorkspaceFormat.widgetIdIn(stored.line)?.let(ids::add)
+                    else -> Unit
+                }
+                else -> Unit
+            }
+        }
+        unplaced.forEach { line -> WorkspaceFormat.widgetIdIn(line)?.let(ids::add) }
+        return ids
     }
 
     private fun saveWorkspace(ws: Workspace<WorkspaceItem>) {
@@ -114,6 +136,7 @@ class LauncherPrefs private constructor(context: Context) {
     private fun toStored(item: WorkspaceItem): StoredItem = when (item) {
         is WorkspaceItem.App -> StoredItem.App(item.key.component.flattenToString(), serialOf(item.user))
         is WorkspaceItem.Shortcut -> StoredItem.Shortcut(item.key.packageName, item.key.id, serialOf(item.user))
+        is WorkspaceItem.Widget -> StoredItem.Widget(item.appWidgetId, item.provider.flattenToString(), serialOf(item.user))
         is WorkspaceItem.Unresolved -> item.stored
     }
 
@@ -130,6 +153,11 @@ class LauncherPrefs private constructor(context: Context) {
         }
         is StoredItem.Shortcut -> userManager.getUserForSerialNumber(item.userSerial)?.let { user ->
             WorkspaceItem.Shortcut(ShortcutKey(item.packageName, item.id, user))
+        }
+        is StoredItem.Widget -> {
+            val provider = ComponentName.unflattenFromString(item.provider)
+            val user = userManager.getUserForSerialNumber(item.userSerial)
+            if (provider != null && user != null) WorkspaceItem.Widget(item.appWidgetId, provider, user) else null
         }
         is StoredItem.Opaque -> null
     }
