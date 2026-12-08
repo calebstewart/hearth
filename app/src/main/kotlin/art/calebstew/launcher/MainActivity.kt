@@ -160,7 +160,7 @@ class MainActivity : ComponentActivity() {
         if (info == null) {
             Log.w(TAG, "widget ${pending.appWidgetId} (${pending.provider}) isn't bound")
             vm.cancelAddWidget(pending)
-            toast("Couldn't add the widget")
+            toast(R.string.add_widget_failed)
             return
         }
         if (!info.needsConfiguration) {
