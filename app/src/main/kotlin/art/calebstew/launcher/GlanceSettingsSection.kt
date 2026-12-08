@@ -104,7 +104,7 @@ private fun CalendarAccessItem() {
     )
 }
 
-private fun openAppDetails(context: Context) {
+internal fun openAppDetails(context: Context) {
     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
     if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     context.startActivity(intent)

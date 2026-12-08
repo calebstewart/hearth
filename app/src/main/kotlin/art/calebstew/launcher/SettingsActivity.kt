@@ -1,6 +1,13 @@
 package art.calebstew.launcher
 
+import android.Manifest
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import android.os.Bundle
 import android.os.Process
 import androidx.activity.ComponentActivity
@@ -246,6 +253,7 @@ private fun SettingsScreen(
                     onChange = settings::setWebSuggestions,
                 )
             }
+            item(key = "contacts-search") { ContactsSearchItem(settings) }
 
             section(R.string.settings_system)
             item(key = "default-home") {
@@ -260,6 +268,53 @@ private fun SettingsScreen(
             }
         }
     }
+}
+
+/**
+ * Contacts in drawer search (opt-in). On only while both the setting and READ_CONTACTS are:
+ * turning it on asks for the permission and only switches on once it's granted. If the
+ * system won't ask any more (denied for good), it opens App info instead, where contacts
+ * access can be allowed; the setting is then on and takes effect once access is granted.
+ */
+@Composable
+private fun ContactsSearchItem(settings: LauncherSettings) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val enabled by settings.contactsSearch.collectAsStateWithLifecycle()
+
+    // Contacts access can also change in system Settings; re-check whenever we come back.
+    fun hasPermission() = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    var granted by remember { mutableStateOf(hasPermission()) }
+    LifecycleResumeEffect(Unit) {
+        granted = hasPermission()
+        onPauseOrDispose { }
+    }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        granted = ok
+        if (ok) settings.setContactsSearch(true)
+    }
+
+    SwitchItem(
+        title = stringResource(R.string.settings_contacts_search),
+        summary = stringResource(R.string.settings_contacts_search_summary),
+        checked = enabled && granted,
+        onChange = { on ->
+            when {
+                !on -> settings.setContactsSearch(false)
+                granted -> settings.setContactsSearch(true)
+                // Denied for good: the system won't show the dialog again, so send them to App info.
+                activity != null && settings.contactsPermissionAsked &&
+                    !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_CONTACTS) -> {
+                    settings.setContactsSearch(true)
+                    openAppDetails(context)
+                }
+                else -> {
+                    settings.contactsPermissionAsked = true
+                    request.launch(Manifest.permission.READ_CONTACTS)
+                }
+            }
+        },
+    )
 }
 
 private fun LazyListScope.hiddenSuggestions(blocked: Set<String>, settings: LauncherSettings) {
