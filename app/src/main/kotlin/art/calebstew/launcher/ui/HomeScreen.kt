@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -45,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.isSpecified
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -268,7 +266,9 @@ private fun HomeGrid(vm: LauncherViewModel, modifier: Modifier = Modifier) {
         val cellH = maxHeight / GRID.homeRows
 
         target?.takeIf { it.container == Container.Home }?.let { pos ->
-            DropHighlight(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH))
+            Box(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH), contentAlignment = Alignment.Center) {
+                DropOutline(showLabel = true)
+            }
         }
 
         items.forEach { (app, pos) ->
@@ -301,8 +301,8 @@ private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier) {
     Row(modifier) {
         slots.forEach { slot ->
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                if (target == slot.pos) DropHighlight(Modifier.matchParentSize())
                 DockIcon(vm, slot, hidden = drag.isDragSource(slot.pos))
+                if (target == slot.pos) DropOutline(showLabel = false)
             }
         }
     }
@@ -312,7 +312,7 @@ private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier) {
 private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
     val app = slot.app
     if (app == null) {
-        Spacer(Modifier.size(IconSize).padding(vertical = 6.dp))
+        Spacer(Modifier.padding(vertical = 6.dp).size(IconSize))
         return
     }
     AppIcon(
@@ -332,16 +332,6 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
                 IconMenuAction("Don't suggest app") { vm.dontSuggest(app) },
             )
         },
-    )
-}
-
-@Composable
-private fun DropHighlight(modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .padding(4.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color.White.copy(alpha = 0.22f)),
     )
 }
 
