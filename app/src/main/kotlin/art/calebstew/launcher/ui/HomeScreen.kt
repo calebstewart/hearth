@@ -97,11 +97,12 @@ sealed interface HomeEvent {
 }
 
 /**
- * @param onAddWidget called with the widget the user picked in the widget picker; the
- *   activity binds, configures and places it.
+ * @param onAddWidget called with the widget the user picked in the widget picker, and the
+ *   home cell it was dragged to (null when tapped); the activity binds, configures and
+ *   places it.
  */
 @Composable
-fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (AppWidgetProviderInfo) -> Unit) {
+fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (AppWidgetProviderInfo, ItemPos?) -> Unit) {
     val drawer = rememberDrawerState()
     val drawerContent = rememberDrawerContentState()
     val haptics = LocalHapticFeedback.current
@@ -278,7 +279,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
                         isIconHeld = {
                             drag.iconHeld || drag.session != null ||
                                 widgetUi.selection != WidgetSelection.None || drag.scrollableWidgetTouched ||
-                                folderUi.openId != null
+                                folderUi.openId != null || pickerOpen
                         },
                         shadeTriggerPx = shadeTrigger,
                         onDrawerDragStart = {
@@ -298,7 +299,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
                     onWidgets = { pickerOpen = true },
                     modifier = Modifier
                         .fillMaxSize()
-                        .hiddenFromAccessibility(drawerShowing || folderUi.isShowing)
+                        .hiddenFromAccessibility(drawerShowing || folderUi.isShowing || pickerOpen)
                         .graphicsLayer {
                             val p = drawer.progress
                             alpha = 1f - p
@@ -321,23 +322,25 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
                     drawer = drawer,
                     content = drawerContent,
                     pill = pill,
-                    modifier = Modifier.fillMaxSize().hiddenFromAccessibility(folderUi.isShowing),
+                    modifier = Modifier.fillMaxSize().hiddenFromAccessibility(folderUi.isShowing || pickerOpen),
                 )
 
                 FolderPanel(vm, folderUi)
 
-                DragOverlay(drag)
-
+                // In this window rather than a dialog's, so a widget can be dragged out of it
+                // onto home (it stays composed, unseen, until that drag ends).
                 if (pickerOpen) {
                     WidgetPicker(
                         vm,
-                        onPick = { info ->
+                        onPick = { info, target ->
                             pickerOpen = false
-                            onAddWidget(info)
+                            onAddWidget(info, target)
                         },
                         onDismiss = { pickerOpen = false },
                     )
                 }
+
+                DragOverlay(drag)
             }
         }
     }

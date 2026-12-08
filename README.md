@@ -49,8 +49,15 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   uninstalled, it disappears. Shortcuts don't get notification dots. Only the default home
   app is offered these requests.
 - **Widgets**: long-press the home background → *Widgets* lists every app's widgets
-  (personal and work, never private space) with previews and sizes. Tap one to add it to
-  the first home area it fits (a new page if none has room). The first time, Android asks
+  (personal and work, never private space) with previews and sizes. A search field filters
+  them by app or widget name (ignoring case and accents), and a *Suggested* section leads
+  with widgets from the apps you use most (the same predictions as the app suggestions),
+  topped up with common ones such as clock, calendar and weather. Tap one to add it to
+  the first home area it fits (a new page if none has room), or touch & hold it and drag
+  it to a chosen spot: the picker steps aside, an outline shows the widget's footprint,
+  and holding at the edge turns the page. Only after a drop on a home cell is the widget
+  bound, set up and placed there (or in the nearest free area if that spot was taken
+  meanwhile); letting go elsewhere adds nothing. The first time, Android asks
   whether Hearth may add widgets; widgets that need setting up open their setup screen,
   and backing out adds nothing. Apps can also ask to pin a widget (e.g. from their own
   settings); Hearth confirms with the same sheet as shortcuts. Widgets respond to taps and
@@ -366,7 +373,7 @@ to `main` and on pull requests.
 
 ## Roadmap ideas
 
-- Widgets: drag one from the picker to a chosen spot; reflow icons out of a widget's way
+- Widgets: reflow icons out of a widget's way
   instead of looking for the nearest free area (as Pixel does); live resizing.
 - Pinned shortcuts: drag one from the confirmation sheet straight to a chosen cell, as Pixel
   does, and badge shortcut icons with their app's icon.

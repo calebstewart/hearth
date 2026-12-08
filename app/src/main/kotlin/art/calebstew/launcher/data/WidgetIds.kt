@@ -59,14 +59,30 @@ object InFlightWidgets {
  * A widget being added from the picker, as saved with the activity's state so the add can
  * finish after the process was killed while the bind dialog or the widget's setup screen
  * showed (as Launcher3 does): the id, its provider (a flattened `ComponentName`) and
- * profile (as a serial number), and the span it is placed at.
+ * profile (as a serial number), the span it is placed at, and the home cell it was dragged
+ * to ([target], its top-left; null when it was tapped, which places it in the first free
+ * area).
  */
-data class SavedWidgetAdd(val appWidgetId: Int, val provider: String, val userSerial: Long, val span: Span) {
+data class SavedWidgetAdd(val appWidgetId: Int, val provider: String, val userSerial: Long, val span: Span, val target: ItemPos? = null) {
     companion object {
-        /** Read back from saved values; null if they don't make a valid add (or there was none). */
-        fun of(appWidgetId: Int, provider: String?, userSerial: Long, spanX: Int, spanY: Int): SavedWidgetAdd? {
+        /**
+         * Read back from saved values; null if they don't make a valid add (or there was
+         * none). A target with a negative page or cell (none saved) is no target.
+         */
+        fun of(
+            appWidgetId: Int,
+            provider: String?,
+            userSerial: Long,
+            spanX: Int,
+            spanY: Int,
+            targetPage: Int = -1,
+            targetX: Int = -1,
+            targetY: Int = -1,
+        ): SavedWidgetAdd? {
             if (appWidgetId <= 0 || provider == null || '/' !in provider || userSerial < 0 || spanX < 1 || spanY < 1) return null
-            return SavedWidgetAdd(appWidgetId, provider, userSerial, Span(spanX, spanY))
+            val target = ItemPos(Container.Home, targetX, targetY, targetPage)
+                .takeIf { targetPage >= 0 && targetX >= 0 && targetY >= 0 }
+            return SavedWidgetAdd(appWidgetId, provider, userSerial, Span(spanX, spanY), target)
         }
     }
 }

@@ -449,18 +449,26 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * Start adding a widget for [info]: checks it may be placed, picks its default span and
      * allocates its id. The caller then binds it and, if needed, configures it, and ends
      * with [finishAddWidget] or [cancelAddWidget]. Null if it can't be added.
+     *
+     * @param target where it was dragged to from the picker (its top-left home cell), or
+     *   null to place it in the first free area.
      */
-    fun beginAddWidget(info: AppWidgetProviderInfo): PendingWidget? {
+    fun beginAddWidget(info: AppWidgetProviderInfo, target: ItemPos? = null): PendingWidget? {
         if (!mayPlace(info.profile)) return null
         widgets.pending?.let(::cancelAddWidget)
-        val span = WidgetSizing.defaultSpan(widgetSpec(info), cellSize(), grid.value)
+        val span = widgetSpan(info)
         val id = runCatching { widgets.allocate() }.getOrNull() ?: return null
-        return PendingWidget(id, info.provider, info.profile, span).also { widgets.pending = it }
+        return PendingWidget(id, info.provider, info.profile, span, target?.takeIf { it.container == Container.Home })
+            .also { widgets.pending = it }
     }
 
+    /** The span a new widget of [info] is placed at. */
+    fun widgetSpan(info: AppWidgetProviderInfo): Span =
+        runCatching { WidgetSizing.defaultSpan(widgetSpec(info), cellSize(), grid.value) }.getOrDefault(Span.ONE)
+
     /**
-     * Place a bound (and configured) widget in the first home area it fits, on a new page
-     * if none has room.
+     * Place a bound (and configured) widget: near where it was dragged to ([Workspace.addNear]),
+     * or else in the first home area it fits, on a new page if none has room.
      *
      * @return the page it went to, or null if it couldn't be placed (its id is freed).
      */
@@ -470,8 +478,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         var page: Int? = null
         val ok = mayPlace(item.user) && prefs.updateWorkspace { ws ->
             val size = grid.value
-            ws.add(item, Container.Home, size, size.clamp(pending.span))
-                ?.also { out -> page = out.items.last().pos.page.let(out::pageAfterRemovingEmpty) }
+            val out = pending.target?.let { ws.addNear(item, it, size, pending.span) }
+                ?: ws.add(item, Container.Home, size, size.clamp(pending.span))
+            out?.also { page = it.items.last().pos.page.let(it::pageAfterRemovingEmpty) }
         }
         // Placed: the layout holds the id now. Otherwise nothing does.
         if (ok) widgets.finishedInFlight(pending.appWidgetId) else widgets.delete(pending.appWidgetId)
@@ -493,6 +502,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The drawer is starting to open: make sure its suggestion row is current. */
     fun onDrawerOpening() = refreshSuggestions(force = false)
+
+    /** The widget picker is opening: its *Suggested* section follows the same ranking. */
+    fun onWidgetPickerOpening() = refreshSuggestions(force = false)
 
     /**
      * Pause or unpause every work profile. Returns false if the system refused, which
