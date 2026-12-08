@@ -131,7 +131,9 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
         }
     }
 
-    CompositionLocalProvider(LocalDragController provides drag) {
+    val iconStyle = rememberIconStyle(vm.settings)
+
+    CompositionLocalProvider(LocalDragController provides drag, LocalIconStyle provides iconStyle) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val heightPx = constraints.maxHeight.toFloat()
             drawer.travelPx = heightPx

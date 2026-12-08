@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -45,10 +46,20 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.data.GridPreset
+import art.calebstew.launcher.data.IconRenderer
+import art.calebstew.launcher.data.IconShape
 import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.predict.UsageHistory
 import art.calebstew.launcher.system.SystemActions
 import art.calebstew.launcher.ui.LauncherTheme
+import art.calebstew.launcher.ui.rememberIconStyle
+import android.graphics.drawable.AdaptiveIconDrawable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Hearth's settings. Opened from the home long-press menu ("Home settings") or the gear on
@@ -134,6 +145,32 @@ private fun SettingsScreen(
             }
             item(key = "wallpaper") {
                 LinkItem("Wallpaper & style", onClick = actions::openWallpaperPicker)
+            }
+
+            section("Icons")
+            item(key = "icon-preview") { IconPreview(settings) }
+            item(key = "themed-icons") {
+                val themed by settings.themedIcons.collectAsStateWithLifecycle()
+                SwitchItem(
+                    title = "Themed icons",
+                    summary = "Tint icons to match your wallpaper colours (apps that support it)",
+                    checked = themed,
+                    onChange = settings::setThemedIcons,
+                )
+            }
+            item(key = "icon-shape") {
+                val shape by settings.iconShape.collectAsStateWithLifecycle()
+                ListItem(supportingContent = { Text("Applies to every icon, including older apps") }) { Text("Icon shape") }
+                FlowRow(Modifier.padding(horizontal = 16.dp)) {
+                    IconShape.entries.forEach { option ->
+                        FilterChip(
+                            selected = option == shape,
+                            onClick = { settings.setIconShape(option) },
+                            label = { Text(option.label) },
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                    }
+                }
             }
 
             section("Suggestions")
@@ -247,3 +284,40 @@ private fun SwitchItem(title: String, summary: String, checked: Boolean, onChang
 private fun LinkItem(title: String, summary: String? = null, onClick: () -> Unit) {
     ListItem(onClick = onClick, supportingContent = summary?.let { { Text(it) } }) { Text(title) }
 }
+
+/**
+ * A row of real app icons rendered with the current icon settings. Apps with a monochrome
+ * layer come first, so the themed-icons switch visibly does something.
+ */
+@Composable
+private fun IconPreview(settings: LauncherSettings) {
+    val context = LocalContext.current
+    val style = rememberIconStyle(settings)
+    val px = with(LocalDensity.current) { PREVIEW_ICON.roundToPx() }
+    val density = LocalConfiguration.current.densityDpi
+    val icons by produceState(emptyList<ImageBitmap>(), style, px, density) {
+        value = withContext(Dispatchers.IO) {
+            val renderer = IconRenderer(context)
+            context.getSystemService(LauncherApps::class.java)
+                .getActivityList(null, Process.myUserHandle())
+                .filterNot { it.componentName.packageName == context.packageName }
+                .map { it to it.getIcon(density) }
+                .sortedWith(compareBy({ (_, icon) -> !icon.hasMonochrome() }, { (info, _) -> info.label.toString().lowercase() }))
+                .take(PREVIEW_COUNT)
+                .map { (info, icon) -> renderer.render(icon, info.user, px, style).asImageBitmap() }
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        icons.forEach { Image(it, contentDescription = null, Modifier.size(PREVIEW_ICON)) }
+    }
+}
+
+private fun android.graphics.drawable.Drawable.hasMonochrome(): Boolean =
+    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+        this is AdaptiveIconDrawable && monochrome != null
+
+private val PREVIEW_ICON = 48.dp
+private const val PREVIEW_COUNT = 5

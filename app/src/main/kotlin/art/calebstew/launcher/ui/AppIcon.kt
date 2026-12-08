@@ -79,6 +79,8 @@ fun AppIcon(
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
     val drag = LocalDragController.current
+    val style = LocalIconStyle.current
+    val iconPx = with(LocalDensity.current) { iconSize.roundToPx() }
     var bounds by remember { mutableStateOf<Rect?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -105,7 +107,7 @@ fun AppIcon(
                     val source = currentSource ?: return@iconGestures
                     menuOpen = false
                     val root = coords[0]?.takeIf { it.isAttached }?.localToRoot(local) ?: return@iconGestures
-                    drag.start(currentApp, source, vm.icons.peek(currentApp), root)
+                    drag.start(currentApp, source, vm.icons.peek(currentApp, iconPx, style), root)
                 },
                 onDrag = { local ->
                     coords[0]?.takeIf { it.isAttached }?.let { drag.move(it.localToRoot(local)) }
@@ -232,7 +234,10 @@ private suspend fun AwaitPointerEventScope.trackAfterLongPress(
 @Composable
 private fun IconImage(app: AppEntry, vm: LauncherViewModel, size: Dp, modifier: Modifier = Modifier) {
     val px = with(LocalDensity.current) { size.roundToPx() }
-    val bitmap by produceState(vm.icons.peek(app), app.key, px) { value = vm.icons.icon(app, px) }
+    val style = LocalIconStyle.current
+    val bitmap by produceState(vm.icons.peek(app, px, style), app.key, px, style) {
+        value = vm.icons.icon(app, px, style)
+    }
     Box(modifier.size(size)) {
         bitmap?.let { Image(it, contentDescription = app.label, modifier = Modifier.size(size)) }
     }
