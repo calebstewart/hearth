@@ -55,6 +55,16 @@ class SystemActions(private val context: Context) {
             .onFailure { Log.w(TAG, "shortcut ${shortcut.id} failed", it) }
     }
 
+    /** Launch a pinned shortcut from home, scaling up from its icon. False if it failed. */
+    fun launchPinned(shortcut: ShortcutInfo, view: View, bounds: Rect?): Boolean {
+        val opts = bounds?.let {
+            ActivityOptions.makeScaleUpAnimation(view, it.left, it.top, it.width(), it.height()).toBundle()
+        }
+        return runCatching { launcherApps.startShortcut(shortcut, bounds, opts) }
+            .onFailure { Log.w(TAG, "pinned shortcut ${shortcut.id} failed", it) }
+            .isSuccess
+    }
+
     fun appInfo(app: AppEntry, bounds: Rect?) {
         launcherApps.startAppDetailsActivity(app.key.component, app.key.user, bounds, null)
     }

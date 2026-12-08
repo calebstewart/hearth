@@ -13,10 +13,10 @@ import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
-import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.ItemPos
+import art.calebstew.launcher.data.WorkspaceItem
 
 /** Where a dragged icon came from. */
 sealed interface DragSource {
@@ -32,7 +32,7 @@ sealed interface DropTarget {
     data object Remove : DropTarget
 }
 
-class DragSession(val app: AppEntry, val source: DragSource, val icon: ImageBitmap?) {
+class DragSession(val item: WorkspaceItem, val source: DragSource, val icon: ImageBitmap?) {
     /** Finger position in root coordinates. */
     var pointer by mutableStateOf(Offset.Unspecified)
 }
@@ -87,8 +87,8 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
             }
         }
 
-    fun start(app: AppEntry, source: DragSource, icon: ImageBitmap?, pointer: Offset) {
-        session = DragSession(app, source, icon).also { it.pointer = pointer }
+    fun start(item: WorkspaceItem, source: DragSource, icon: ImageBitmap?, pointer: Offset) {
+        session = DragSession(item, source, icon).also { it.pointer = pointer }
     }
 
     fun move(pointer: Offset) {

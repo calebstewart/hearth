@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.data.AppEntry
+import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.notifications.NotificationPreview
 import art.calebstew.launcher.notifications.PackageUser
 
@@ -116,7 +117,7 @@ fun AppIcon(
                     val source = currentSource ?: return@iconGestures
                     menuOpen = false
                     val root = coords[0]?.takeIf { it.isAttached }?.localToRoot(local) ?: return@iconGestures
-                    drag.start(currentApp, source, vm.icons.peek(currentApp, iconPx, style), root)
+                    drag.start(WorkspaceItem.App(currentApp.key), source, vm.icons.peek(currentApp, iconPx, style), root)
                 },
                 onDrag = { local ->
                     coords[0]?.takeIf { it.isAttached }?.let { drag.move(it.localToRoot(local)) }
@@ -143,18 +144,22 @@ fun AppIcon(
                 AppMenu(app, vm, bounds, dot?.latest, menuActions, onDismiss = { menuOpen = false }, onLaunched = onLaunched)
             }
         }
-        if (showLabel) {
-            Spacer(Modifier.height(6.dp))
-            val base = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, textAlign = TextAlign.Center)
-            Text(
-                text = app.label,
-                style = if (onWallpaper) base.onWallpaper() else base.copy(color = MaterialTheme.colorScheme.onSurface),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-            )
-        }
+        if (showLabel) IconLabel(app.label, onWallpaper)
     }
+}
+
+/** The one-line label under an icon. */
+@Composable
+internal fun IconLabel(text: String, onWallpaper: Boolean) {
+    Spacer(Modifier.height(6.dp))
+    val base = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, textAlign = TextAlign.Center)
+    Text(
+        text = text,
+        style = if (onWallpaper) base.onWallpaper() else base.copy(color = MaterialTheme.colorScheme.onSurface),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+    )
 }
 
 private enum class PressResult { Tap, Cancelled, LongPress }
@@ -168,7 +173,7 @@ private enum class PressResult { Tap, Cancelled, LongPress }
  * scrolls the list. After a long-press, this icon owns the gesture until the finger lifts.
  * Positions passed to callbacks are local to this node.
  */
-private fun Modifier.iconGestures(
+internal fun Modifier.iconGestures(
     key: Any,
     draggable: Boolean,
     onTap: () -> Unit,

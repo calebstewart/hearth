@@ -13,6 +13,11 @@ import art.calebstew.launcher.data.IconCache
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
+import art.calebstew.launcher.data.PinnedShortcut
+import art.calebstew.launcher.data.PinnedShortcuts
+import art.calebstew.launcher.data.ShortcutKey
+import art.calebstew.launcher.data.WorkspaceItem
+import art.calebstew.launcher.data.unpinAfterChange
 import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.WorkProfileState
 import art.calebstew.launcher.data.workProfileState
@@ -35,7 +40,8 @@ import java.time.ZonedDateTime
 
 class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     val repo = AppRepository(app, viewModelScope)
-    val prefs = LauncherPrefs(app, repo)
+    val prefs = LauncherPrefs.get(app)
+    private val pinned = PinnedShortcuts(app, viewModelScope)
     val settings = LauncherSettings(app)
     val icons = IconCache(app)
     val actions = SystemActions(app)
@@ -73,12 +79,26 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             ranked.asSequence().filterNot { it in blocked }.mapNotNull(byPackage::get).toList()
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** Apps placed on the home grid, resolved against what is currently installed. */
-    val homeItems: StateFlow<List<PlacedApp>> =
-        combine(repo.apps, prefs.workspace) { apps, ws ->
+    /**
+     * Every placed item (home and dock) that can be shown: apps currently installed and
+     * available, and pinned shortcuts whose state is known.
+     */
+    private val placedTiles: StateFlow<List<PlacedTile>> =
+        combine(repo.apps, prefs.workspace, pinned.shortcuts) { apps, ws, shortcuts ->
             val byKey = apps.associateBy { it.key }
-            ws.inContainer(Container.Home).mapNotNull { item -> byKey[item.key]?.let { PlacedApp(it, item.pos) } }
+            ws.items.mapNotNull { placed ->
+                val tile = when (val item = placed.key) {
+                    is WorkspaceItem.App -> byKey[item.key]?.let(Tile::App)
+                    is WorkspaceItem.Shortcut -> shortcuts[item.key]?.let(Tile::Shortcut)
+                }
+                tile?.let { PlacedTile(it, placed.pos) }
+            }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** Items on the home pages. */
+    val homeItems: StateFlow<List<PlacedTile>> = placedTiles
+        .map { tiles -> tiles.filter { it.pos.container == Container.Home } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Number of home pages (at least one). */
     val homePageCount: StateFlow<Int> = prefs.workspace
@@ -86,24 +106,23 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, prefs.workspace.value.pageCount)
 
     /**
-     * One entry per dock slot. Pinned apps keep their slot; empty slots are filled, left to
+     * One entry per dock slot. Pinned items keep their slot; empty slots are filled, left to
      * right, with suggestions not already pinned in the dock (like Pixel).
      */
     val dock: StateFlow<List<DockSlot>> =
-        combine(repo.apps, prefs.workspace, suggestions, grid, settings.dockSuggestions) { apps, ws, suggested, size, suggest ->
-            val byKey = apps.associateBy { it.key }
+        combine(placedTiles, prefs.workspace, suggestions, grid, settings.dockSuggestions) { tiles, ws, suggested, size, suggest ->
+            val shown = tiles.filter { it.pos.container == Container.Dock }.associate { it.pos to it.tile }
             val pinned = ws.inContainer(Container.Dock).associateBy { it.pos }
-            val pinnedPackages = pinned.values.mapTo(HashSet()) { it.key.packageName }
+            val pinnedApps = pinned.values.mapNotNullTo(HashSet()) { (it.key as? WorkspaceItem.App)?.packageName }
             val fill = (if (suggest) suggested else emptyList())
-                .filterNot { it.packageName in pinnedPackages }
+                .filterNot { it.packageName in pinnedApps }
                 .iterator()
             size.positions(Container.Dock).map { pos ->
-                val placed = pinned[pos]
                 when {
-                    // A pinned app that isn't currently available (e.g. paused work profile)
+                    // A pinned item that isn't currently available (e.g. paused work profile)
                     // keeps its slot reserved instead of being replaced by a suggestion.
-                    placed != null -> DockSlot(pos, byKey[placed.key], pinned = true)
-                    fill.hasNext() -> DockSlot(pos, fill.next(), pinned = false)
+                    pos in pinned -> DockSlot(pos, shown[pos], pinned = true)
+                    fill.hasNext() -> DockSlot(pos, Tile.App(fill.next()), pinned = false)
                     else -> DockSlot(pos, null, pinned = false)
                 }
             }
@@ -118,10 +137,31 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 refreshSuggestions(force = true)
                 // Also covers uninstalls that happened while the launcher wasn't running.
                 if (apps.isNotEmpty()) launch(Dispatchers.IO) { prefs.pruneUninstalled(repo::isInstalled) }
+                // Profiles unpaused or apps updated: shortcut states may have changed too.
+                pinned.refreshAll()
             }
         }
         // Fit the layout whenever the grid size changes (including at start-up).
         viewModelScope.launch { grid.collect { size -> prefs.updateWorkspace { it.fitTo(size) } } }
+
+        pinned.onGone = { gone ->
+            prefs.updateWorkspace { ws -> ws.removeAll { it is WorkspaceItem.Shortcut && it.key in gone } }
+        }
+        pinned.start()
+        viewModelScope.launch {
+            var before: List<ShortcutKey>? = null
+            prefs.workspace.collect { ws ->
+                val after = ws.items.mapNotNull { (it.key as? WorkspaceItem.Shortcut)?.key }
+                pinned.setPlaced(after.toSet())
+                // Shortcuts taken off the workspace (by the user, or a smaller grid) are
+                // unpinned, so the app knows they're no longer on the home screen.
+                before?.let { old ->
+                    unpinAfterChange(old, after, { PackageUser(it.packageName, it.user) }, { it.id })
+                        .forEach { (owner, remaining) -> pinned.keepPinned(owner, remaining) }
+                }
+                before = after
+            }
+        }
     }
 
     /** Called whenever home becomes visible. Cheap enough to run each time, but throttled. */
@@ -136,23 +176,37 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Drop [key] (dragged from [from], or new if null) at [to].
+     * Launch a pinned shortcut. A disabled one doesn't launch.
+     *
+     * @return null if it launched, otherwise a message to show (the app's reason if it gave one).
+     */
+    fun launch(shortcut: PinnedShortcut, view: android.view.View, bounds: android.graphics.Rect?): String? {
+        if (!shortcut.enabled) return shortcut.disabledMessage ?: SHORTCUT_UNAVAILABLE
+        if (!actions.launchPinned(shortcut.info, view, bounds)) return SHORTCUT_UNAVAILABLE
+        history.recordLaunch(shortcut.key.packageName)
+        return null
+    }
+
+    /**
+     * Drop [item] (dragged from [from], or new if null) at [to].
      *
      * @return [to] with its page renumbered for any empty page the move removed (the page
      *   to show afterwards), or null if the drop was rejected.
      */
-    fun drop(key: AppKey, from: ItemPos?, to: ItemPos): ItemPos? {
+    fun drop(item: WorkspaceItem, from: ItemPos?, to: ItemPos): ItemPos? {
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
-            ws.drop(key, from, to, grid.value)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
+            ws.drop(item, from, to, grid.value)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
         }
         return if (ok) landed else null
     }
 
+    /** Take the item at [pos] off the workspace (a shortcut is also unpinned). */
     fun remove(pos: ItemPos) = prefs.updateWorkspace { it.remove(pos) }
-    fun addToHome(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Home, grid.value) }
-    fun pinToDock(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Dock, grid.value) }
-    fun isInDock(key: AppKey): Boolean = prefs.workspace.value.inContainer(Container.Dock).any { it.key == key }
+    fun addToHome(key: AppKey) = prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Home, grid.value) }
+    fun pinToDock(key: AppKey) = prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Dock, grid.value) }
+    fun isInDock(key: AppKey): Boolean =
+        prefs.workspace.value.inContainer(Container.Dock).any { it.key == WorkspaceItem.App(key) }
 
     /** The drawer is starting to open: make sure its suggestion row is current. */
     fun onDrawerOpening() = refreshSuggestions(force = false)
@@ -188,6 +242,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        pinned.stop()
         repo.stop()
     }
 
@@ -195,11 +250,27 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         const val REFRESH_THROTTLE_MS = 20_000L
         // Two weeks: long enough for weekly patterns, short enough that habits can change.
         const val HISTORY_WINDOW_MS = 14L * 24 * 60 * 60 * 1000
+        const val SHORTCUT_UNAVAILABLE = "This shortcut isn't available"
     }
 }
 
-/** An app on the home grid at [pos]. */
-data class PlacedApp(val app: AppEntry, val pos: ItemPos)
+/** Something shown on the home pages or in the dock. */
+sealed interface Tile {
+    /** Identifies what is shown (for Compose keys). */
+    val itemKey: Any
 
-/** A dock slot: a pinned app, a suggestion filling an empty slot, or nothing. */
-data class DockSlot(val pos: ItemPos, val app: AppEntry?, val pinned: Boolean)
+    data class App(val app: AppEntry) : Tile {
+        override val itemKey: Any get() = app.key
+    }
+
+    /** A pinned shortcut. No notification dot: those belong to the app's own icon. */
+    data class Shortcut(val shortcut: PinnedShortcut) : Tile {
+        override val itemKey: Any get() = shortcut.key
+    }
+}
+
+/** A tile on the home grid or in the dock at [pos]. */
+data class PlacedTile(val tile: Tile, val pos: ItemPos)
+
+/** A dock slot: a pinned item, a suggestion filling an empty slot, or nothing. */
+data class DockSlot(val pos: ItemPos, val tile: Tile?, val pinned: Boolean)

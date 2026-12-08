@@ -66,6 +66,20 @@
             </intent-filter>
         </activity>
 
+        <!-- Shortcuts other apps ask to pin to the home screen (LauncherApps.PinItemRequest).
+             Only the default home app receives these. -->
+        <activity
+            android:name=".AddShortcutActivity"
+            android:autoRemoveFromRecents="true"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Launcher.Sheet">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
+
         <!-- Notification dots on app icons. Only runs once the user grants notification
              access (Home settings > Notification dots). -->
         <service

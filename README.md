@@ -21,6 +21,13 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
   *Don't suggest app*, *App info* and *Uninstall*.
+- **Pinned shortcuts** from other apps, such as Chrome's *Add to home screen* or a contact's
+  *Add to home*: Hearth shows a confirmation sheet, then puts the shortcut in the first free
+  home cell (on a later page if the first is full). Shortcuts can be moved like apps (home
+  pages or dock); long-press for *Remove*, which also unpins it. If the app disables a
+  shortcut it turns grey and a tap shows the app's reason; if the app deletes it, or is
+  uninstalled, it disappears. Shortcuts don't get notification dots. Only the default home
+  app is offered these requests.
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
   restoring hidden suggestions, Usage access, notification dots, calendar access, weather
@@ -147,6 +154,8 @@ to `main` and on pull requests.
 
 ## Roadmap ideas
 
-- Widgets (`AppWidgetHost`) and pinned shortcuts from other apps.
+- Widgets (`AppWidgetHost`), including widgets other apps ask to pin.
+- Pinned shortcuts: drag one from the confirmation sheet straight to a chosen cell, as Pixel
+  does, and badge shortcut icons with their app's icon.
 - Private space section (needs `ACCESS_HIDDEN_PROFILES`).
 - More At a Glance items: tomorrow morning's alarm, a running timer, Do Not Disturb.
