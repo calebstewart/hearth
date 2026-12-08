@@ -152,10 +152,16 @@ fun <K> Workspace<K>.holds(
 }
 
 /**
- * Whether dropping [key] at [to] would put a second copy of it in the dock: a new item
- * ([from] is null: dragged from the drawer or a suggestion) dropped into the dock while it
- * is already there, resolved or as an unresolved entry ([holds]). Moves of placed items
- * (within the dock, or from home to the dock) are never refused here.
+ * Whether dropping [key] at [to] would put a second copy of it in the dock, counting
+ * unresolved entries that will turn into it ([holds]):
+ *  - a new item ([from] is null: dragged from the drawer or a suggestion; or a [from] that
+ *    doesn't hold [key], which [Workspace.drop] also treats as new) dropped into the dock
+ *    while it is already there, even onto its own slot;
+ *  - a home copy moved into the dock while the dock holds it at any other slot. Dropped onto
+ *    the dock's own copy it is allowed: [Workspace.drop] swaps the two, leaving one copy in
+ *    the dock and one at home.
+ *
+ * Moves within the dock, and drops onto home, never add a dock copy and are never refused.
  */
 fun <K> Workspace<K>.wouldDuplicateInDock(
     key: K,
@@ -163,4 +169,15 @@ fun <K> Workspace<K>.wouldDuplicateInDock(
     from: ItemPos?,
     to: ItemPos,
     unresolved: (K) -> StoredItem?,
-): Boolean = from == null && to.container == Container.Dock && holds(key, stored, Container.Dock, unresolved)
+): Boolean {
+    if (to.container != Container.Dock) return false
+    val source = from?.let { f -> items.firstOrNull { it.pos == f && it.key == key } }
+        ?: return holds(key, stored, Container.Dock, unresolved)
+    if (source.pos.container == Container.Dock) return false
+    // Only a swap with that very copy keeps the dock at one. Workspace.drop swaps only items
+    // of the same span; otherwise it would put the home copy in a free slot beside it.
+    return inContainer(Container.Dock).any { placed ->
+        (placed.key == key || unresolved(placed.key)?.isSameItem(stored) == true) &&
+            (placed.pos != to || placed.span != source.span)
+    }
+}
