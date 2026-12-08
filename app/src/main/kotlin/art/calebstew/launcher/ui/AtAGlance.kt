@@ -44,6 +44,7 @@ import art.calebstew.launcher.data.glance.CalendarEvents
 import art.calebstew.launcher.data.glance.CalendarIntents
 import art.calebstew.launcher.data.glance.CurrentWeather
 import art.calebstew.launcher.data.glance.EventInstance
+import art.calebstew.launcher.data.glance.EventLineText
 import art.calebstew.launcher.data.glance.EventSelection
 import art.calebstew.launcher.data.glance.GlanceSettings
 import art.calebstew.launcher.data.glance.WeatherCachePolicy
@@ -143,15 +144,24 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
 private fun EventLine(event: EventInstance, now: Long, onClick: () -> Unit, onLongPress: () -> Unit) {
     val context = LocalContext.current
     val style = MaterialTheme.typography.titleLarge.onWallpaper()
-    val time = when (val w = EventSelection.describe(event, now)) {
-        EventSelection.When.Now -> stringResource(R.string.event_now)
-        is EventSelection.When.InMinutes -> pluralStringResource(R.plurals.event_in_minutes, w.minutes, w.minutes)
-        is EventSelection.When.At -> stringResource(R.string.event_at, DateFormat.getTimeFormat(context).format(Date(w.beginMillis)))
+    val title = EventLineText.TITLE_MARKER
+    val line = when (val w = EventSelection.describe(event, now)) {
+        EventSelection.When.Now -> stringResource(R.string.event_now, title)
+        is EventSelection.When.InMinutes -> pluralStringResource(R.plurals.event_in_minutes, w.minutes, title, w.minutes)
+        is EventSelection.When.At -> stringResource(R.string.event_at, title, DateFormat.getTimeFormat(context).format(Date(w.beginMillis)))
     }
-    // The title gives way (ellipsis) before the time does.
+    val parts = EventLineText.split(line, event.title)
+    // The title is its own Text so that it gives way (ellipsis) before the time does; the
+    // translation decides what goes before and after it.
     Row(Modifier.tappable(stringResource(R.string.open_event), stringResource(R.string.home_options), onLongPress, onClick)) {
+        if (parts == null) {
+            // A translation without the title: show what it has.
+            Text(line, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            return@Row
+        }
+        if (parts.before.isNotEmpty()) Text(parts.before, style = style, maxLines = 1)
         Text(event.title, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        Text(" $time", style = style, maxLines = 1)
+        if (parts.after.isNotEmpty()) Text(parts.after, style = style, maxLines = 1)
     }
 }
 
