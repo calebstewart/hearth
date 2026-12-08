@@ -123,6 +123,9 @@ Typing in the drawer's search box (or the home search pill) shows:
    (with your language) once you pause typing for 200 ms; a newer query cancels the request.
    Nothing is sent for queries under 2 characters, when the query finds private space or
    any of its apps, or while the setting is off. Suggestions aren't stored anywhere.
+   While private space is locked, Hearth can't see its apps, so it can't hold back their
+   names: **typing the name of a locked private app sends it to Google** like any other
+   query. Unlock private space first, or leave suggestions off, if that matters to you.
 
 The keyboard's search key opens the app if it's a clear match, as on Pixel: the only app
 named exactly what you typed, or else the only one whose name starts with it, or else the

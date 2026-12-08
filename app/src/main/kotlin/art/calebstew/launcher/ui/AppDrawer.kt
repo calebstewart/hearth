@@ -277,17 +277,10 @@ fun AppDrawer(
                             PrivateSpaceHeader(vm, locked = true)
                         }
                     }
-                    if (results.isEmpty() && !privateTileInResults) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
-                            Text(
-                                stringResource(R.string.no_apps_match, query),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(24.dp),
-                            )
-                        }
-                    }
+                    // No "No apps match" line: as on Pixel, the Google row is then the first result.
                     webResults(
                         query = query.trim(),
+                        divider = results.isNotEmpty() || privateTileInResults,
                         suggestions = webSuggestions,
                         onSearch = ::webSearch,
                         onFill = { queryState.setTextAndPlaceCursorAtEnd(it) },
@@ -470,17 +463,20 @@ private fun LazyGridScope.suggestionRow(vm: LauncherViewModel, suggestions: List
 /**
  * Below the app results: a row that searches Google for [query], then Google's [suggestions]
  * (if web suggestions are on). Tapping a suggestion searches for it; its arrow puts it in the
- * search field to refine.
+ * search field to refine. [divider] separates them from app results above, if there are any.
  */
 private fun LazyGridScope.webResults(
     query: String,
+    divider: Boolean,
     suggestions: List<String>,
     onSearch: (String) -> Unit,
     onFill: (String) -> Unit,
 ) {
     if (query.isEmpty()) return
-    item(span = { GridItemSpan(maxLineSpan) }, key = "web-divider") {
-        HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    if (divider) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "web-divider") {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        }
     }
     item(span = { GridItemSpan(maxLineSpan) }, key = "web-search") {
         WebResultRow(stringResource(R.string.search_web, query), onClick = { onSearch(query) })
@@ -498,7 +494,7 @@ private fun WebResultRow(text: String, onClick: () -> Unit, onFill: (() -> Unit)
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 52.dp)
             .padding(start = 16.dp, end = if (onFill == null) 16.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,

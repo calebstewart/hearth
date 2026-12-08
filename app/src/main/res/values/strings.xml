@@ -31,7 +31,6 @@
     <!-- Accessibility pane title announced when the app drawer opens. -->
     <string name="drawer_pane_title">Apps</string>
     <string name="search_apps">Search apps</string>
-    <string name="no_apps_match">No apps match “%1$s”</string>
     <!-- Search results row that opens the Google app's search for the typed text. -->
     <string name="search_web">Search “%1$s” on Google</string>
     <!-- Button on a web suggestion row that copies it into the search field. -->

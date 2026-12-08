@@ -3,8 +3,8 @@ package art.calebstew.launcher.search
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -33,8 +33,17 @@ class WebSuggestClient {
 
     private suspend fun get(url: String): String = withContext(Dispatchers.IO) {
         val conn = URL(url).openConnection() as HttpURLConnection
-        // A blocking read doesn't notice coroutine cancellation; disconnecting ends it.
-        val cancel = currentCoroutineContext().job.invokeOnCompletion { conn.disconnect() }
+        // A blocking connect or read doesn't notice coroutine cancellation, and this job only
+        // completes once it returns, so a completion handler would disconnect too late. A
+        // watcher child, suspended on another IO thread, is cancelled at once and disconnects,
+        // which makes the blocked call throw.
+        val watcher = launch {
+            try {
+                awaitCancellation()
+            } finally {
+                conn.disconnect()
+            }
+        }
         try {
             conn.connectTimeout = CONNECT_TIMEOUT_MS
             conn.readTimeout = READ_TIMEOUT_MS
@@ -48,7 +57,7 @@ class WebSuggestClient {
                 String(bytes, Charsets.UTF_8)
             }
         } finally {
-            cancel.dispose()
+            watcher.cancel()
             conn.disconnect()
         }
     }
