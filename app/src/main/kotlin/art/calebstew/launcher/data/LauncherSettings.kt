@@ -50,6 +50,11 @@ class LauncherSettings(context: Context) {
     /** Home follows the device's rotation. Off, it stays in portrait, as Pixel on phones. */
     val allowRotation: StateFlow<Boolean> = _allowRotation.asStateFlow()
 
+    private val _webSuggestions = MutableStateFlow(prefs.getBoolean(KEY_WEB_SUGGESTIONS, false))
+
+    /** Drawer search shows Google's query suggestions. Off by default: queries are sent to Google. */
+    val webSuggestions: StateFlow<Boolean> = _webSuggestions.asStateFlow()
+
     private val _blockedSuggestions = MutableStateFlow(readBlocked())
 
     /** Packages the user asked never to be suggested. */
@@ -66,6 +71,7 @@ class LauncherSettings(context: Context) {
             KEY_THEMED_ICONS -> _themedIcons.value = prefs.getBoolean(key, false)
             KEY_ICON_SHAPE -> _iconShape.value = readIconShape()
             KEY_ALLOW_ROTATION -> _allowRotation.value = prefs.getBoolean(key, false)
+            KEY_WEB_SUGGESTIONS -> _webSuggestions.value = prefs.getBoolean(key, false)
         }
     }
 
@@ -82,6 +88,7 @@ class LauncherSettings(context: Context) {
     fun setThemedIcons(on: Boolean) = prefs.edit { putBoolean(KEY_THEMED_ICONS, on) }
     fun setIconShape(shape: IconShape) = prefs.edit { putString(KEY_ICON_SHAPE, shape.name) }
     fun setAllowRotation(on: Boolean) = prefs.edit { putBoolean(KEY_ALLOW_ROTATION, on) }
+    fun setWebSuggestions(on: Boolean) = prefs.edit { putBoolean(KEY_WEB_SUGGESTIONS, on) }
 
     fun blockSuggestion(packageName: String) = setBlocked(readBlocked() + packageName)
     fun unblockSuggestion(packageName: String) = setBlocked(readBlocked() - packageName)
@@ -123,5 +130,6 @@ class LauncherSettings(context: Context) {
         const val KEY_THEMED_ICONS = "themed_icons"
         const val KEY_ICON_SHAPE = "icon_shape"
         const val KEY_ALLOW_ROTATION = "allow_rotation"
+        const val KEY_WEB_SUGGESTIONS = "web_suggestions"
     }
 }

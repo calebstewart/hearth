@@ -13,7 +13,8 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- At a Glance: the next calendar event. Optional, granted from Home settings. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
-    <!-- At a Glance: weather from Open-Meteo, only once a location is set in Home settings. -->
+    <!-- At a Glance: weather from Open-Meteo, only once a location is set in Home settings.
+         Drawer search: Google's query suggestions, only once turned on in Home settings. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Android 15+: lets LauncherApps list private space. A normal (install-time) permission,
@@ -31,6 +32,12 @@
              widget picker. -->
         <intent>
             <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent>
+        <!-- The Google app and other web search handlers, which drawer search's "Search on
+             Google" opens (SystemActions.webSearch). -->
+        <package android:name="com.google.android.googlequicksearchbox" />
+        <intent>
+            <action android:name="android.intent.action.WEB_SEARCH" />
         </intent>
     </queries>
 

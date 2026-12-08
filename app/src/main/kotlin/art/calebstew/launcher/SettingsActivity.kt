@@ -236,6 +236,17 @@ private fun SettingsScreen(
             }
             hiddenSuggestions(blocked, settings)
 
+            section(R.string.settings_search)
+            item(key = "web-suggestions") {
+                val webSuggestions by settings.webSuggestions.collectAsStateWithLifecycle()
+                SwitchItem(
+                    title = stringResource(R.string.settings_web_suggestions),
+                    summary = stringResource(R.string.settings_web_suggestions_summary),
+                    checked = webSuggestions,
+                    onChange = settings::setWebSuggestions,
+                )
+            }
+
             section(R.string.settings_system)
             item(key = "default-home") {
                 LinkItem(stringResource(R.string.settings_default_home), onClick = actions::openHomeSettings)

@@ -31,7 +31,11 @@
     <!-- Accessibility pane title announced when the app drawer opens. -->
     <string name="drawer_pane_title">Apps</string>
     <string name="search_apps">Search apps</string>
-    <string name="no_apps_match">No apps match “%1$s”</string>
+    <!-- Search results row that opens the Google app's search for the typed text. -->
+    <string name="search_web">Search “%1$s” on Google</string>
+    <!-- Button on a web suggestion row that copies it into the search field. -->
+    <string name="fill_suggestion">Edit search: %1$s</string>
+    <string name="web_search_failed">No app can search the web</string>
     <string name="tab_personal">Personal</string>
     <string name="tab_work">Work</string>
     <string name="pause_work_apps">Pause work apps</string>
@@ -140,6 +144,9 @@
     <string name="settings_usage_access">Usage access</string>
     <string name="settings_usage_access_allowed">Allowed: suggestions learn from every app you open</string>
     <string name="settings_usage_access_not_allowed">Not allowed: suggestions only learn from apps opened from Hearth</string>
+    <string name="settings_search">Search</string>
+    <string name="settings_web_suggestions">Web suggestions</string>
+    <string name="settings_web_suggestions_summary">Show Google search suggestions as you type in the app drawer. What you type is sent to Google.</string>
     <string name="settings_hidden_suggestions">Hidden suggestions</string>
     <string name="settings_hidden_suggestions_none">None. Long-press a suggestion and choose “Don\'t suggest app” to hide it.</string>
     <string name="settings_hidden_suggestions_summary">These apps are never suggested.</string>

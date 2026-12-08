@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -38,11 +39,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
@@ -66,6 +70,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -78,6 +83,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -87,11 +93,19 @@ import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.DrawerPage
 import art.calebstew.launcher.data.DrawerSection
 import art.calebstew.launcher.data.DrawerTab
+import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.WorkProfileState
 import art.calebstew.launcher.data.drawerPages
 import art.calebstew.launcher.data.mayPlaceOnHome
 import art.calebstew.launcher.data.searchFindsPrivateSpace
 import art.calebstew.launcher.data.searchable
+import art.calebstew.launcher.search.SubmitAction
+import art.calebstew.launcher.search.WORD_SEPARATORS
+import art.calebstew.launcher.search.WebSearch
+import art.calebstew.launcher.search.WebSuggestClient
+import art.calebstew.launcher.search.normalizeForSearch
+import art.calebstew.launcher.search.submitAction
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -138,6 +152,27 @@ fun AppDrawer(
     val pages = remember(apps, work, private) { drawerPages(apps, AppEntry::profile, work, private) }
     val tabs = remember(pages) { pages.map { it.tab } }
     SideEffect { content.tabs = tabs }
+
+    // Web suggestions (opt-in): fetched once typing pauses; a newer query cancels the request.
+    // Nothing is sent while the query finds private space or its apps, so their names don't
+    // go to Google.
+    val webSuggestionsOn by vm.settings.webSuggestions.collectAsStateWithLifecycle()
+    val touchesPrivateSpace = privateTileInResults || results.any { it.profile == ProfileKind.Private }
+    val maySuggest = webSuggestionsOn && drawer.isOpen && !touchesPrivateSpace
+    val language = LocalConfiguration.current.locales[0].toLanguageTag()
+    val suggestClient = remember { WebSuggestClient() }
+    val webSuggestions by produceState(emptyList<String>(), query, maySuggest, language) {
+        if (!maySuggest || !WebSearch.maySuggest(query)) {
+            value = emptyList()
+            return@produceState
+        }
+        delay(SUGGEST_DEBOUNCE_MS)
+        value = suggestClient.suggestions(query, language)
+    }
+    val context = LocalContext.current
+    fun webSearch(text: String) {
+        if (!vm.actions.webSearch(text)) Toast.makeText(context, R.string.web_search_failed, Toast.LENGTH_SHORT).show()
+    }
 
     // Always start on the first tab, at the top. Done both when closing and when starting
     // to open, so clearing a search or suggestions reordering while hidden can't leave a
@@ -214,8 +249,14 @@ fun AppDrawer(
             showing = showing,
             state = queryState,
             focusRequester = focusRequester,
+            // The search key opens the app if it's a clear match, otherwise searches Google
+            // (see submitAction). Typing to find a hidden private space never searches the web.
             onSubmit = {
-                results.firstOrNull()?.let { vm.launch(it, view, null) }
+                when (val action = submitAction(results, query, AppEntry::label)) {
+                    is SubmitAction.LaunchApp -> vm.launch(action.app, view, null)
+                    SubmitAction.SearchWeb -> if (!(privateTileInResults && results.isEmpty())) webSearch(query)
+                    SubmitAction.None -> Unit
+                }
             },
         )
 
@@ -236,15 +277,14 @@ fun AppDrawer(
                             PrivateSpaceHeader(vm, locked = true)
                         }
                     }
-                    if (results.isEmpty() && !privateTileInResults) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
-                            Text(
-                                stringResource(R.string.no_apps_match, query),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(24.dp),
-                            )
-                        }
-                    }
+                    // No "No apps match" line: as on Pixel, the Google row is then the first result.
+                    webResults(
+                        query = query.trim(),
+                        divider = results.isNotEmpty() || privateTileInResults,
+                        suggestions = webSuggestions,
+                        onSearch = ::webSearch,
+                        onFill = { queryState.setTextAndPlaceCursorAtEnd(it) },
+                    )
                 }
 
                 pages.size == 1 -> DrawerPageContent(vm, pages.single(), content.grid(DrawerTab.Personal), columns, work)
@@ -420,6 +460,70 @@ private fun LazyGridScope.suggestionRow(vm: LauncherViewModel, suggestions: List
     }
 }
 
+/**
+ * Below the app results: a row that searches Google for [query], then Google's [suggestions]
+ * (if web suggestions are on). Tapping a suggestion searches for it; its arrow puts it in the
+ * search field to refine. [divider] separates them from app results above, if there are any.
+ */
+private fun LazyGridScope.webResults(
+    query: String,
+    divider: Boolean,
+    suggestions: List<String>,
+    onSearch: (String) -> Unit,
+    onFill: (String) -> Unit,
+) {
+    if (query.isEmpty()) return
+    if (divider) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "web-divider") {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        }
+    }
+    item(span = { GridItemSpan(maxLineSpan) }, key = "web-search") {
+        WebResultRow(stringResource(R.string.search_web, query), onClick = { onSearch(query) })
+    }
+    items(suggestions, key = { "w:$it" }, span = { GridItemSpan(maxLineSpan) }) { suggestion ->
+        WebResultRow(suggestion, onClick = { onSearch(suggestion) }, onFill = { onFill(suggestion) })
+    }
+}
+
+@Composable
+private fun WebResultRow(text: String, onClick: () -> Unit, onFill: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 52.dp)
+            .padding(start = 16.dp, end = if (onFill == null) 16.dp else 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(16.dp))
+        Text(
+            text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = colors.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 12.dp),
+        )
+        if (onFill != null) {
+            IconButton(onClick = onFill) {
+                Icon(
+                    painterResource(R.drawable.ic_north_west),
+                    contentDescription = stringResource(R.string.fill_suggestion, text),
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
 /** Pill-shaped Personal / Work switch, as on Pixel. */
 @Composable
 private fun DrawerTabs(tabs: List<DrawerTab>, pager: PagerState, modifier: Modifier = Modifier) {
@@ -543,14 +647,14 @@ private fun drawerMenu(vm: LauncherViewModel, app: AppEntry): List<IconMenuActio
 
 /** Case/accent-insensitive match; prefix and word-prefix matches rank first. */
 internal fun search(apps: List<AppEntry>, query: String): List<AppEntry> {
-    val q = normalize(query.trim())
+    val q = normalizeForSearch(query.trim())
     if (q.isEmpty()) return apps
     return apps
         .mapNotNull { app ->
-            val label = normalize(app.label)
+            val label = normalizeForSearch(app.label)
             val rank = when {
                 label.startsWith(q) -> 0
-                label.split(' ', '-', '.').any { it.startsWith(q) } -> 1
+                label.split(*WORD_SEPARATORS).any { it.startsWith(q) } -> 1
                 label.contains(q) -> 2
                 else -> return@mapNotNull null
             }
@@ -559,11 +663,6 @@ internal fun search(apps: List<AppEntry>, query: String): List<AppEntry> {
         .sortedBy { it.first } // stable: keeps alphabetical order within a rank
         .map { it.second }
 }
-
-private fun normalize(s: String): String =
-    java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
-        .replace(Regex("\\p{Mn}+"), "")
-        .lowercase()
 
 @Composable
 private fun SearchField(
@@ -585,7 +684,7 @@ private fun SearchField(
             lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             onKeyboardAction = { onSubmit() },
             modifier = Modifier.weight(1f).focusRequester(focusRequester),
             decorator = { inner ->
@@ -624,3 +723,6 @@ private fun UsageAccessHint(onClick: () -> Unit) {
         }
     }
 }
+
+/** How long typing must pause before web suggestions are fetched. */
+private const val SUGGEST_DEBOUNCE_MS = 200L
