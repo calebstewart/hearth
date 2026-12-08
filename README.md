@@ -209,13 +209,27 @@ git tag v0.2.0 && git push origin v0.2.0
 
 [`release.yml`](.github/workflows/release.yml) then runs tests and lint, builds a signed
 APK, and checks the signature. It refuses the debug key or any certificate other than
-`RELEASE_CERT_SHA256`. It then publishes `hearth-v0.2.0.apk` as a GitHub Release.
+`RELEASE_CERT_SHA256`. It then publishes `hearth-v0.2.0.apk` as a GitHub Release, together
+with `hearth-v0.2.0-mapping.txt`, R8's mapping for that build (also kept as a workflow
+artifact).
 `versionCode` comes from the tag (`1.2.3` → `1002003`), so each release upgrades the last.
 Local builds are `0.0.0-dev` (versionCode 1) unless you pass `-Phearth.version=X.Y.Z`.
 
 **Installing on the phone with [Obtainium](https://github.com/ImranR98/Obtainium):** add the
 app with source URL `https://github.com/calebstewart/hearth`. Obtainium checks Releases and
 offers each new APK as an update.
+
+**Retracing a release crash:** release builds are minified, so their stack traces are
+obfuscated. Download that release's mapping file and run `retrace` from the SDK's
+cmdline-tools (on `PATH` in the dev shell):
+
+```sh
+gh release download v0.2.0 --pattern '*-mapping.txt'
+retrace hearth-v0.2.0-mapping.txt stacktrace.txt   # or pipe the trace in on stdin
+```
+
+Use the mapping from the exact release that crashed; rebuilding the same tag locally can
+produce a different map.
 
 Without `keystore.properties`, local release builds are signed with the debug key. Uninstall
 that copy once before installing a properly signed release.

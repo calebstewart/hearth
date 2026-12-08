@@ -534,15 +534,18 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
         }
 
         // The selected widget's handles and menu, above everything on the page.
+        // Only a widget can match: comparing nullable ids would also match every app or
+        // shortcut tile (null == null) when nothing is selected.
         val selected = widgetUi.selection as? WidgetSelection.Selected
-        items.firstOrNull { (it.tile as? Tile.Widget)?.item?.appWidgetId == selected?.appWidgetId }?.let { placed ->
-            val tile = placed.tile as Tile.Widget
+        if (selected != null) items.firstNotNullOfOrNull { placed ->
+            (placed.tile as? Tile.Widget)?.takeIf { it.item.appWidgetId == selected.appWidgetId }?.let { placed to it }
+        }?.let { (placed, tile) ->
             WidgetSelectionFrame(
                 appWidgetId = tile.item.appWidgetId,
                 info = tile.info,
                 pos = placed.pos,
                 span = placed.span,
-                menu = selected?.menu == true,
+                menu = selected.menu,
                 grid = grid,
                 cellW = cellW,
                 cellH = cellH,
