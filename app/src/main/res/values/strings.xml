@@ -112,6 +112,27 @@
          exactly once), %2$s the formatted start time. -->
     <string name="event_at">%1$s at %2$s</string>
     <string name="event_no_title">(No title)</string>
+    <!-- A running timer, next to a timer icon: "4:32 left". %1$s is the time left
+         (glance_countdown_*). -->
+    <string name="glance_timer">%1$s left</string>
+    <!-- Screen readers: "Timer, 4:32 left". %1$s is the time left. -->
+    <string name="glance_timer_description">Timer, %1$s left</string>
+    <!-- Time left on a timer: minutes and seconds, "4:32". -->
+    <string name="glance_countdown_ms">%1$d:%2$02d</string>
+    <!-- Time left on a timer: hours, minutes and seconds, "1:02:03". -->
+    <string name="glance_countdown_hms">%1$d:%2$02d:%3$02d</string>
+    <string name="open_timer">Open timer</string>
+    <!-- Now playing, next to a music note: "Song title · Artist". %1$s is the title, %2$s the
+         artist. Without an artist only the title is shown. -->
+    <string name="glance_now_playing">%1$s · %2$s</string>
+    <!-- Screen readers: "Now playing: Song title · Artist". -->
+    <string name="glance_now_playing_description">Now playing: %1$s</string>
+    <string name="open_media_app">Open media app</string>
+    <!-- Screen readers, the alarm chip: "Alarm at 7:00 AM". %1$s is the formatted time. -->
+    <string name="glance_alarm_description">Alarm at %1$s</string>
+    <string name="open_alarm">Open alarm</string>
+    <string name="glance_dnd_description">Do Not Disturb is on</string>
+    <string name="open_dnd_settings">Open Do Not Disturb settings</string>
     <!-- Weather content description: condition, temperature. -->
     <string name="weather_description">%1$s, %2$s</string>
     <string name="temperature_celsius">%1$d°C</string>

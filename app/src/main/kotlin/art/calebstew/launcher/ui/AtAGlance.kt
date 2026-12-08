@@ -5,14 +5,19 @@ import android.database.ContentObserver
 import android.provider.CalendarContract
 import android.text.format.DateFormat
 import android.util.Log
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,9 +29,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -40,7 +49,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import art.calebstew.launcher.R
+import art.calebstew.launcher.data.glance.AlarmSelection
 import art.calebstew.launcher.data.glance.CalendarEvents
+import art.calebstew.launcher.data.glance.Countdown
+import art.calebstew.launcher.data.glance.GlanceSystem
+import art.calebstew.launcher.data.glance.Headline
+import art.calebstew.launcher.data.glance.NextAlarm
+import art.calebstew.launcher.data.glance.NowPlaying
+import art.calebstew.launcher.data.glance.TimerDetection
+import art.calebstew.launcher.data.glance.nextSecondDelay
+import art.calebstew.launcher.notifications.NotificationDotsService
 import art.calebstew.launcher.data.glance.CalendarIntents
 import art.calebstew.launcher.data.glance.CurrentWeather
 import art.calebstew.launcher.data.glance.EventInstance
@@ -68,14 +86,20 @@ import java.time.format.DateTimeFormatter
 import java.util.Date
 
 /**
- * At a Glance: the next calendar event (if any, and calendar access is granted), then the
- * date and the weather (if a location is set in settings).
+ * At a Glance: an optional headline, then the date line.
  *
- * Tapping the date opens the calendar app; tapping the event opens it. Long-pressing either
- * calls [onLongPress] (the home menu): as tap targets they'd otherwise swallow the
- * background's long-press. Everything refreshes
- * while home is visible: a once-a-minute tick (date, event countdown), calendar changes, and
- * the weather whenever its cache goes stale.
+ * The headline is at most one of: the next calendar event (calendar access), a running timer
+ * or what's playing (both need notification access), in the order [Headline.pick] decides.
+ * The date line carries chips: the weather (once a location is set), the next alarm within
+ * 12 hours, and Do Not Disturb when it's on. Each item is hidden when it doesn't apply or
+ * isn't permitted.
+ *
+ * Each item opens its app or settings when tapped. Long-pressing any of them calls
+ * [onLongPress] (the home menu): as tap targets they'd otherwise swallow the background's
+ * long-press. Everything refreshes only while home is visible (STARTED): a once-a-minute
+ * tick (date, event countdown, alarm window), calendar changes, alarm and Do Not Disturb
+ * broadcasts, media session changes, a per-second tick while a timer runs, and the weather
+ * whenever its cache goes stale.
  */
 @Composable
 fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
@@ -90,11 +114,27 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     val location by glance.location.collectAsStateWithLifecycle()
     val weather by glance.weather.collectAsStateWithLifecycle()
     val unit by glance.unit.collectAsStateWithLifecycle()
+    // Empty unless notification access is granted (the listener isn't bound otherwise).
+    val timers by NotificationDotsService.timers.collectAsStateWithLifecycle()
+    var nowPlaying by remember { mutableStateOf<NowPlaying?>(null) }
+    var alarm by remember { mutableStateOf<NextAlarm?>(null) }
+    var doNotDisturb by remember { mutableStateOf(false) }
 
     LaunchedEffect(lifecycleOwner, calendar, weatherRepo) {
         // STARTED rather than RESUMED so it stays current in multi-window. Coming back to
-        // home re-runs this, which also picks up a calendar permission granted meanwhile.
+        // home re-runs this, which also picks up a calendar permission or notification
+        // access granted meanwhile.
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            launch { GlanceSystem.nowPlaying(context).collect { nowPlaying = it } }
+            launch {
+                merge(GlanceSystem.alarmChanges(context), GlanceSystem.doNotDisturbChanges(context))
+                    .onStart { emit(Unit) }
+                    .conflate()
+                    .collect {
+                        alarm = GlanceSystem.nextAlarm(context)
+                        doNotDisturb = GlanceSystem.doNotDisturbOn(context)
+                    }
+            }
             launch {
                 glance.location.collectLatest { loc ->
                     if (loc == null) return@collectLatest
@@ -114,14 +154,38 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
+    // A running timer ticks every second, but only while it's running and home is visible.
+    val timerRunning = timers.any { it.endsAtMillis > now }
+    LaunchedEffect(lifecycleOwner, timerRunning) {
+        if (!timerRunning) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(nextSecondDelay(now))
+            }
+        }
+    }
+
+    val timer = TimerDetection.pick(timers, now) { it.endsAtMillis }
+    val headline = Headline.pick(event?.let { EventSelection.describe(it, now) }, timer != null, nowPlaying != null)
+
     // Pull left by the tap targets' padding so the text lines up as before.
     Column(modifier.offset(x = -TAP_PADDING)) {
-        event?.let { e ->
-            EventLine(e, now, onClick = { CalendarIntents.openEvent(context, e) }, onLongPress = onLongPress)
-            Spacer(Modifier.size(2.dp))
+        when (headline) {
+            Headline.Event -> event?.let { e ->
+                EventLine(e, now, onClick = { CalendarIntents.openEvent(context, e) }, onLongPress = onLongPress)
+            }
+            Headline.Timer -> timer?.let { t ->
+                TimerLine(t.endsAtMillis, now, onLongPress) { GlanceSystem.openPendingOrApp(context, t.contentIntent, t.packageName) }
+            }
+            Headline.NowPlaying -> nowPlaying?.let { p ->
+                NowPlayingLine(p, onLongPress) { GlanceSystem.openPendingOrApp(context, p.sessionActivity, p.packageName) }
+            }
+            null -> Unit
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val style = if (event == null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
+        if (headline != null) Spacer(Modifier.size(2.dp))
+        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+            val style = if (headline == null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
             val locale = LocalConfiguration.current.locales[0]
             val formatter = remember(locale) {
                 DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "EEEMMMd"), locale)
@@ -136,7 +200,97 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
                 Spacer(Modifier.size(12.dp))
                 WeatherChip(w, fahrenheit = glance.useFahrenheit(unit), style = style)
             }
+            alarm?.takeIf { AlarmSelection.shows(it.triggerAtMillis, now) }?.let { a ->
+                Spacer(Modifier.size(12.dp))
+                AlarmChip(a, style, onLongPress) { GlanceSystem.openAlarm(context, a) }
+            }
+            if (doNotDisturb) {
+                Spacer(Modifier.size(8.dp))
+                DoNotDisturbChip(style, onLongPress) { GlanceSystem.openDoNotDisturbSettings(context) }
+            }
         }
+    }
+}
+
+@Composable
+private fun TimerLine(endsAtMillis: Long, now: Long, onLongPress: () -> Unit, onClick: () -> Unit) {
+    val style = MaterialTheme.typography.titleLarge.onWallpaper()
+    val c = Countdown.until(endsAtMillis, now)
+    val left = if (c.hours > 0) {
+        stringResource(R.string.glance_countdown_hms, c.hours, c.minutes, c.seconds)
+    } else {
+        stringResource(R.string.glance_countdown_ms, c.minutes, c.seconds)
+    }
+    val description = stringResource(R.string.glance_timer_description, left)
+    Row(
+        Modifier
+            .tappable(stringResource(R.string.open_timer), stringResource(R.string.home_options), onLongPress, onClick)
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlanceIcon(R.drawable.ic_timer, Modifier.size(24.dp))
+        Spacer(Modifier.size(8.dp))
+        Text(stringResource(R.string.glance_timer, left), style = style, maxLines = 1)
+    }
+}
+
+@Composable
+private fun NowPlayingLine(track: NowPlaying, onLongPress: () -> Unit, onClick: () -> Unit) {
+    val style = MaterialTheme.typography.titleLarge.onWallpaper()
+    val text = track.artist?.let { stringResource(R.string.glance_now_playing, track.title, it) } ?: track.title
+    val description = stringResource(R.string.glance_now_playing_description, text)
+    Row(
+        Modifier
+            .tappable(stringResource(R.string.open_media_app), stringResource(R.string.home_options), onLongPress, onClick)
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlanceIcon(R.drawable.ic_music_note, Modifier.size(24.dp))
+        Spacer(Modifier.size(8.dp))
+        Text(text, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun AlarmChip(alarm: NextAlarm, style: TextStyle, onLongPress: () -> Unit, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val time = DateFormat.getTimeFormat(context).format(Date(alarm.triggerAtMillis))
+    val description = stringResource(R.string.glance_alarm_description, time)
+    Row(
+        Modifier
+            .tappable(stringResource(R.string.open_alarm), stringResource(R.string.home_options), onLongPress, onClick)
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlanceIcon(R.drawable.ic_alarm, Modifier.size(20.dp))
+        Spacer(Modifier.size(4.dp))
+        Text(time, style = style.onWallpaper(), maxLines = 1)
+    }
+}
+
+@Composable
+private fun DoNotDisturbChip(style: TextStyle, onLongPress: () -> Unit, onClick: () -> Unit) {
+    val description = stringResource(R.string.glance_dnd_description)
+    // As tall as the date line's text, so the icon sits centred in it.
+    val height = with(LocalDensity.current) { style.lineHeight.toDp() }
+    Box(
+        Modifier
+            .tappable(stringResource(R.string.open_dnd_settings), stringResource(R.string.home_options), onLongPress, onClick)
+            .clearAndSetSemantics { contentDescription = description }
+            .height(height),
+        contentAlignment = Alignment.Center,
+    ) {
+        GlanceIcon(R.drawable.ic_do_not_disturb, Modifier.size(20.dp))
+    }
+}
+
+/** A white icon with the same soft shadow as the text over the wallpaper. */
+@Composable
+private fun GlanceIcon(@DrawableRes icon: Int, modifier: Modifier = Modifier) {
+    val painter = painterResource(icon)
+    Box(modifier) {
+        Icon(painter, contentDescription = null, tint = OnWallpaperShadow.color, modifier = Modifier.matchParentSize().offset(y = 0.5.dp).blur(1.5.dp))
+        Icon(painter, contentDescription = null, tint = Color.White, modifier = Modifier.matchParentSize())
     }
 }
 

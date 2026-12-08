@@ -7,7 +7,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 
 - Home screen: At a Glance, a 5×5 app grid, a five-slot dock, and a search pill.
 - **At a Glance** (see below): the date (tap for your calendar), your next calendar event in
-  the next few hours (tap to open it), and the current weather.
+  the next few hours (tap to open it), the current weather, a running timer, the next alarm,
+  Do Not Disturb, and what's playing.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
   place it on the home grid or dock. Dropping on an occupied cell swaps; dragging an
   already-placed app to the top of the screen removes it. An app dragged from the drawer
@@ -154,6 +155,37 @@ Each line is optional and only appears once it is set up:
   cached and refreshed every 30 minutes while the home screen is visible; nothing is fetched in
   the background. Units follow your locale (or Android 14+ regional preferences) unless you
   pick °C or °F.
+- **Running timer**: needs notification access (Home settings → *Notification dots*). Shows
+  a timer icon and "4:32 left", counting down each second; tap it to open the clock app.
+  Best effort, since there's no API for other apps' timers: it reads the clock app's ongoing
+  notification, and counts it when it comes from a known clock app (Google Clock, AOSP
+  DeskClock, Samsung Clock, Fossify / Simple Clock) or has the *alarm* notification category,
+  *and* shows a chronometer counting down (`setUsesChronometer` + `setChronometerCountDown`,
+  whose `when` is the end time). Paused timers, timers that already went off, stopwatches and
+  timers drawn only in a custom notification layout don't show. With several, the one ending
+  first is shown.
+- **Next alarm**: a chip after the date (an alarm icon and "7:00 AM") when your next alarm
+  goes off within 12 hours, from the system's next-alarm setting (no permission). Tap it to
+  open that alarm in its clock app.
+- **Do Not Disturb**: a chip after the date while it's on (any mode but "all"). Tap it for the
+  Do Not Disturb settings. No permission needed.
+- **Now playing**: needs notification access, as above. A music note and "Title · Artist" for
+  the media session that's playing (paused ones don't show), the one your media keys would
+  control. Tap it to open the player.
+
+Only one item gets the big top line; the date line below keeps the weather, alarm and Do Not
+Disturb chips. When several apply, the first of these wins (the others come back once it's
+gone):
+
+1. an event happening now or within the hour;
+2. a running timer;
+3. a later event (up to 3 hours ahead);
+4. now playing.
+
+Everything refreshes only while home is visible, from the system's change broadcasts (alarm,
+Do Not Disturb), media session callbacks and the notification listener; nothing runs in the
+background. Without the permission or access an item needs, Hearth doesn't register for it at
+all.
 
 Weather and web suggestions are the only network access Hearth makes; both are off until
 you turn them on.
@@ -251,4 +283,4 @@ to `main` and on pull requests.
   instead of looking for the nearest free area (as Pixel does); live resizing.
 - Pinned shortcuts: drag one from the confirmation sheet straight to a chosen cell, as Pixel
   does, and badge shortcut icons with their app's icon.
-- More At a Glance items: tomorrow morning's alarm, a running timer, Do Not Disturb.
+- At a Glance: show a paused timer, and timers drawn only in a custom notification layout.
