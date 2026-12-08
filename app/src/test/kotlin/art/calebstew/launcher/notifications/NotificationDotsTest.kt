@@ -77,4 +77,16 @@ class NotificationDotsTest {
         )
         assertEquals("new", dots.getValue("chat").latest)
     }
+
+    @Test
+    fun `a folder's dot sums its apps' dots, each app once`() {
+        val dots = collectDots(listOf(posted("mail"), posted("mail"), posted("chat", number = 3)))
+        assertEquals(5, folderDotCount(listOf("mail", "chat", "maps"), dots))
+        // The same app twice (it shouldn't be, but stored layouts can hold anything).
+        assertEquals(2, folderDotCount(listOf("mail", "mail"), dots))
+        assertEquals(0, folderDotCount(listOf("maps", "notes"), dots))
+        assertEquals(0, folderDotCount(emptyList(), dots))
+        val many = collectDots(listOf(posted("a", number = 900), posted("b", number = 900)))
+        assertEquals(999, folderDotCount(listOf("a", "b"), many))
+    }
 }

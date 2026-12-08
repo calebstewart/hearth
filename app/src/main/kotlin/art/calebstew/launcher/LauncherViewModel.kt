@@ -39,6 +39,14 @@ import art.calebstew.launcher.data.StoredItem
 import art.calebstew.launcher.data.UnavailableReason
 import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.data.unpinAfterChange
+import art.calebstew.launcher.data.ItemOrigin
+import art.calebstew.launcher.data.addsDockDuplicate
+import art.calebstew.launcher.data.dropItem
+import art.calebstew.launcher.data.entries
+import art.calebstew.launcher.data.folderAt
+import art.calebstew.launcher.data.moveInFolder
+import art.calebstew.launcher.data.removeDeep
+import art.calebstew.launcher.data.removeFromFolder
 import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.mayPlaceOnHome
 import art.calebstew.launcher.data.mayRecordLaunch
@@ -151,6 +159,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         .map { tiles -> tiles.filter { it.pos.container == Container.Home } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** Every folder (home and dock) by id, with where it is: for the open folder's panel. */
+    val folders: StateFlow<Map<Long, PlacedTile>> = placedTiles
+        .map { tiles -> tiles.mapNotNull { placed -> (placed.tile as? Tile.Folder)?.let { it.folder.id to placed } }.toMap() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
     /** Number of home pages (at least one). */
     val homePageCount: StateFlow<Int> = prefs.workspace
         .map { it.pageCount }
@@ -164,8 +177,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         combine(placedTiles, prefs.workspace, suggestions, grid, settings.dockSuggestions) { tiles, ws, suggested, size, suggest ->
             val shown = tiles.filter { it.pos.container == Container.Dock }.associate { it.pos to it.tile }
             val pinned = ws.inContainer(Container.Dock).associateBy { it.pos }
-            // Counting apps whose entry is unresolved for now: their slot is still theirs.
-            val pinnedApps = pinned.values.mapNotNullTo(HashSet()) { dockedPackage(it.key) }
+            // Counting apps in dock folders, and apps whose entry is unresolved for now (their
+            // slot is still theirs).
+            val pinnedApps = ws.entries(prefs.folders)
+                .filter { it.container == Container.Dock }
+                .mapNotNullTo(HashSet()) { dockedPackage(it.key) }
             val fill = (if (suggest) suggested else emptyList())
                 .filterNot { it.packageName in pinnedApps }
                 .iterator()
@@ -233,13 +249,14 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         pinned.onGone = { gone ->
-            prefs.updateWorkspace { ws -> ws.removeAll { it is WorkspaceItem.Shortcut && it.key in gone } }
+            prefs.updateWorkspace { ws -> ws.removeDeep(prefs.folders) { it is WorkspaceItem.Shortcut && it.key in gone } }
         }
         pinned.start()
         viewModelScope.launch {
             var before: List<ShortcutKey>? = null
             prefs.workspace.collect { ws ->
-                val after = ws.items.mapNotNull { (it.key as? WorkspaceItem.Shortcut)?.key }
+                // Shortcuts in folders are placed too: moving one into a folder keeps it pinned.
+                val after = ws.entries(prefs.folders).mapNotNull { (it.key as? WorkspaceItem.Shortcut)?.key }
                 pinned.setPlaced(after.toSet())
                 // Shortcuts taken off the workspace (by the user, or a smaller grid) are
                 // unpinned, so the app knows they're no longer on the home screen.
@@ -280,28 +297,74 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Drop [item] (dragged from [from], or new if null) at [to].
+     * Drop [item], dragged from [origin], at [to]; with [intoFolder], into a folder there (an
+     * existing one, or a new one made with the item there). See [dropItem].
      *
      * @return [to] with its page renumbered for any empty page the move removed (the page
      *   to show afterwards), or null if the drop was rejected.
      */
-    fun drop(item: WorkspaceItem, from: ItemPos?, to: ItemPos): ItemPos? {
-        if (item !is WorkspaceItem.Resolved || !mayPlace(item.user)) return null
-        // Widgets only go on home pages.
-        if (item is WorkspaceItem.Widget && to.container != Container.Home) return null
+    fun drop(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean = false): ItemPos? {
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
-            // Like pinToDock: an app already in the dock isn't pinned there again, whether
-            // dragged from the drawer or as its home copy (unless swapped with the dock's own
-            // copy). Checked under the layout's lock.
-            if (prefs.wouldDuplicateInDock(item, from, to, ws)) return@updateWorkspace null
-            ws.drop(item, from, to, grid.value)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
+            dropResult(ws, item, origin, to, intoFolder)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
         }
         return if (ok) landed else null
     }
 
-    /** Take the item at [pos] off the workspace (a shortcut is also unpinned). */
+    /**
+     * What dropping [item] into a folder at [to] would do: add it to the folder there, make a
+     * new folder, or nothing (null: it would be refused). For the preview while it hovers.
+     */
+    fun folderDrop(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos): FolderDrop? {
+        val ws = prefs.workspace.value
+        dropResult(ws, item, origin, to, intoFolder = true) ?: return null
+        return if (ws.folderAt(to, prefs.folders) != null) FolderDrop.Add else FolderDrop.Create
+    }
+
+    /**
+     * The layout after a drop, or null if it is refused: [item] may not be placed (private
+     * space; a widget outside home pages), or the drop would put a second copy of something
+     * in the dock. Like [pinToDock], an app already in the dock isn't pinned there again,
+     * whether dragged from the drawer, as its home copy (unless swapped with the dock's own
+     * copy), out of a folder, or inside a folder ([addsDockDuplicate]). Called under the
+     * layout's lock.
+     */
+    private fun dropResult(ws: Workspace<WorkspaceItem>, item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean): Workspace<WorkspaceItem>? {
+        when (item) {
+            is WorkspaceItem.Resolved -> if (!mayPlace(item.user)) return null
+            // A folder only ever moves; its items were checked when they went in.
+            is WorkspaceItem.Folder -> if (origin !is ItemOrigin.Placed) return null
+            is WorkspaceItem.Unresolved -> return null
+        }
+        // Widgets only go on home pages.
+        if (item is WorkspaceItem.Widget && to.container != Container.Home) return null
+        val out = ws.dropItem(item, origin, to, grid.value, prefs.folders, intoFolder) ?: return null
+        return out.takeUnless { ws.addsDockDuplicate(it, prefs.folders) }
+    }
+
+    /** Take the item at [pos] off the workspace (a shortcut is also unpinned; a folder goes with its items). */
     fun remove(pos: ItemPos) = prefs.updateWorkspace { it.remove(pos) }
+
+    /** Take item [index] ([item]) out of the folder at [folderPos] and off the workspace. */
+    fun removeFromFolder(folderPos: ItemPos, index: Int, item: WorkspaceItem) =
+        prefs.updateWorkspace { it.removeFromFolder(ItemOrigin.InFolder(folderPos, index), item, prefs.folders) }
+
+    /** Move item [from] ([item]) of the folder at [folderPos] to index [to] in it. */
+    fun moveInFolder(folderPos: ItemPos, from: Int, to: Int, item: WorkspaceItem) =
+        prefs.updateWorkspace { it.moveInFolder(folderPos, from, to, item, prefs.folders) }
+
+    /** Rename folder [id]; a blank [name] makes it unnamed (shown as "Folder"). */
+    fun renameFolder(id: Long, name: String) {
+        val clean = name.trim()
+        prefs.updateWorkspace { ws ->
+            Workspace(
+                ws.items.map { placed ->
+                    val folder = placed.key as? WorkspaceItem.Folder
+                    if (folder?.id == id && folder.name != clean) placed.copy(key = folder.copy(name = clean)) else placed
+                },
+            )
+        }
+    }
     fun addToHome(key: AppKey) =
         mayPlace(key.user) && prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Home, grid.value) }
     /** Pin [key] to the first free dock slot, unless it is already there ([isInDock]). */
@@ -455,7 +518,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * How a placed [item] shows: its real tile if it is available and may be on home,
      * otherwise a placeholder. A placeholder only carries the last known app or shortcut
      * (for its icon and label) when [mayShowLastKnown] allows it, so private space never
-     * shows more than a generic placeholder.
+     * shows more than a generic placeholder. A folder shows each of its items by the same
+     * rules.
      */
     private fun tileFor(
         item: WorkspaceItem,
@@ -470,6 +534,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 val reason = if (item.stored is StoredItem.Opaque) UnavailableReason.Unreadable else UnavailableReason.Hidden
                 return Tile.Unavailable(item, reason, spanX = span.x, spanY = span.y)
             }
+            is WorkspaceItem.Folder ->
+                return Tile.Folder(item, item.children.map { tileFor(it, Span.ONE, state, placeable, shortcuts, known) })
             is WorkspaceItem.Resolved -> item
         }
         val profile = state.profileOf(resolved.user)
@@ -560,6 +626,17 @@ sealed interface Tile {
     }
 
     /**
+     * A folder, with a tile for each of its items in order (each an [App], [Shortcut] or
+     * [Unavailable]).
+     */
+    data class Folder(val folder: WorkspaceItem.Folder, val children: List<Tile>) : Tile {
+        override val itemKey: Any get() = FolderKey(folder.id)
+
+        /** Each item's own workspace entry, in order, for drags and menus. */
+        val items: List<WorkspaceItem> get() = folder.children
+    }
+
+    /**
      * A placed item that can't be shown right now: drawn greyed out, it can be removed, and
      * a tap explains [reason]. [app] or [shortcut] is its last known state, for the icon and
      * label; both are null unless [mayShowLastKnown] allows them (never for private space).
@@ -579,6 +656,12 @@ sealed interface Tile {
         val label: String? get() = app?.label ?: shortcut?.label
     }
 }
+
+/** Compose key of a folder tile: stays the same as its items or name change. */
+data class FolderKey(val id: Long)
+
+/** What dropping an item on an icon does once it has been held there ([LauncherViewModel.folderDrop]). */
+enum class FolderDrop { Add, Create }
 
 /** A tile on the home grid or in the dock at [pos] (its top-left cell), covering [span]. */
 data class PlacedTile(val tile: Tile, val pos: ItemPos, val span: Span = Span.ONE)

@@ -42,4 +42,11 @@ fun <K, P> collectDots(posted: Iterable<PostedNotification<K, P>>): Map<K, Dot<P
             )
         }
 
+/**
+ * The notification count on a folder holding the apps of [owners]: their dots summed, each
+ * app counted once however often it appears. 0 means no dot.
+ */
+fun <K> folderDotCount(owners: Iterable<K>, dots: Map<K, Dot<*>>): Int =
+    owners.toSet().sumOf { dots[it]?.count ?: 0 }.coerceAtMost(MAX_COUNT)
+
 private const val MAX_COUNT = 999

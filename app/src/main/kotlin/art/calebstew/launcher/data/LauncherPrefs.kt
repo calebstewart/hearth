@@ -29,23 +29,42 @@ class LauncherPrefs private constructor(context: Context) {
     /** Stored lines that have no usable position; written back after the layout on save. */
     @Volatile private var unplaced: List<String> = emptyList()
 
+    /** How the folder rules see the layout's items ([FolderRules]). Before [_workspace]: loading uses it. */
+    val folders: FolderRules<WorkspaceItem> = object : FolderRules<WorkspaceItem> {
+        override fun childrenOf(key: WorkspaceItem) = (key as? WorkspaceItem.Folder)?.children
+        override fun withChildren(folder: WorkspaceItem, children: List<WorkspaceItem>) =
+            (folder as WorkspaceItem.Folder).copy(children = children)
+        override fun newFolder(id: Long, children: List<WorkspaceItem>) = WorkspaceItem.Folder(id, "", children)
+        override fun folderId(key: WorkspaceItem) = (key as? WorkspaceItem.Folder)?.id
+        override fun mayGoInFolder(key: WorkspaceItem) = key is WorkspaceItem.App || key is WorkspaceItem.Shortcut
+        override fun isSame(a: WorkspaceItem, b: WorkspaceItem): Boolean = when {
+            a == b -> true
+            a is WorkspaceItem.Folder || b is WorkspaceItem.Folder -> false
+            // Resolved items are equal when they're the same; only an unresolved entry needs
+            // its stored form compared (which needs the profile's serial number).
+            a is WorkspaceItem.Unresolved || b is WorkspaceItem.Unresolved -> toStored(a).isSameItem(toStored(b))
+            else -> false
+        }
+    }
+
     private val _workspace = MutableStateFlow(loadWorkspace())
     val workspace: StateFlow<Workspace<WorkspaceItem>> = _workspace.asStateFlow()
 
     /**
      * Apply [change] to the layout; a null result (rejected drop) leaves it untouched.
-     * Empty home pages (other than page 0) are removed from the result.
+     * Folders left with one item become that item ([collapseFolders]), and empty home pages
+     * (other than page 0) are removed from the result.
      */
     @Synchronized
     fun updateWorkspace(change: (Workspace<WorkspaceItem>) -> Workspace<WorkspaceItem>?): Boolean {
-        val next = change(_workspace.value)?.removeEmptyPages() ?: return false
+        val next = change(_workspace.value)?.collapseFolders(folders)?.removeEmptyPages() ?: return false
         if (next != _workspace.value) saveWorkspace(next)
         return true
     }
 
-    /** Forget items (apps, shortcuts and widgets) whose package is no longer installed. */
+    /** Forget items (apps, shortcuts and widgets, in folders too) whose package is no longer installed. */
     fun pruneUninstalled(isInstalled: (packageName: String, user: UserHandle) -> Boolean) {
-        updateWorkspace { ws -> ws.removeAll { it is WorkspaceItem.Resolved && !isInstalled(it.packageName, it.user) } }
+        updateWorkspace { ws -> ws.removeDeep(folders) { it is WorkspaceItem.Resolved && !isInstalled(it.packageName, it.user) } }
     }
 
     /**
@@ -64,6 +83,7 @@ class LauncherPrefs private constructor(context: Context) {
                 resolve = ::resolve,
                 // A removed user no longer has a serial number.
                 isRemoved = { it is WorkspaceItem.Resolved && it.user !in live && userManager.getSerialNumberForUser(it.user) == -1L },
+                folders = folders,
             )
         }
     }
@@ -75,8 +95,9 @@ class LauncherPrefs private constructor(context: Context) {
      */
     fun referencedWidgetIds(ws: Workspace<WorkspaceItem> = _workspace.value): Set<Int> {
         val ids = HashSet<Int>()
-        ws.items.forEach { placed ->
-            when (val key = placed.key) {
+        // In folders too: this build never puts a widget there, but a newer one might.
+        ws.entries(folders).forEach { entry ->
+            when (val key = entry.key) {
                 is WorkspaceItem.Widget -> ids += key.appWidgetId
                 is WorkspaceItem.Unresolved -> when (val stored = key.stored) {
                     is StoredItem.Widget -> ids += stored.appWidgetId
@@ -95,18 +116,12 @@ class LauncherPrefs private constructor(context: Context) {
     }
 
     /**
-     * Whether [item] is already in [ws] (in [container], or anywhere if null), including as
-     * an unresolved entry that will become it once its profile resolves ([holds]).
+     * Whether [item] is already in [ws] (in [container], or anywhere if null), in a folder
+     * or not, including as an unresolved entry that will become it once its profile
+     * resolves ([holds]).
      */
     fun isPlaced(item: WorkspaceItem.Resolved, ws: Workspace<WorkspaceItem> = _workspace.value, container: Container? = null): Boolean =
-        ws.holds(item, toStored(item), container) { (it as? WorkspaceItem.Unresolved)?.stored }
-
-    /**
-     * Whether dropping [item] (from [from], or new if null) at [to] would pin it to the dock
-     * twice ([wouldDuplicateInDock]): new, or moved from home, while the dock already has it.
-     */
-    fun wouldDuplicateInDock(item: WorkspaceItem.Resolved, from: ItemPos?, to: ItemPos, ws: Workspace<WorkspaceItem> = _workspace.value): Boolean =
-        ws.wouldDuplicateInDock(item, toStored(item), from, to) { (it as? WorkspaceItem.Unresolved)?.stored }
+        ws.holds(item, toStored(item), container, folders) { (it as? WorkspaceItem.Unresolved)?.stored }
 
     private fun saveWorkspace(ws: Workspace<WorkspaceItem>) {
         _workspace.value = ws
@@ -128,7 +143,7 @@ class LauncherPrefs private constructor(context: Context) {
             val saved = prefs.getString(workspaceKey(version), null) ?: continue
             val layout = WorkspaceFormat.decode(saved, version)
             unplaced = layout.unplaced
-            val ws = layout.workspace.mapKeysNotNull(::fromStored).removeEmptyPages()
+            val ws = layout.workspace.mapKeysNotNull(::fromStored).collapseFolders(folders).removeEmptyPages()
             if (version != WorkspaceFormat.CURRENT) {
                 persist(ws)
                 prefs.edit { remove(workspaceKey(version)) }
@@ -156,13 +171,20 @@ class LauncherPrefs private constructor(context: Context) {
         is WorkspaceItem.App -> StoredItem.App(item.key.component.flattenToString(), serialOf(item.user))
         is WorkspaceItem.Shortcut -> StoredItem.Shortcut(item.key.packageName, item.key.id, serialOf(item.user))
         is WorkspaceItem.Widget -> StoredItem.Widget(item.appWidgetId, item.provider.flattenToString(), serialOf(item.user))
+        is WorkspaceItem.Folder -> StoredItem.Folder(item.id, item.name, item.children.map(::toStored))
         is WorkspaceItem.Unresolved -> item.stored
     }
 
     private fun serialOf(user: UserHandle): Long = userManager.getSerialNumberForUser(user)
 
-    /** Unresolved (kept as stored) if its profile doesn't resolve now, or it can't be read. */
-    private fun fromStored(item: StoredItem): WorkspaceItem = resolve(item) ?: WorkspaceItem.Unresolved(item)
+    /**
+     * Unresolved (kept as stored) if its profile doesn't resolve now, or it can't be read. A
+     * folder always reads; each of its items resolves or not on its own.
+     */
+    private fun fromStored(item: StoredItem): WorkspaceItem = when (item) {
+        is StoredItem.Folder -> WorkspaceItem.Folder(item.id, item.name, item.children.map(::fromStored))
+        else -> resolve(item) ?: WorkspaceItem.Unresolved(item)
+    }
 
     private fun resolve(item: StoredItem): WorkspaceItem.Resolved? = when (item) {
         is StoredItem.App -> {
@@ -178,7 +200,8 @@ class LauncherPrefs private constructor(context: Context) {
             val user = userManager.getUserForSerialNumber(item.userSerial)
             if (provider != null && user != null) WorkspaceItem.Widget(item.appWidgetId, provider, user) else null
         }
-        is StoredItem.Opaque -> null
+        // Folders are never unresolved (fromStored); unreadable entries never resolve.
+        is StoredItem.Folder, is StoredItem.Opaque -> null
     }
 
     companion object {

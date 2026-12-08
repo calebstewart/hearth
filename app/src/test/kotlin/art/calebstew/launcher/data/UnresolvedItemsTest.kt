@@ -264,8 +264,14 @@ class UnresolvedItemsTest {
 
     // Dropping an app from the drawer into the dock (#42)
 
+    /** No folders; the same item as LauncherPrefs has it: equal, or the same once resolved. */
+    private val sameness = object : FolderRules<Key> by noFolders() {
+        override fun isSame(a: Key, b: Key) = a == b || a.stored().isSameItem(b.stored())
+    }
+
+    /** Whether LauncherViewModel.drop refuses this drop for a second dock copy ([addsDockDuplicate]). */
     private fun Workspace<Key>.duplicates(key: Key.Resolved, from: ItemPos?, to: ItemPos) =
-        wouldDuplicateInDock(key, StoredItem.App(key.name, key.user), from, to) { (it as? Key.Unresolved)?.stored }
+        drop(key, from, to, size)?.let { addsDockDuplicate(it, sameness) } ?: false
 
     @Test
     fun `an app from the drawer isn't pinned to the dock twice, resolved or not`() {
@@ -409,17 +415,28 @@ class UnresolvedItemsTest {
             listOf(PlacedItem(b, home(1, 1)), PlacedItem(c, dock(2)), PlacedItem(a, home(0, 0))),
         ).map { Workspace<Key>(it) }
         val targets = size.positions(Container.Dock) + size.positions(Container.Home)
+        val apps = listOf(a, b, c)
         for (ws in layouts) {
             val drags = ws.items.mapNotNull { placed -> (placed.key as? Key.Resolved)?.let { it to placed.pos } } +
-                listOf(a, b, c).map { it to null }
+                apps.map { it to null }
             for ((key, from) in drags) for (to in targets) {
-                val before = ws.dockCopies(key)
                 val unchecked = ws.drop(key, from, to, size)
                 val refused = ws.duplicates(key, from, to)
                 val what = "$key from $from to $to in ${ws.layout()}"
-                if (!refused) assertTrue(what, unchecked == null || unchecked.dockCopies(key) <= maxOf(before, 1))
-                else assertTrue(what, unchecked != null && unchecked.dockCopies(key) > 1 || before >= 1 && from == null)
+                // Any app, not only the dragged one: a swap can bring the other one into the dock.
+                val added = unchecked != null && apps.any { it -> unchecked.dockCopies(it) > maxOf(ws.dockCopies(it), 1) }
+                assertEquals(what, added, refused)
             }
         }
+    }
+
+    @Test
+    fun `a dock app isn't swapped with a home copy of another docked app`() {
+        // The swap would put the home copy of a in the dock beside the dock's own a.
+        val ws = Workspace<Key>(listOf(PlacedItem(a, dock(0)), PlacedItem(b, dock(1)), PlacedItem(a, home(0, 0))))
+        assertEquals(2, ws.drop(b, dock(1), home(0, 0), size)!!.dockCopies(a))
+        assertNull(ws.checkedDrop(b, dock(1), home(0, 0)))
+        // To any other home cell it goes.
+        assertEquals(b, ws.checkedDrop(b, dock(1), home(1, 0))!!.layout()[home(1, 0)])
     }
 }
