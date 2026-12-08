@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -69,7 +68,6 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -203,6 +201,9 @@ fun AppDrawer(
             // A pane while showing, so TalkBack announces "Apps" as it appears.
             .then(if (showing) Modifier.semantics { paneTitle = "Apps" } else Modifier)
             .statusBarsPadding()
+            // The same side insets as home, so the header, parked, is centred over home's
+            // pill space; the sheet behind it still reaches the screen edges.
+            .windowInsetsPadding(SideInsets)
             .imePadding(),
     ) {
         SearchHeader(
@@ -386,16 +387,12 @@ private fun DrawerGrid(
     extraBottomPadding: Dp = 0.dp,
     content: LazyGridScope.() -> Unit,
 ) {
+    // Only the bottom: the drawer already keeps clear of side insets (SideInsets).
     val navBar = WindowInsets.navigationBars.asPaddingValues()
-    val direction = LocalLayoutDirection.current
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state,
-        contentPadding = PaddingValues(
-            start = navBar.calculateStartPadding(direction),
-            end = navBar.calculateEndPadding(direction),
-            bottom = navBar.calculateBottomPadding() + extraBottomPadding,
-        ),
+        contentPadding = PaddingValues(bottom = navBar.calculateBottomPadding() + extraBottomPadding),
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 8.dp),

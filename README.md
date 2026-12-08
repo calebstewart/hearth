@@ -55,8 +55,14 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   free home cell.
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
-  restoring hidden suggestions, Usage access, notification dots, calendar access, weather
-  location and units, wallpaper and default home app.
+  home screen rotation, restoring hidden suggestions, Usage access, notification dots,
+  calendar access, weather location and units, wallpaper and default home app.
+- Home stays in portrait on phones, as Pixel does, unless *Allow home screen rotation* is on
+  (Home settings). On large screens (smallest width 600 dp and up) it always follows
+  auto-rotate, and the option is hidden. In landscape, At a Glance and the dock move to
+  the left, the grid takes the full height (icons shrink, and lose their labels if there's
+  no room), and home, the drawer and the search pill keep clear of a side navigation bar
+  or camera cutout. Settings and the pin-confirmation sheet rotate freely either way.
 - Themed (monochrome) icons in your wallpaper colours, and an icon-shape choice (system,
   circle, squircle, rounded square). Older non-adaptive icons sit on a matching shape.
 - Work profile: the drawer gets **Personal** and **Work** tabs (tap or swipe), with a

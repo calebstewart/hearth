@@ -19,12 +19,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
@@ -58,6 +57,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -180,6 +180,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
     CompositionLocalProvider(LocalDragController provides drag, LocalIconStyle provides iconStyle, LocalWidgetUi provides widgetUi) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val heightPx = constraints.maxHeight.toFloat()
+            val landscape = constraints.maxWidth > constraints.maxHeight
             val density = LocalDensity.current
             val statusTop = WindowInsets.statusBars.getTop(density)
             val navBottom = WindowInsets.navigationBars.getBottom(density)
@@ -225,6 +226,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
                 HomeContent(
                     vm = vm,
                     pages = pages,
+                    landscape = landscape,
                     pagerEnabled = !drawerShowing,
                     onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                     onWidgets = { pickerOpen = true },
@@ -309,12 +311,14 @@ private const val DRAG_SCALE = 1.15f
 private fun HomeContent(
     vm: LauncherViewModel,
     pages: HomePages,
+    landscape: Boolean,
     pagerEnabled: Boolean,
     onLongPressBackground: () -> Unit,
     onWidgets: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val drag = LocalDragController.current
+    val grid by vm.grid.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
     val openMenu = {
         onLongPressBackground()
@@ -328,31 +332,54 @@ private fun HomeContent(
             detectTapGestures(onLongPress = { if (!drag.widgetTouched) openMenu() })
         },
     ) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            TopArea(onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
+        Column(Modifier.fillMaxSize().windowInsetsPadding(HomeInsets)) {
+            val dockModifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp)
+                .onGloballyPositioned { drag.dockArea = it }
 
-            HomePager(
-                vm,
-                pages,
-                pagerEnabled,
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            )
+            if (landscape) {
+                // Too short for the portrait stack: At a Glance and the dock go to the side,
+                // and the grid gets the full height (icons shrink, labels go if they don't fit).
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    BoxWithConstraints(Modifier.fillMaxHeight().fillMaxWidth(LANDSCAPE_SIDE_FRACTION)) {
+                        val dockIcon = fitIcon((maxWidth - 16.dp) / grid.dockSlots, IconSize + IconPadding * 2).size
+                        Column(Modifier.fillMaxSize()) {
+                            TopArea(onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.weight(1f))
+                            Dock(vm, dockModifier, iconSize = dockIcon)
+                        }
+                    }
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        HomePager(vm, pages, pagerEnabled, compact = true, modifier = Modifier.weight(1f).fillMaxWidth())
+                        PageIndicator(
+                            pages,
+                            active = { drag.session != null },
+                            modifier = Modifier.fillMaxWidth().height(PAGE_INDICATOR_HEIGHT),
+                        )
+                    }
+                }
+            } else {
+                TopArea(onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
 
-            PageIndicator(
-                pages,
-                active = { drag.session != null },
-                modifier = Modifier.fillMaxWidth().height(PAGE_INDICATOR_HEIGHT),
-            )
+                HomePager(
+                    vm,
+                    pages,
+                    pagerEnabled,
+                    compact = false,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
 
-            Dock(
-                vm,
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
-                    .onGloballyPositioned { drag.dockArea = it },
-            )
+                PageIndicator(
+                    pages,
+                    active = { drag.session != null },
+                    modifier = Modifier.fillMaxWidth().height(PAGE_INDICATOR_HEIGHT),
+                )
+
+                Dock(vm, dockModifier)
+            }
 
             // The search pill is the drawer's header, parked over this space (see AppDrawer).
             Spacer(Modifier.height(SearchPill.HomeReserve))
@@ -371,9 +398,11 @@ private fun HomeContent(
 /**
  * The home pages, swiped horizontally. Vertical swipes are claimed first by the root
  * [launcherGestures] handler, which lets horizontal ones through to the pager.
+ *
+ * [compact] (landscape): icons shrink to fit their cells, and lose their labels if needed.
  */
 @Composable
-private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean, modifier: Modifier = Modifier) {
+private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean, compact: Boolean, modifier: Modifier = Modifier) {
     val items by vm.homeItems.collectAsStateWithLifecycle()
     val byPage = remember(items) { items.groupBy { it.pos.page } }
     val drag = LocalDragController.current
@@ -394,7 +423,7 @@ private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean,
             // that page must not be disposed when an edge drag turns away from it.
             beyondViewportPageCount = pages.count,
         ) { page ->
-            HomeGrid(vm, page, byPage[page].orEmpty(), Modifier.fillMaxSize().padding(horizontal = 8.dp))
+            HomeGrid(vm, page, byPage[page].orEmpty(), compact, Modifier.fillMaxSize().padding(horizontal = 8.dp))
         }
         // The drop zone for the visible page: the same area as a page's grid, but fixed in
         // place while pages slide. No pointer input, so touches pass through to the pager.
@@ -409,7 +438,7 @@ private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean,
 
 /** One home page: homeColumns x homeRows equal cells (size from settings). */
 @Composable
-private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, modifier: Modifier = Modifier) {
+private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, compact: Boolean, modifier: Modifier = Modifier) {
     val grid by vm.grid.collectAsStateWithLifecycle()
     val drag = LocalDragController.current
     val target by remember(drag) { derivedStateOf { (drag.target as? DropTarget.Cell)?.pos } }
@@ -418,8 +447,13 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
     BoxWithConstraints(modifier) {
         val cellW = maxWidth / grid.homeColumns
         val cellH = maxHeight / grid.homeRows
-        // Widgets are sized from the cells (and told their size in dp).
-        LaunchedEffect(grid, cellW, cellH) { vm.onCellSize(grid, CellSize(cellW.value, cellH.value)) }
+        val icon = if (compact) fitIcon(cellW, cellH) else IconFit(IconSize, showLabel = true)
+        // New widgets' spans are worked out from the cells (and when the grid shrinks). Only
+        // portrait cells are recorded, so a widget added in landscape, whose cells are wide
+        // and short, gets the same span as in portrait.
+        if (!compact) {
+            LaunchedEffect(grid, cellW, cellH) { vm.onCellSize(grid, CellSize(cellW.value, cellH.value)) }
+        }
 
         target?.takeIf { it.container == Container.Home && it.page == page }?.let { pos ->
             val widgetSpan = drag.session?.takeIf { it.isWidget }?.span
@@ -427,7 +461,7 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                 WidgetDropOutline(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW * widgetSpan.x, cellH * widgetSpan.y).padding(WidgetInset))
             } else {
                 Box(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH), contentAlignment = Alignment.Center) {
-                    DropOutline(showLabel = true)
+                    DropOutline(showLabel = icon.showLabel, iconSize = icon.size)
                 }
             }
         }
@@ -451,6 +485,8 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                             app = tile.app,
                             vm = vm,
                             onWallpaper = true,
+                            showLabel = icon.showLabel,
+                            iconSize = icon.size,
                             dragSource = DragSource.Placed(pos),
                             hidden = drag.isDragSource(pos),
                             menuActions = remove,
@@ -459,10 +495,18 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                             shortcut = tile.shortcut,
                             pos = pos,
                             vm = vm,
+                            showLabel = icon.showLabel,
+                            iconSize = icon.size,
                             hidden = drag.isDragSource(pos),
                             menuActions = remove,
                         )
-                        is Tile.Unavailable -> UnavailableIcon(tile = tile, vm = vm, menuActions = remove)
+                        is Tile.Unavailable -> UnavailableIcon(
+                            tile = tile,
+                            vm = vm,
+                            showLabel = icon.showLabel,
+                            iconSize = icon.size,
+                            menuActions = remove,
+                        )
                     }
                 }
             }
@@ -488,7 +532,7 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
 
 /** The dock: pinned apps in their slots, empty slots filled with suggestions. */
 @Composable
-private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier) {
+private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier, iconSize: Dp = IconSize) {
     val slots by vm.dock.collectAsStateWithLifecycle()
     val drag = LocalDragController.current
     val target by remember(drag) { derivedStateOf { (drag.target as? DropTarget.Cell)?.pos } }
@@ -496,19 +540,19 @@ private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier) {
     Row(modifier) {
         slots.forEach { slot ->
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                DockIcon(vm, slot, hidden = drag.isDragSource(slot.pos))
-                if (target == slot.pos) DropOutline(showLabel = false)
+                DockIcon(vm, slot, iconSize, hidden = drag.isDragSource(slot.pos))
+                if (target == slot.pos) DropOutline(showLabel = false, iconSize = iconSize)
             }
         }
     }
 }
 
 @Composable
-private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
+private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden: Boolean) {
     val app = when (val tile = slot.tile) {
         // Widgets never go in the dock; an empty slot just in case.
         null, is Tile.Widget -> {
-            Spacer(Modifier.padding(vertical = 6.dp).size(IconSize))
+            Spacer(Modifier.padding(vertical = IconPadding).size(iconSize))
             return
         }
         is Tile.Shortcut -> {
@@ -517,6 +561,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
                 pos = slot.pos,
                 vm = vm,
                 showLabel = false,
+                iconSize = iconSize,
                 hidden = hidden,
                 menuActions = listOf(IconMenuAction("Remove from dock") { vm.remove(slot.pos) }),
             )
@@ -527,6 +572,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
                 tile = tile,
                 vm = vm,
                 showLabel = false,
+                iconSize = iconSize,
                 menuActions = listOf(IconMenuAction("Remove from dock") { vm.remove(slot.pos) }),
             )
             return
@@ -538,6 +584,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
         vm = vm,
         onWallpaper = true,
         showLabel = false,
+        iconSize = iconSize,
         // Dragging a suggestion pins a new placement; a pinned app moves.
         dragSource = if (slot.pinned) DragSource.Placed(slot.pos) else DragSource.New,
         hidden = hidden,

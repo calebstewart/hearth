@@ -3,6 +3,7 @@ package art.calebstew.launcher
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
@@ -13,6 +14,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import art.calebstew.launcher.ui.HomeEvent
 import art.calebstew.launcher.ui.HomeScreen
 import art.calebstew.launcher.ui.LauncherTheme
@@ -23,6 +25,7 @@ import art.calebstew.launcher.widgets.needsConfiguration
 import art.calebstew.launcher.widgets.sizeOptions
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val vm: LauncherViewModel by viewModels()
@@ -48,6 +51,20 @@ class MainActivity : ComponentActivity() {
                 HomeScreen(vm, events, onAddWidget = ::addWidget)
             }
         }
+        // Portrait unless "Allow home screen rotation" is on, following the setting live.
+        // The manifest handles orientation changes itself, so rotating doesn't recreate home.
+        lifecycleScope.launch { vm.settings.allowRotation.collect { applyOrientation() } }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Folding or unfolding changes the smallest width, which decides whether home rotates.
+        applyOrientation()
+    }
+
+    private fun applyOrientation() {
+        val wanted = homeOrientation(vm.settings.allowRotation.value, resources.configuration.smallestScreenWidthDp)
+        if (requestedOrientation != wanted) requestedOrientation = wanted
     }
 
     /**
