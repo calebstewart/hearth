@@ -48,7 +48,6 @@ jobs:
       TAG: ${{ github.ref_name }}
       DRY_RUN: ${{ inputs.dry-run && 'true' || 'false' }}
       FULL_CHECKS: ${{ inputs.full-checks && 'true' || 'false' }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Validate tag
         id: version
@@ -69,16 +68,20 @@ jobs:
 
       - name: Check CI for this commit
         id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ "$FULL_CHECKS" == true ]]; then
             echo "full-checks requested: running unit tests and lint here"
             echo "tasks=testDebugUnitTest lintDebug" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Newest first. Any successful run is enough.
+          # Newest first. Any successful run is enough. pull_request runs are left out: they
+          # test the PR's merge commit, not this one.
           runs=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --limit 20 \
-            --json databaseId,status,conclusion,url \
-            --jq '.[] | "\(.databaseId)|\(.status)|\(.conclusion)|\(.url)"')
+            --json databaseId,event,status,conclusion,url \
+            --jq '.[] | select(.event != "pull_request")
+              | "\(.databaseId)|\(.status)|\(.conclusion)|\(.url)"')
           echo "CI runs for $GITHUB_SHA:"; echo "${runs:-  (none)}"
           if grep -q '|completed|success|' <<<"$runs"; then
             echo "CI passed: building the release only"
@@ -168,6 +171,7 @@ jobs:
         if: steps.ci.outputs.wait
         timeout-minutes: 30
         env:
+          GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ steps.ci.outputs.wait }}
         run: |
           gh run watch "$RUN_ID" --interval 15 > /dev/null || true
@@ -190,6 +194,7 @@ jobs:
       - name: Publish GitHub Release
         if: env.DRY_RUN != 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           APK: ${{ steps.apk.outputs.path }}
           MAPPING: ${{ steps.mapping.outputs.path }}
           CERT: ${{ steps.apk.outputs.cert }}

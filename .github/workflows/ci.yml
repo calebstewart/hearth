@@ -12,9 +12,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # Superseded PR pushes are cancelled; every main commit finishes, since releases check
-  # CI's result for the tagged commit and main saves the caches.
+  # Superseded PR pushes are cancelled. Everything else gets a group per run so every main
+  # commit finishes (releases check CI's result for the tagged commit, and main saves the
+  # caches): in a shared group, a newer queued run would still cancel a pending one.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
