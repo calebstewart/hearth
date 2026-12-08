@@ -4,7 +4,7 @@ name: Release
 # (which Obtainium on the phone watches).
 #
 # Required repository secrets:
-#   RELEASE_KEYSTORE_BASE64   base64 of the .jks keystore
+#   RELEASE_KEYSTORE_BASE64   base64 of the PKCS12 (.p12) keystore
 #   RELEASE_KEYSTORE_PASSWORD
 #   RELEASE_KEY_ALIAS
 #   RELEASE_KEY_PASSWORD
@@ -50,7 +50,7 @@ jobs:
           for v in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
             [[ -n "${!v}" ]] || { echo "::error::Missing release signing secret for $v"; exit 1; }
           done
-          keystore="$RUNNER_TEMP/release.jks"
+          keystore="$RUNNER_TEMP/release.p12"
           base64 --decode <<<"$KEYSTORE_BASE64" > "$keystore"
           {
             echo "storeFile=$keystore"
@@ -105,4 +105,4 @@ jobs:
 
       - name: Remove signing material
         if: always()
-        run: rm -f keystore.properties "$RUNNER_TEMP/release.jks"
+        run: rm -f keystore.properties "$RUNNER_TEMP/release.p12"

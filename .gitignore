@@ -16,5 +16,7 @@ result-*
 
 # Signing material — never commit
 *.jks
+*.p12
+*.pfx
 *.keystore
 keystore.properties

@@ -6,7 +6,7 @@ plugins {
 }
 
 // Release signing is read from an untracked keystore.properties at the repo root:
-//   storeFile=/home/you/.android/launcher-release.jks
+//   storeFile=/home/you/.android/hearth-release.p12   (PKCS12 or JKS)
 //   storePassword=...
 //   keyAlias=launcher
 //   keyPassword=...

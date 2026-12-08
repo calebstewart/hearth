@@ -59,7 +59,7 @@ Debug builds use the `.debug` suffix, so they install alongside a release build.
 **One-time setup** (inside the dev shell, with `gh` logged in):
 
 ```sh
-scripts/setup-release-signing.sh        # keystore defaults to ~/.android/hearth-release.jks
+scripts/setup-release-signing.sh        # keystore defaults to ~/.android/hearth-release.p12
 ```
 
 The script does three things:

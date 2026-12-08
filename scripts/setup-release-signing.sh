@@ -3,7 +3,7 @@
 #
 #   scripts/setup-release-signing.sh [KEYSTORE_PATH]
 #
-# - Creates a PKCS12 keystore (default ~/.android/hearth-release.jks) with a random password.
+# - Creates a PKCS12 (.p12) keystore (default ~/.android/hearth-release.p12) with a random password.
 # - Writes the untracked keystore.properties at the repo root for local release builds.
 # - Uploads the RELEASE_* secrets and the RELEASE_CERT_SHA256 variable with `gh`.
 #
@@ -14,7 +14,7 @@
 set -euo pipefail
 
 repo_root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-keystore=${1:-$HOME/.android/hearth-release.jks}
+keystore=${1:-$HOME/.android/hearth-release.p12}
 alias=hearth
 props="$repo_root/keystore.properties"
 
