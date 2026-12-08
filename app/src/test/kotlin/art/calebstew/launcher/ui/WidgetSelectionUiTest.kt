@@ -3,6 +3,8 @@ package art.calebstew.launcher.ui
 import android.content.ComponentName
 import android.content.Context
 import android.os.Process
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,6 +29,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -172,6 +175,33 @@ class WidgetSelectionUiTest {
         assertEquals(cells.left - roomPx, frame.left, 1f)
         assertEquals(cells.right + roomPx, frame.right, 1f)
         assertEquals(cells.height + 2 * roomPx, frame.height, 1f)
+    }
+
+    @Test
+    fun `a touch on a full-width frame's room beside the grid reaches it, and doesn't deselect`() {
+        // The room lies outside the page grid's box (the frame's parent), in the page's side
+        // margin: Compose still hit-tests it, as nothing between clips it.
+        val ui = widgetUi()
+        ui.selection = WidgetSelection.Selected(1)
+        val downs = intArrayOf(0)
+        var cells = Rect.Zero
+        home(ui) { cellW, cellH ->
+            Box(Modifier.fillMaxSize()) {
+                val pos = ItemPos(Container.Home, 0, 1, 0)
+                val span = Span(grid.homeColumns, 2)
+                Box(Modifier.cellArea(pos, span, cellW, cellH, 28.dp).onGloballyPositioned { ui.frameArea = it }) {
+                    Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); downs[0]++ } })
+                }
+                Box(Modifier.cellArea(pos, span, cellW, cellH).onGloballyPositioned { cells = it.boundsInRoot() })
+            }
+        }
+        rule.waitForIdle()
+        val margin = with(rule.density) { 4.dp.toPx() }
+        rule.onRoot().performTouchInput { click(Offset(cells.left - margin, cells.center.y)) }
+        rule.onRoot().performTouchInput { click(Offset(cells.right + margin, cells.center.y)) }
+        rule.waitForIdle()
+        assertEquals(2, downs[0])
+        assertTrue(ui.selection is WidgetSelection.Selected)
     }
 
     @Test
