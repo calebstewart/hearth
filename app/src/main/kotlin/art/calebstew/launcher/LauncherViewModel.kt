@@ -18,11 +18,15 @@ import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.data.PinnedShortcut
 import art.calebstew.launcher.data.PinnedShortcuts
 import art.calebstew.launcher.data.ShortcutKey
+import art.calebstew.launcher.data.StoredItem
+import art.calebstew.launcher.data.UnavailableReason
 import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.data.unpinAfterChange
 import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.mayPlaceOnHome
 import art.calebstew.launcher.data.mayRecordLaunch
+import art.calebstew.launcher.data.mayShowLastKnown
+import art.calebstew.launcher.data.unavailableReason
 import art.calebstew.launcher.notifications.NotificationDot
 import art.calebstew.launcher.notifications.NotificationDotsService
 import art.calebstew.launcher.notifications.PackageUser
@@ -35,7 +39,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
@@ -78,21 +85,28 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /**
-     * Every placed item (home and dock) that can be shown: apps currently installed and
-     * available, and pinned shortcuts whose state is known. A stale entry for a private space
-     * app or shortcut never resolves ([placeable], [mayPlace]).
+     * The last state seen of every app that may go on home, kept after it stops being listed
+     * (e.g. its work profile is paused) so a placeholder can show its icon and label.
+     * Never private space apps ([placeable]).
+     */
+    private val lastKnownApps: StateFlow<Map<AppKey, AppEntry>> = repo.apps
+        .runningFold(emptyMap<AppKey, AppEntry>()) { known, apps -> known + placeable(apps) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    /**
+     * Every placed item (home and dock): apps currently installed and available, pinned
+     * shortcuts whose state is known, and a greyed placeholder ([Tile.Unavailable]) for
+     * anything else, so no cell looks empty while it is taken. A private space app or
+     * shortcut never resolves to its real tile ([placeable], [tileFor]).
+     *
+     * Empty until the apps and profiles have first loaded: until then nothing is known, and
+     * every item would flash as a placeholder.
      */
     private val placedTiles: StateFlow<List<PlacedTile>> =
-        combine(repo.apps, prefs.workspace, pinned.shortcuts) { apps, ws, shortcuts ->
-            val byKey = placeable(apps)
-            ws.items.mapNotNull { placed ->
-                val tile = when (val item = placed.key) {
-                    is WorkspaceItem.App -> byKey[item.key]?.let(Tile::App)
-                    is WorkspaceItem.Shortcut ->
-                        shortcuts[item.key]?.takeIf { mayPlace(item.user) }?.let(Tile::Shortcut)
-                }
-                tile?.let { PlacedTile(it, placed.pos) }
-            }
+        combine(repo.state, prefs.workspace, pinned.shortcuts, lastKnownApps) { state, ws, shortcuts, known ->
+            if (state.profiles.isEmpty()) return@combine emptyList()
+            val byKey = placeable(state.apps)
+            ws.items.map { placed -> PlacedTile(tileFor(placed.key, state, byKey, shortcuts, known), placed.pos) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Items on the home pages. */
@@ -140,6 +154,16 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 // Profiles unpaused or apps updated: shortcut states may have changed too.
                 pinned.refreshAll()
             }
+        }
+        // Once the profiles are known, and whenever they change (one added or removed, ...):
+        // resolve items whose profile wasn't available at start-up, and drop those of
+        // profiles that have been removed.
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.state
+                .map { state -> state.profiles.map { it.user } }
+                .filter { it.isNotEmpty() }
+                .distinctUntilChanged()
+                .collect { users -> prefs.reconcileProfiles(users) }
         }
         // Fit the layout whenever the grid size changes (including at start-up).
         viewModelScope.launch { grid.collect { size -> prefs.updateWorkspace { it.fitTo(size) } } }
@@ -196,7 +220,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      *   to show afterwards), or null if the drop was rejected.
      */
     fun drop(item: WorkspaceItem, from: ItemPos?, to: ItemPos): ItemPos? {
-        if (!mayPlace(item.user)) return null
+        if (item !is WorkspaceItem.Resolved || !mayPlace(item.user)) return null
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
             ws.drop(item, from, to, grid.value)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
@@ -235,6 +259,38 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             .filter { it.kind == ProfileKind.Private }
             .map { repo.setPaused(it.user, locked) }
             .all { it }
+
+    /**
+     * How a placed [item] shows: its real tile if it is available and may be on home,
+     * otherwise a placeholder. A placeholder only carries the last known app or shortcut
+     * (for its icon and label) when [mayShowLastKnown] allows it, so private space never
+     * shows more than a generic placeholder.
+     */
+    private fun tileFor(
+        item: WorkspaceItem,
+        state: AppsState,
+        placeable: Map<AppKey, AppEntry>,
+        shortcuts: Map<ShortcutKey, PinnedShortcut>,
+        known: Map<AppKey, AppEntry>,
+    ): Tile {
+        val resolved = when (item) {
+            is WorkspaceItem.Unresolved -> {
+                val reason = if (item.stored is StoredItem.Opaque) UnavailableReason.Unreadable else UnavailableReason.Hidden
+                return Tile.Unavailable(item, reason, spanX = item.spanX, spanY = item.spanY)
+            }
+            is WorkspaceItem.Resolved -> item
+        }
+        val profile = state.profileOf(resolved.user)
+        val reason = unavailableReason(profile?.kind, profile?.paused ?: false)
+        val visible = profile != null && mayPlaceOnHome(profile.kind) && !profile.paused
+        val lastKnown = mayShowLastKnown(reason)
+        return when (resolved) {
+            is WorkspaceItem.App -> placeable[resolved.key]?.takeIf { visible }?.let(Tile::App)
+                ?: Tile.Unavailable(item, reason, app = known[resolved.key]?.takeIf { lastKnown })
+            is WorkspaceItem.Shortcut -> shortcuts[resolved.key]?.takeIf { visible }?.let(Tile::Shortcut)
+                ?: Tile.Unavailable(item, reason, shortcut = shortcuts[resolved.key]?.takeIf { lastKnown })
+        }
+    }
 
     /** [apps] that may be shown on the home grid or dock, by key ([mayPlaceOnHome]). */
     private fun placeable(apps: List<AppEntry>): Map<AppKey, AppEntry> =
@@ -289,6 +345,26 @@ sealed interface Tile {
     /** A pinned shortcut. No notification dot: those belong to the app's own icon. */
     data class Shortcut(val shortcut: PinnedShortcut) : Tile {
         override val itemKey: Any get() = shortcut.key
+    }
+
+    /**
+     * A placed item that can't be shown right now: drawn greyed out, it can be removed, and
+     * a tap explains [reason]. [app] or [shortcut] is its last known state, for the icon and
+     * label; both are null unless [mayShowLastKnown] allows them (never for private space).
+     * [spanX] by [spanY] is the block of home cells it takes.
+     */
+    data class Unavailable(
+        val item: WorkspaceItem,
+        val reason: UnavailableReason,
+        val app: AppEntry? = null,
+        val shortcut: PinnedShortcut? = null,
+        val spanX: Int = 1,
+        val spanY: Int = 1,
+    ) : Tile {
+        override val itemKey: Any get() = item
+
+        /** The last known label, if it may be shown. */
+        val label: String? get() = app?.label ?: shortcut?.label
     }
 }
 

@@ -30,6 +30,14 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   shortcut it turns grey and a tap shows the app's reason; if the app deletes it, or is
   uninstalled, it disappears. Shortcuts don't get notification dots. Only the default home
   app is offered these requests.
+- **Unavailable items** stay in their cell as a greyed placeholder instead of leaving a gap
+  that can't be used: apps and shortcuts of paused work apps (tap to unpause), apps that are
+  disabled or mid-update, and items Hearth can't show (a profile that isn't available, a
+  private space app placed by an older version, or something added by a newer version of
+  Hearth). Long-press for *Remove*. The last known icon and label are shown only for
+  personal and work items; anything else gets a generic icon that reveals nothing. Items
+  whose profile is briefly missing at startup are kept, and only dropped once the profile
+  is really gone.
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
   restoring hidden suggestions, Usage access, notification dots, calendar access, weather

@@ -71,6 +71,41 @@ fun mayRecordLaunch(kind: ProfileKind): Boolean = kind != ProfileKind.Private
 /** Whether an app may be placed on the home grid or dock. Not from private space, as on Pixel. */
 fun mayPlaceOnHome(kind: ProfileKind): Boolean = kind != ProfileKind.Private
 
+/** Why an item placed on home or in the dock shows as a greyed placeholder. */
+enum class UnavailableReason {
+    /** Its work profile is paused. Tapping offers to unpause. */
+    WorkPaused,
+
+    /** Its app isn't available right now (disabled, being updated, ...), or its shortcut can't be read. */
+    Missing,
+
+    /**
+     * Nothing more can be said without giving something away: a private space item (left
+     * from before they were kept off home), or an item whose profile isn't known.
+     */
+    Hidden,
+
+    /** Stored by a newer version of Hearth, or otherwise not readable by this one. */
+    Unreadable,
+}
+
+/**
+ * Why a placed item of profile [kind] (null if the profile isn't among the known ones) can't
+ * be shown. [paused] is the profile's quiet mode. Private space always gives [UnavailableReason.Hidden],
+ * locked or not, so a placeholder never tells it apart from any other unknown item.
+ */
+fun unavailableReason(kind: ProfileKind?, paused: Boolean): UnavailableReason = when (kind) {
+    null, ProfileKind.Private -> UnavailableReason.Hidden
+    ProfileKind.Work -> if (paused) UnavailableReason.WorkPaused else UnavailableReason.Missing
+    ProfileKind.Personal -> UnavailableReason.Missing
+}
+
+/**
+ * Whether a placeholder may show its item's last known icon and label. Never for
+ * [UnavailableReason.Hidden] (private space or an unknown profile).
+ */
+fun mayShowLastKnown(reason: UnavailableReason): Boolean = reason == UnavailableReason.WorkPaused || reason == UnavailableReason.Missing
+
 /**
  * The apps search may match. Private space apps only while it is unlocked, as on Pixel: they
  * are on screen in the drawer then anyway. While it is locked the system doesn't list them at
