@@ -50,7 +50,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   Hearth). Long-press for *Remove*. The last known icon and label are shown only for
   personal and work items; anything else gets a generic icon that reveals nothing. Items
   whose profile is briefly missing at startup are kept, and only dropped once the profile
-  is really gone.
+  is really gone. A smaller grid or dock never drops anything either: items that no longer
+  fit move to the nearest free cell, and dock items with no slot left move to the first
+  free home cell.
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
   home screen rotation, restoring hidden suggestions, Usage access, notification dots,

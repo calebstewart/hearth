@@ -186,4 +186,79 @@ class UnresolvedItemsTest {
         assertEquals(listOf("garbage from the future"), reloaded.unplaced)
         assertTrue(widget in saved.lines())
     }
+
+    // Already placed (#34): an unresolved entry counts as the item it will resolve to.
+
+    private fun Workspace<Key>.holds(key: Key.Resolved, container: Container? = null) =
+        holds(key, StoredItem.App(key.name, key.user), container) { (it as? Key.Unresolved)?.stored }
+
+    @Test
+    fun `an app whose entry is unresolved counts as placed`() {
+        val ws = Workspace<Key>(listOf(PlacedItem(Key.Unresolved(app("w", user = 10)), dock(1))))
+        assertTrue(ws.holds(Key.Resolved("com.example.w/.Main", 10)))
+        assertTrue(ws.holds(Key.Resolved("com.example.w/.Main", 10), Container.Dock))
+        // Written in full rather than short form: the same activity.
+        assertTrue(ws.holds(Key.Resolved("com.example.w/com.example.w.Main", 10), Container.Dock))
+        assertFalse(ws.holds(Key.Resolved("com.example.w/.Main", 10), Container.Home))
+        // Another profile's copy, or another app, is not the same item.
+        assertFalse(ws.holds(Key.Resolved("com.example.w/.Main", 0)))
+        assertFalse(ws.holds(Key.Resolved("com.example.x/.Main", 10)))
+    }
+
+    @Test
+    fun `a resolved item counts as placed, an unreadable entry never matches`() {
+        val ws = Workspace<Key>(listOf(PlacedItem(Key.Resolved("a", 0), dock(0)), PlacedItem(Key.Unresolved(opaque()), dock(1))))
+        assertTrue(ws.holds(Key.Resolved("a", 0), Container.Dock))
+        assertFalse(ws.holds(Key.Resolved("b", 0)))
+    }
+
+    @Test
+    fun `shortcuts are the same item by package, id and profile`() {
+        val stored = StoredItem.Shortcut("p", "s", 10)
+        assertTrue(stored.isSameItem(StoredItem.Shortcut("p", "s", 10)))
+        assertFalse(stored.isSameItem(StoredItem.Shortcut("p", "s", 0)))
+        assertFalse(stored.isSameItem(StoredItem.Shortcut("p", "t", 10)))
+        assertFalse(stored.isSameItem(app("p", user = 10)))
+        assertFalse(opaque().isSameItem(opaque()))
+    }
+
+    // A smaller dock (#34): nothing is dropped.
+
+    @Test
+    fun `dock entries past a smaller dock move home, unresolved and unreadable ones included`() {
+        val ws = Workspace<Key>(
+            listOf(
+                PlacedItem(Key.Resolved("d0", 0), dock(0)),
+                PlacedItem(Key.Resolved("d1", 0), dock(1)),
+                PlacedItem(Key.Unresolved(app("w", user = 10)), dock(2)),
+                PlacedItem(Key.Unresolved(opaque()), dock(3)),
+                PlacedItem(Key.Resolved("h", 0), home(0, 0)),
+            ),
+        )
+        val out = ws.fitTo(size.copy(dockSlots = 2))
+        assertEquals(ws.items.map { it.key }.toSet(), out.items.map { it.key }.toSet())
+        assertEquals(
+            mapOf(
+                dock(0) to Key.Resolved("d0", 0),
+                dock(1) to Key.Resolved("d1", 0),
+                home(0, 0) to Key.Resolved("h", 0),
+                home(1, 0) to Key.Unresolved(app("w", user = 10)),
+                home(2, 0) to Key.Unresolved(opaque()),
+            ),
+            out.layout(),
+        )
+    }
+
+    @Test
+    fun `a dock entry with a span keeps it at home, within the grid, on a new page if need be`() {
+        // A malformed wide line in the dock (a widget line, say), with the home page full.
+        val full = size.positions(Container.Home).map { PlacedItem<StoredItem>(app("a${it.x}${it.y}"), it) }
+        val docked = PlacedItem<StoredItem>(app("d"), dock(0))
+        val wide = PlacedItem<StoredItem>(opaque(spanX = 9), dock(2))
+        val out = Workspace(full + docked + wide).fitTo(size.copy(dockSlots = 1))
+        val moved = out.items.single { it.key == wide.key }
+        assertEquals(home(0, 0, page = 1), moved.pos)
+        assertEquals(Span(4, 1), moved.span)
+        assertEquals(full.size + 2, out.items.size)
+    }
 }

@@ -89,10 +89,11 @@ class AddShortcutActivity : ComponentActivity() {
         val id = pendingWidgetId
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return@registerForActivityResult finish()
         pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-        widgets.pinning -= id
         val request = pinRequest()
-        // A request that went stale meanwhile still had an id allocated for it: free it.
-        if (result.resultCode == RESULT_OK && request != null) acceptWidget(request, id, LauncherSettings(this)) else cancelWidget(id)
+        // A request that went stale meanwhile still had an id allocated for it: free it. So
+        // does an id that isn't bound after all (freed meanwhile, its provider gone).
+        val bound = result.resultCode == RESULT_OK && widgets.info(id) != null
+        if (bound && request != null) acceptWidget(request, id, LauncherSettings(this)) else cancelWidget(id)
     }
 
     private fun pinRequest(): LauncherApps.PinItemRequest? =
@@ -101,8 +102,9 @@ class AddShortcutActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Its id stays recorded as in flight (Widgets.allocate) until the add ends, so no
+        // orphan sweep frees it meanwhile, even in a new process.
         pendingWidgetId = savedInstanceState?.getInt(KEY_PENDING_WIDGET) ?: AppWidgetManager.INVALID_APPWIDGET_ID
-        if (pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) widgets.pinning += pendingWidgetId
         val request = pinRequest()
         if (request?.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_APPWIDGET) {
             confirmWidget(request)
@@ -146,6 +148,12 @@ class AddShortcutActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // Finished while the bind dialog's result is still due: it will never arrive.
+        if (isFinishing && pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) widgets.delete(pendingWidgetId)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -206,7 +214,6 @@ class AddShortcutActivity : ComponentActivity() {
             return
         }
         pendingWidgetId = id
-        widgets.pinning += id
         val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
@@ -214,7 +221,6 @@ class AddShortcutActivity : ComponentActivity() {
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
         runCatching { bindWidget.launch(ask) }.onFailure {
             pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-            widgets.pinning -= id
             cancelWidget(id)
         }
     }
@@ -231,6 +237,8 @@ class AddShortcutActivity : ComponentActivity() {
         val item = WorkspaceItem.Widget(id, info.provider, info.profile)
         val placed = LauncherPrefs.get(this).updateWorkspace { it.add(item, Container.Home, grid, span) }
         if (!placed) return cancelWidget(id)
+        // The layout holds the id now.
+        widgets.finishedInFlight(id)
         finish()
     }
 
@@ -252,9 +260,12 @@ class AddShortcutActivity : ComponentActivity() {
         }
         val item = WorkspaceItem.Shortcut(ShortcutKey(shortcut.`package`, shortcut.id, shortcut.userHandle))
         // Check and add under the layout's lock, so a concurrent change can't slip in between.
+        // A placeholder for the same shortcut (its profile unavailable for now) counts too, or
+        // there would be two copies once it resolves.
         var alreadyPlaced = false
-        LauncherPrefs.get(this).updateWorkspace { ws ->
-            alreadyPlaced = ws.items.any { it.key == item }
+        val prefs = LauncherPrefs.get(this)
+        prefs.updateWorkspace { ws ->
+            alreadyPlaced = prefs.isPlaced(item, ws)
             if (alreadyPlaced) null else ws.add(item, Container.Home, settings.grid.value.size)
         }
         if (alreadyPlaced) Toast.makeText(this, R.string.already_on_home_screen, Toast.LENGTH_SHORT).show()

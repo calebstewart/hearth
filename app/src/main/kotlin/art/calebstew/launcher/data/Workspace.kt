@@ -230,7 +230,11 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
      *  - it goes to the free area nearest its old spot on the same page (clamped into the
      *    new grid); failing that, a widget tries its smallest size there; failing that, the
      *    first page from its own onwards with room for the first size (a new page if need be);
-     *  - dock items with no room are dropped.
+     *  - a dock item goes to the free slot nearest its old one; if the dock is full, it moves
+     *    to the first free home area (a new page if need be), after the home items.
+     *
+     * Nothing is dropped: entries that can't be read or resolved right now, and widgets whose
+     * ids would be freed with them, must survive a smaller grid.
      */
     fun fitTo(size: GridSize, minSpan: (PlacedItem<K>) -> Span = { Span.ONE }): Workspace<K> {
         val kept = ArrayList<PlacedItem<K>>(items.size)
@@ -248,7 +252,13 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
                 if (pos.container == Container.Dock) {
                     // One slot each in the dock; the item keeps its span for if it moves home.
                     val slot = ws.nearestEmpty(pos.copy(page = 0).clampedInto(size, Span.ONE), size)
-                    if (slot != null) ws = Workspace(ws.items + item.copy(pos = slot))
+                    // No slot left: the first home area with room, at its own size as far as
+                    // the grid allows (a new page always has room for that).
+                    val placed = slot?.let { item.copy(pos = it) }
+                        ?: size.clamp(item.span).let { span ->
+                            ws.firstFree(Container.Home, size, span)?.let { PlacedItem(item.key, it, span) }
+                        }
+                    if (placed != null) ws = Workspace(ws.items + placed)
                     return@forEach
                 }
                 val min = minSpan(item).let { Span(minOf(it.x, item.span.x), minOf(it.y, item.span.y)) }

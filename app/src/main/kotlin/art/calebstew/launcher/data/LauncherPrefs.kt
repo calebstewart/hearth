@@ -89,6 +89,13 @@ class LauncherPrefs private constructor(context: Context) {
         return ids
     }
 
+    /**
+     * Whether [item] is already in [ws] (in [container], or anywhere if null), including as
+     * an unresolved entry that will become it once its profile resolves ([holds]).
+     */
+    fun isPlaced(item: WorkspaceItem.Resolved, ws: Workspace<WorkspaceItem> = _workspace.value, container: Container? = null): Boolean =
+        ws.holds(item, toStored(item), container) { (it as? WorkspaceItem.Unresolved)?.stored }
+
     private fun saveWorkspace(ws: Workspace<WorkspaceItem>) {
         _workspace.value = ws
         persist(ws)
