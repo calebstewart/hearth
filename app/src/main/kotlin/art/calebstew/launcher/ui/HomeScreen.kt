@@ -36,7 +36,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -63,13 +62,10 @@ import art.calebstew.launcher.R
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 /** Events from the activity, e.g. the Home button pressed while already home. */
@@ -472,25 +468,6 @@ private fun DragOverlay(drag: DragController) {
                 shape = CircleShape
                 clip = false
             },
-    )
-}
-
-/** Minimal "At a glance": the date, refreshed at midnight. */
-@Composable
-private fun AtAGlance(modifier: Modifier = Modifier) {
-    val date by produceState(LocalDate.now()) {
-        while (true) {
-            value = LocalDate.now()
-            val now = java.time.LocalDateTime.now()
-            val nextMidnight = now.toLocalDate().plusDays(1).atStartOfDay()
-            delay(java.time.Duration.between(now, nextMidnight).toMillis() + 1000)
-        }
-    }
-    val formatter = remember { DateTimeFormatter.ofPattern("EEE, MMM d") }
-    Text(
-        text = date.format(formatter),
-        style = MaterialTheme.typography.titleLarge.onWallpaper(),
-        modifier = modifier,
     )
 }
 

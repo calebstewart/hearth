@@ -97,4 +97,6 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.junit)
+    // Real org.json for JVM unit tests (android.jar only has stubs).
+    testImplementation(libs.orgjson)
 }

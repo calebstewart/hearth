@@ -5,7 +5,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 
 ## Features
 
-- Home screen: date, a 5×5 app grid, a five-slot dock, and a search pill.
+- Home screen: At a Glance, a 5×5 app grid, a five-slot dock, and a search pill.
+- **At a Glance** (see below): the date (tap for your calendar), your next calendar event in
+  the next few hours (tap to open it), and the current weather.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
   place it on the home grid or dock. Dropping on an occupied cell swaps; dragging an
   already-placed app to the top of the screen removes it.
@@ -21,7 +23,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   *Don't suggest app*, *App info* and *Uninstall*.
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
-  restoring hidden suggestions, Usage access, notification dots, wallpaper and default home app.
+  restoring hidden suggestions, Usage access, notification dots, calendar access, weather
+  location and units, wallpaper and default home app.
 - Themed (monochrome) icons in your wallpaper colours, and an icon-shape choice (system,
   circle, squircle, rounded square). Older non-adaptive icons sit on a matching shape.
 - Work profile: the drawer gets **Personal** and **Work** tabs (tap or swipe), with a
@@ -54,7 +57,26 @@ The history comes from:
   *Suggestion access*.
 - **Usage access not granted**: a private log of launches made from this launcher.
 
-Nothing leaves the device.
+None of this leaves the device. (The only network use in Hearth is the optional weather, below.)
+
+## At a Glance
+
+Each line is optional and only appears once it is set up:
+
+- **Date**: always shown. Tap it to open your calendar app.
+- **Next event**: needs calendar access (Home settings → *Calendar*). Shows the next timed
+  event starting in the next 3 hours (or started in the last 10 minutes), skipping all-day,
+  declined and cancelled ones, as "Standup in 15 min" or "Lunch at 12:30 PM". Tap it to open the
+  event. Events are read on the device from the system calendar provider.
+- **Weather**: off until you pick a city (Home settings → *Weather location*). It comes from
+  [Open-Meteo](https://open-meteo.com), which needs no account or API key. There is no
+  location permission: the city search sends what you type to Open-Meteo's geocoding API, and
+  weather requests send the chosen place's coordinates rounded to about 1 km. The reading is
+  cached and refreshed every 30 minutes while the home screen is visible; nothing is fetched in
+  the background. Units follow your locale (or Android 14+ regional preferences) unless you
+  pick °C or °F.
+
+This is the only network access Hearth makes.
 
 ## Development (NixOS)
 
@@ -127,4 +149,4 @@ to `main` and on pull requests.
 
 - Widgets (`AppWidgetHost`) and pinned shortcuts from other apps.
 - Private space section (needs `ACCESS_HIDDEN_PROFILES`).
-- At a Glance extras (next calendar event, weather).
+- More At a Glance items: tomorrow morning's alarm, a running timer, Do Not Disturb.

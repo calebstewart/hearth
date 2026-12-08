@@ -189,6 +189,8 @@ private fun SettingsScreen(
                 )
             }
 
+            glanceSection()
+
             section("Suggestions")
             item(key = "dock-suggestions") {
                 SwitchItem(
@@ -273,7 +275,7 @@ private fun appLabelAndIcon(context: android.content.Context, packageName: Strin
     return info.label.toString() to icon
 }
 
-private fun LazyListScope.section(title: String) {
+internal fun LazyListScope.section(title: String) {
     item(key = "section:$title") {
         Text(
             title,
@@ -296,7 +298,7 @@ private fun SwitchItem(title: String, summary: String, checked: Boolean, onChang
 }
 
 @Composable
-private fun LinkItem(title: String, summary: String? = null, onClick: () -> Unit) {
+internal fun LinkItem(title: String, summary: String? = null, onClick: () -> Unit) {
     ListItem(onClick = onClick, supportingContent = summary?.let { { Text(it) } }) { Text(title) }
 }
 
