@@ -1,42 +1,56 @@
 package art.calebstew.launcher.ui
 
+import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,36 +58,49 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.R
 import art.calebstew.launcher.data.AppEntry
+import art.calebstew.launcher.data.DrawerPage
+import art.calebstew.launcher.data.DrawerSection
+import art.calebstew.launcher.data.DrawerTab
+import art.calebstew.launcher.data.WorkProfileState
+import art.calebstew.launcher.data.drawerPages
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 
 /**
  * All-apps drawer, laid out like Pixel Launcher: search field, a row of suggested apps,
  * a divider, then every app alphabetically.
+ *
+ * With a work profile, Personal and Work tabs sit under the search field (tap or swipe to
+ * switch). Suggestions are on the Personal tab only. Search results cover both profiles and
+ * replace the tabs while a query is typed.
  */
 @Composable
 fun AppDrawer(
     vm: LauncherViewModel,
     drawer: DrawerState,
-    gridState: LazyGridState,
+    content: DrawerContentState,
     modifier: Modifier = Modifier,
 ) {
     val apps by vm.apps.collectAsStateWithLifecycle()
-    val suggestions by vm.suggestions.collectAsStateWithLifecycle()
-    val hasUsageAccess by vm.hasUsageAccess.collectAsStateWithLifecycle()
-    val showSuggestions by vm.settings.drawerSuggestions.collectAsStateWithLifecycle()
+    val work by vm.workProfile.collectAsStateWithLifecycle()
     val columns = vm.grid.collectAsStateWithLifecycle().value.homeColumns
-    val queryState = rememberTextFieldState()
+    val queryState = content.query
     val query = queryState.text.toString()
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -81,17 +108,22 @@ fun AppDrawer(
     val view = LocalView.current
 
     val results = remember(apps, query) { search(apps, query) }
+    val pages = remember(apps, work) { drawerPages(apps, AppEntry::profile, work) }
+    val tabs = remember(pages) { pages.map { it.tab } }
+    SideEffect { content.tabs = tabs }
 
-    // Always start at the top. requestScrollToItem (rather than scrollToItem) applies on the
-    // next layout pass and overrides the grid's habit of keeping the first visible item in
-    // view by key. Otherwise clearing a search, or suggestions changing order while hidden,
-    // leaves the list part-way down. Done both when closing and when starting to open.
+    // Always start on the first tab, at the top. Done both when closing and when starting
+    // to open, so clearing a search or suggestions reordering while hidden can't leave a
+    // list part-way down.
     LaunchedEffect(drawer) {
         snapshotFlow { drawer.progress > 0f }.distinctUntilChanged().collect { showing ->
             if (showing) vm.onDrawerOpening() else queryState.clearText()
-            gridState.requestScrollToItem(0)
+            content.reset()
         }
     }
+
+    // Each new query starts its results from the top.
+    LaunchedEffect(query) { content.searchGrid.requestScrollToItem(0) }
 
     // Once the drawer commits to opening (finger released or search pill tapped), focus
     // search and show the keyboard; reset when it closes.
@@ -105,14 +137,15 @@ fun AppDrawer(
         }
     }
 
-    // Scrolling the list means browsing, not typing: put the keyboard away.
-    LaunchedEffect(gridState) {
-        snapshotFlow { gridState.isScrollInProgress }.filter { it }.collect {
-            keyboard?.hide()
-            focusManager.clearFocus()
-        }
+    // Scrolling a list or switching tabs means browsing, not typing: put the keyboard away.
+    LaunchedEffect(content) {
+        snapshotFlow { content.current.isScrollInProgress || content.pager.isScrollInProgress }
+            .filter { it }
+            .collect {
+                keyboard?.hide()
+                focusManager.clearFocus()
+            }
     }
-
 
     Column(
         modifier
@@ -130,44 +163,188 @@ fun AppDrawer(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         )
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            state = gridState,
-            contentPadding = WindowInsets.navigationBars.asPaddingValues(),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp),
-        ) {
-            if (query.isBlank() && showSuggestions) {
-                if (suggestions.isNotEmpty()) {
-                    items(suggestions.take(columns), key = { "s:" + it.key }) { app ->
-                        AppIcon(app, vm, menuActions = suggestionMenu(vm, app), dragSource = DragSource.New)
-                    }
+        when {
+            content.searching -> DrawerGrid(content.searchGrid, columns) {
+                items(results, key = { "a:" + it.key }) { app ->
+                    AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = DragSource.New)
                 }
-                if (!hasUsageAccess) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "usage-access") {
-                        UsageAccessHint(onClick = vm.actions::openUsageAccessSettings)
-                    }
-                }
-                if (suggestions.isNotEmpty() || !hasUsageAccess) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "divider") {
-                        HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                if (results.isEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+                        Text(
+                            "No apps match “$query”",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(24.dp),
+                        )
                     }
                 }
             }
-            items(results, key = { "a:" + it.key }) { app ->
-                AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = DragSource.New)
-            }
-            if (results.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
-                    Text(
-                        "No apps match “$query”",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(24.dp),
-                    )
+
+            pages.size == 1 -> DrawerPageContent(vm, pages.single(), content.grid(DrawerTab.Personal), columns, work)
+
+            else -> {
+                DrawerTabs(tabs, content.pager, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+                HorizontalPager(
+                    state = content.pager,
+                    key = { tabs[it] },
+                    beyondViewportPageCount = 1, // both tabs ready, so swiping never waits
+                    modifier = Modifier.fillMaxSize(),
+                ) { index ->
+                    val page = pages[index]
+                    DrawerPageContent(vm, page, content.grid(page.tab), columns, work)
                 }
             }
         }
+    }
+}
+
+/** One tab's grid. The Personal tab leads with suggestions; an active Work tab has a pause button. */
+@Composable
+private fun DrawerPageContent(
+    vm: LauncherViewModel,
+    page: DrawerPage<AppEntry>,
+    state: LazyGridState,
+    columns: Int,
+    work: WorkProfileState,
+) {
+    val suggestions by vm.suggestions.collectAsStateWithLifecycle()
+    val hasUsageAccess by vm.hasUsageAccess.collectAsStateWithLifecycle()
+    val showSuggestions by vm.settings.drawerSuggestions.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val showPause = page.tab == DrawerTab.Work && work == WorkProfileState.Active
+
+    fun setWorkPaused(paused: Boolean) {
+        if (!vm.setWorkPaused(paused)) {
+            Toast.makeText(context, "Only the default home app can pause work apps", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        DrawerGrid(state, columns, extraBottomPadding = if (showPause) 88.dp else 0.dp) {
+            if (page.tab == DrawerTab.Personal && showSuggestions) {
+                suggestionRow(vm, suggestions.take(columns), hasUsageAccess)
+            }
+            for (section in page.sections) {
+                when (section) {
+                    is DrawerSection.Apps -> items(section.apps, key = { "a:" + it.key }) { app ->
+                        AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = DragSource.New)
+                    }
+                    DrawerSection.WorkPaused -> item(span = { GridItemSpan(maxLineSpan) }, key = "work-paused") {
+                        WorkPausedMessage(onUnpause = { setWorkPaused(false) })
+                    }
+                }
+            }
+        }
+        if (showPause) {
+            ExtendedFloatingActionButton(
+                onClick = { setWorkPaused(true) },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(16.dp),
+            ) {
+                Text("Pause work apps")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerGrid(
+    state: LazyGridState,
+    columns: Int,
+    extraBottomPadding: Dp = 0.dp,
+    content: LazyGridScope.() -> Unit,
+) {
+    val navBar = WindowInsets.navigationBars.asPaddingValues()
+    val direction = LocalLayoutDirection.current
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        state = state,
+        contentPadding = PaddingValues(
+            start = navBar.calculateStartPadding(direction),
+            end = navBar.calculateEndPadding(direction),
+            bottom = navBar.calculateBottomPadding() + extraBottomPadding,
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 8.dp),
+        content = content,
+    )
+}
+
+private fun LazyGridScope.suggestionRow(vm: LauncherViewModel, suggestions: List<AppEntry>, hasUsageAccess: Boolean) {
+    items(suggestions, key = { "s:" + it.key }) { app ->
+        AppIcon(app, vm, menuActions = suggestionMenu(vm, app), dragSource = DragSource.New)
+    }
+    if (!hasUsageAccess) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "usage-access") {
+            UsageAccessHint(onClick = vm.actions::openUsageAccessSettings)
+        }
+    }
+    if (suggestions.isNotEmpty() || !hasUsageAccess) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "divider") {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        }
+    }
+}
+
+/** Pill-shaped Personal / Work switch, as on Pixel. */
+@Composable
+private fun DrawerTabs(tabs: List<DrawerTab>, pager: PagerState, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        tabs.forEachIndexed { index, tab ->
+            val selected = pager.currentPage == index
+            val colors = MaterialTheme.colorScheme
+            val background by animateColorAsState(if (selected) colors.primary else colors.surfaceContainerHighest, label = "tab")
+            val foreground by animateColorAsState(if (selected) colors.onPrimary else colors.onSurfaceVariant, label = "tabText")
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(CircleShape)
+                    .background(background)
+                    .selectable(selected = selected, role = Role.Tab) {
+                        scope.launch { pager.animateScrollToPage(index) }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    when (tab) {
+                        DrawerTab.Personal -> "Personal"
+                        DrawerTab.Work -> "Work"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = foreground,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkPausedMessage(onUnpause: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 96.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            "Work apps are paused",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            "You won’t get notifications from your work apps",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(4.dp))
+        Button(onClick = onUnpause) { Text("Unpause") }
     }
 }
 
