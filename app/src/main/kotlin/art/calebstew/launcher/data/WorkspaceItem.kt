@@ -8,25 +8,38 @@ data class ShortcutKey(val packageName: String, val id: String, val user: UserHa
 /**
  * What can be placed on the home pages or in the dock.
  *
- * Every kind takes one cell for now. Widgets (#2) will add a kind with a span of several
- * cells; the span belongs with the item's position, so [Workspace] and [WorkspaceFormat]
- * are where that will need to grow.
+ * Every resolved kind takes one cell for now. Widgets (#2) will add a kind with a span of
+ * several cells; [Spanned] is how [Workspace] learns an item's footprint.
  */
 sealed interface WorkspaceItem {
-    /** Package the item belongs to: removed with it, and used for notification dots. */
-    val packageName: String
-    val user: UserHandle
+    /** An item this build understands, in a profile that exists. */
+    sealed interface Resolved : WorkspaceItem {
+        /** Package the item belongs to: removed with it, and used for notification dots. */
+        val packageName: String
+        val user: UserHandle
+    }
 
     /** An app's launcher activity. */
-    data class App(val key: AppKey) : WorkspaceItem {
+    data class App(val key: AppKey) : Resolved {
         override val packageName: String get() = key.packageName
         override val user: UserHandle get() = key.user
     }
 
     /** A pinned shortcut from another app. */
-    data class Shortcut(val key: ShortcutKey) : WorkspaceItem {
+    data class Shortcut(val key: ShortcutKey) : Resolved {
         override val packageName: String get() = key.packageName
         override val user: UserHandle get() = key.user
+    }
+
+    /**
+     * A stored entry that can't be interpreted right now: its user profile doesn't resolve
+     * (e.g. briefly unavailable at startup), or it is of a kind this build doesn't know (e.g.
+     * written by a newer version). It is kept as stored, written back on save, keeps its
+     * cells occupied, and shows as a placeholder. See [reconcileProfiles] for when it goes.
+     */
+    data class Unresolved(val stored: StoredItem) : WorkspaceItem, Spanned {
+        override val spanX: Int get() = (stored as? Spanned)?.spanX ?: 1
+        override val spanY: Int get() = (stored as? Spanned)?.spanY ?: 1
     }
 }
 
@@ -39,4 +52,48 @@ sealed interface StoredItem {
     data class App(val component: String, val userSerial: Long) : StoredItem
 
     data class Shortcut(val packageName: String, val id: String, val userSerial: Long) : StoredItem
+
+    /**
+     * A stored line with a valid position whose item this build can't read: an unknown kind
+     * (a newer version's widget, say) or values it doesn't accept. [line] is kept verbatim
+     * and written back unchanged while the item stays where it was (see
+     * [WorkspaceFormat.encode]). [spanX] and [spanY] come from the line's optional
+     * `spanX`/`spanY` fields (1 when absent), so a multi-cell item keeps its whole footprint.
+     */
+    data class Opaque(val line: String, override val spanX: Int = 1, override val spanY: Int = 1) : StoredItem, Spanned
+}
+
+/** The user profile a stored entry belongs to, or null if that can't be told ([StoredItem.Opaque]). */
+val StoredItem.userSerial: Long?
+    get() = when (this) {
+        is StoredItem.App -> userSerial
+        is StoredItem.Shortcut -> userSerial
+        is StoredItem.Opaque -> null
+    }
+
+/**
+ * Bring a layout up to date with the user's profiles, once they are known (the app list has
+ * loaded, or a profile was added or removed):
+ *  - an unresolved entry whose profile now resolves becomes a normal item again;
+ *  - an unresolved entry whose profile isn't among [liveSerials] is dropped: that profile
+ *    was removed. Entries that don't say whose they are ([StoredItem.Opaque]) are kept;
+ *  - a resolved item for which [isRemoved] is true (its profile is gone) is dropped;
+ *  - everything else is unchanged.
+ *
+ * @param unresolved the stored entry of an unresolved key, or null for a resolved one.
+ * @param resolve the key for a stored entry, or null if it still can't be resolved.
+ */
+fun <K> Workspace<K>.reconcileProfiles(
+    liveSerials: Set<Long>,
+    unresolved: (K) -> StoredItem?,
+    resolve: (StoredItem) -> K?,
+    isRemoved: (K) -> Boolean,
+): Workspace<K> = mapKeysNotNull { key ->
+    val stored = unresolved(key)
+    val serial = stored?.userSerial
+    when {
+        stored == null -> key.takeUnless(isRemoved)
+        serial != null && serial !in liveSerials -> null
+        else -> resolve(stored) ?: key
+    }
 }

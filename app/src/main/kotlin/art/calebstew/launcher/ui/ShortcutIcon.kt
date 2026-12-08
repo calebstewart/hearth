@@ -37,9 +37,9 @@ import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.PinnedShortcut
 import art.calebstew.launcher.data.WorkspaceItem
 
-/** Disabled shortcuts are drawn in greyscale, faded, as on Pixel. */
-private val Greyscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
-private const val DISABLED_ALPHA = 0.6f
+/** Disabled shortcuts and unavailable items are drawn in greyscale, faded, as on Pixel. */
+internal val Greyscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+internal const val DISABLED_ALPHA = 0.6f
 
 /**
  * A pinned shortcut placed at [pos] on the home grid or in the dock.

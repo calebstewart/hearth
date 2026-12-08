@@ -18,6 +18,25 @@ class ProfilesTest {
     private fun pages(work: WorkProfileState) = drawerPages(apps, App::kind, work)
 
     @Test
+    fun `unavailable items say why only when it gives nothing private away`() {
+        assertEquals(UnavailableReason.WorkPaused, unavailableReason(ProfileKind.Work, paused = true))
+        assertEquals(UnavailableReason.Missing, unavailableReason(ProfileKind.Work, paused = false))
+        assertEquals(UnavailableReason.Missing, unavailableReason(ProfileKind.Personal, paused = false))
+        // Private space, locked or not, looks the same as an unknown profile.
+        assertEquals(UnavailableReason.Hidden, unavailableReason(ProfileKind.Private, paused = true))
+        assertEquals(UnavailableReason.Hidden, unavailableReason(ProfileKind.Private, paused = false))
+        assertEquals(UnavailableReason.Hidden, unavailableReason(null, paused = false))
+    }
+
+    @Test
+    fun `last known icons and labels are only shown for personal and work items`() {
+        assertTrue(mayShowLastKnown(UnavailableReason.WorkPaused))
+        assertTrue(mayShowLastKnown(UnavailableReason.Missing))
+        assertFalse(mayShowLastKnown(UnavailableReason.Hidden))
+        assertFalse(mayShowLastKnown(UnavailableReason.Unreadable))
+    }
+
+    @Test
     fun `no work profile means a single personal page with every app`() {
         assertEquals(
             listOf(DrawerPage(DrawerTab.Personal, listOf(DrawerSection.Apps(apps)))),

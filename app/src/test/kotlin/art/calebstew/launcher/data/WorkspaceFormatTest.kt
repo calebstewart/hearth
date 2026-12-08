@@ -13,7 +13,7 @@ class WorkspaceFormatTest {
     private fun app(name: String, user: Long = 0) = StoredItem.App("com.example.$name/.Main", user)
     private fun Workspace<StoredItem>.layout() = items.associate { it.pos to it.key }
 
-    private fun decode(text: String) = WorkspaceFormat.decode(text, WorkspaceFormat.CURRENT)
+    private fun decode(text: String) = WorkspaceFormat.decode(text, WorkspaceFormat.CURRENT).workspace
 
     // Version 3
 
@@ -61,11 +61,24 @@ class WorkspaceFormatTest {
         assertEquals(5L, item.getLong("user"))
     }
 
+    // Lines this build can't read are kept (#30)
+
     @Test
-    fun `malformed lines are skipped, the rest still load`() {
+    fun `items it can't read keep their position, lines without one are kept unplaced`() {
         val good = """{"container":"Home","page":0,"x":0,"y":0,"item":{"kind":"app","component":"a/.A","user":0}}"""
-        val text = listOf(
-            good,
+        // A valid position, but an item that can't be read: kept as opaque items in place.
+        val opaque = listOf(
+            """{"container":"Home","page":0,"x":1,"y":0}""",
+            """{"container":"Home","page":0,"x":2,"y":0,"item":"app"}""",
+            """{"container":"Home","page":0,"x":3,"y":0,"item":{"kind":"app","component":"no-slash","user":0}}""",
+            """{"container":"Home","page":0,"x":0,"y":1,"item":{"kind":"app","component":"a/.A","user":"0"}}""",
+            """{"container":"Home","page":0,"x":1,"y":1,"item":{"kind":"app","component":"a/.A"}}""",
+            """{"container":"Home","page":0,"x":2,"y":1,"item":{"kind":"shortcut","package":"p","user":0}}""",
+            """{"container":"Home","page":0,"x":3,"y":1,"item":{"kind":"shortcut","package":"","id":"s","user":0}}""",
+            """{"container":"Dock","page":0,"x":0,"y":0,"item":{"kind":"shortcut","package":"p","id":7,"user":0}}""",
+        )
+        // No usable position: kept as lines.
+        val unplaced = listOf(
             "not json at all",
             "{",
             "[1, 2]",
@@ -75,27 +88,80 @@ class WorkspaceFormatTest {
             """{"container":"Home","page":0,"x":"1","y":0,"item":{"kind":"app","component":"a/.A","user":0}}""",
             """{"container":"Home","page":0,"x":1.5,"y":0,"item":{"kind":"app","component":"a/.A","user":0}}""",
             """{"container":"Home","page":99999999999,"x":1,"y":0,"item":{"kind":"app","component":"a/.A","user":0}}""",
-            """{"container":"Home","page":0,"x":1,"y":0}""",
-            """{"container":"Home","page":0,"x":1,"y":0,"item":"app"}""",
-            """{"container":"Home","page":0,"x":1,"y":0,"item":{"kind":"app","component":"no-slash","user":0}}""",
-            """{"container":"Home","page":0,"x":1,"y":0,"item":{"kind":"app","component":"a/.A","user":"0"}}""",
-            """{"container":"Home","page":0,"x":1,"y":0,"item":{"kind":"app","component":"a/.A"}}""",
-            """{"container":"Home","page":0,"x":1,"y":0,"item":{"kind":"shortcut","package":"p","user":0}}""",
-            """{"container":"Home","page":0,"x":1,"y":0,"item":{"kind":"shortcut","package":"","id":"s","user":0}}""",
-            """{"container":"Home","page":0,"x":1,"y":0,"item":{"kind":"shortcut","package":"p","id":7,"user":0}}""",
-            "   ",
-        ).joinToString("\n")
-        assertEquals(mapOf(home(0, 0) to StoredItem.App("a/.A", 0)), decode(text).layout())
+        )
+        val text = (listOf(good) + opaque + unplaced + "   ").joinToString("\n")
+        val layout = WorkspaceFormat.decode(text, WorkspaceFormat.CURRENT)
+
+        val expected = mapOf(home(0, 0) to StoredItem.App("a/.A", 0)) + opaque.associate { line ->
+            val obj = JSONObject(line)
+            ItemPos(Container.valueOf(obj.getString("container")), obj.getInt("x"), obj.getInt("y")) to StoredItem.Opaque(line)
+        }
+        assertEquals(expected, layout.workspace.layout())
+        assertEquals(unplaced, layout.unplaced)
+        // Saving writes back every line it couldn't read unchanged (blank lines aside).
+        assertEquals(opaque + unplaced, WorkspaceFormat.encode(layout).lines().drop(1))
     }
 
     @Test
-    fun `unknown kinds and extra fields are tolerated`() {
-        // A newer build may add kinds (widgets) and fields (spans); an older one skips or ignores them.
+    fun `unknown kinds round-trip byte for byte, with their span`() {
+        // A newer build may add kinds (widgets) and fields (spans).
+        val widget = """{"container":"Home","page":1,"x":0,"y":0,"spanX":2,"spanY":3,"item":{"kind":"widget","id":42,"user":0}}"""
         val text = listOf(
-            """{"container":"Home","page":0,"x":0,"y":0,"spanX":2,"item":{"kind":"widget","id":42,"user":0}}""",
-            """{"container":"Home","page":0,"x":1,"y":0,"extra":true,"item":{"kind":"app","component":"a/.A","user":0,"note":"x"}}""",
+            widget,
+            """{"container":"Home","page":0,"x":3,"y":0,"extra":true,"item":{"kind":"app","component":"a/.A","user":0,"note":"x"}}""",
         ).joinToString("\n")
-        assertEquals(mapOf(home(1, 0) to StoredItem.App("a/.A", 0)), decode(text).layout())
+        val layout = WorkspaceFormat.decode(text, WorkspaceFormat.CURRENT)
+        assertEquals(
+            mapOf(home(0, 0, page = 1) to StoredItem.Opaque(widget, spanX = 2, spanY = 3), home(3, 0) to StoredItem.App("a/.A", 0)),
+            layout.workspace.layout(),
+        )
+        assertEquals(widget, WorkspaceFormat.encode(layout).lines().first())
+    }
+
+    @Test
+    fun `missing or invalid spans count as one cell`() {
+        val lines = listOf(
+            """{"container":"Home","page":0,"x":0,"y":0,"item":{"kind":"widget"}}""",
+            """{"container":"Home","page":0,"x":1,"y":0,"spanX":0,"spanY":-2,"item":{"kind":"widget"}}""",
+            """{"container":"Home","page":0,"x":2,"y":0,"spanX":"2","spanY":1.5,"item":{"kind":"widget"}}""",
+        )
+        val items = decode(lines.joinToString("\n")).items.map { it.key as StoredItem.Opaque }
+        assertEquals(listOf(1 to 1, 1 to 1, 1 to 1), items.map { it.spanX to it.spanY })
+    }
+
+    @Test
+    fun `an unreadable item that moved keeps everything but its new position`() {
+        val line = """{"container":"Home","page":4,"x":1,"y":2,"spanX":2,"future":{"a":[1,2]},"item":{"kind":"widget","id":42}}"""
+        val layout = decode(line)
+        val moved = layout.removeEmptyPages() // pages 1 to 3 are empty: page 4 becomes page 1
+        val obj = JSONObject(WorkspaceFormat.encode(moved))
+        assertEquals(1, obj.getInt("page"))
+        assertEquals(1, obj.getInt("x"))
+        assertEquals(2, obj.getInt("y"))
+        assertEquals(2, obj.getInt("spanX"))
+        assertEquals("""{"a":[1,2]}""", obj.getJSONObject("future").toString())
+        assertEquals("widget", obj.getJSONObject("item").getString("kind"))
+        // And it reads back as the same item, now on page 1.
+        assertEquals(mapOf(home(1, 2, page = 1) to StoredItem.Opaque(WorkspaceFormat.encode(moved), spanX = 2)), decode(WorkspaceFormat.encode(moved)).layout())
+    }
+
+    @Test
+    fun `an unreadable dock item stored with a page stays as it was`() {
+        // Dock positions read as page 0; that alone isn't a move.
+        val line = """{"container":"Dock","page":3,"x":1,"y":0,"item":{"kind":"folder"}}"""
+        assertEquals(line, WorkspaceFormat.encode(WorkspaceFormat.decode(line, WorkspaceFormat.CURRENT)))
+    }
+
+    @Test
+    fun `items of any user serial round-trip, resolvable or not`() {
+        // Whether a profile still exists is decided later (reconcileProfiles), not here.
+        val layout = Workspace<StoredItem>(
+            listOf(
+                PlacedItem(app("gone", user = 9999), home(0, 0)),
+                PlacedItem(StoredItem.Shortcut("p", "s", 4242), dock(0)),
+            ),
+        )
+        assertEquals(layout, decode(WorkspaceFormat.encode(layout)))
     }
 
     @Test
@@ -121,7 +187,7 @@ class WorkspaceFormatTest {
     @Test
     fun `version 1 layouts migrate to page 0`() {
         val v1 = "Home\t1\t2\tcom.example.a/.Main#0\nDock\t3\t0\tcom.example.d/.Main#10\nbroken line\nHome\tx\t0\tcom.example.z/.Main#0"
-        val out = WorkspaceFormat.decode(v1, version = 1)
+        val out = WorkspaceFormat.decode(v1, version = 1).workspace
         assertEquals(mapOf(home(1, 2) to app("a"), dock(3) to app("d", user = 10)), out.layout())
     }
 
@@ -136,7 +202,7 @@ class WorkspaceFormatTest {
             "Home\t0\t3\t0\tcom.example.c/.Main#notanumber",
             "Dock\t2\t1\t0\tcom.example.d/.Main#0",
         ).joinToString("\n")
-        val out = WorkspaceFormat.decode(v2, version = 2)
+        val out = WorkspaceFormat.decode(v2, version = 2).workspace
         assertEquals(
             mapOf(home(0, 0) to app("a"), home(1, 1, page = 2) to app("b", user = 10), dock(1) to app("d")),
             out.layout(),
@@ -148,7 +214,7 @@ class WorkspaceFormatTest {
         val v1 = "Home\t1\t2\tcom.example.a/.Main#0\nDock\t0\t0\tcom.example.d/.Main#0"
         val v2 = "Home\t3\t1\t2\tcom.example.a/.Main#0\nDock\t0\t0\t0\tcom.example.d/.Main#0"
         for ((version, text) in listOf(1 to v1, 2 to v2)) {
-            val migrated = WorkspaceFormat.decode(text, version)
+            val migrated = WorkspaceFormat.decode(text, version).workspace
             assertEquals(migrated, decode(WorkspaceFormat.encode(migrated)))
         }
     }
