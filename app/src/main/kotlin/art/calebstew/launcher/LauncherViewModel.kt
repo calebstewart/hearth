@@ -7,7 +7,10 @@ import androidx.lifecycle.viewModelScope
 import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.AppKey
 import art.calebstew.launcher.data.AppRepository
+import art.calebstew.launcher.data.Container
+import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.IconCache
+import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.predict.Predictor
 import art.calebstew.launcher.predict.UsageHistory
@@ -22,8 +25,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 
-/** How many icons fit in the dock / the drawer's suggestion row. */
+/** Icons per row: dock, drawer suggestion row, drawer grid and home grid. */
 const val ROW_SIZE = 5
+
+/** Home grid and dock dimensions (fixed for now; see the settings issue). */
+val GRID = GridSize(homeColumns = ROW_SIZE, homeRows = 5, dockSlots = ROW_SIZE)
 
 class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     val repo = AppRepository(app, viewModelScope)
@@ -49,21 +55,46 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             ranked.asSequence().filterNot { it in blocked }.mapNotNull(byPackage::get).toList()
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** Dock: pinned apps first, remaining slots filled with suggestions (like Pixel). */
-    val dock: StateFlow<List<DockItem>> =
-        combine(repo.apps, prefs.dock, suggestions) { apps, pinnedKeys, suggested ->
+    /** Apps placed on the home grid, resolved against what is currently installed. */
+    val homeItems: StateFlow<List<PlacedApp>> =
+        combine(repo.apps, prefs.workspace) { apps, ws ->
             val byKey = apps.associateBy { it.key }
-            val pinned = pinnedKeys.mapNotNull(byKey::get).take(ROW_SIZE)
-            val pinnedPackages = pinned.mapTo(HashSet()) { it.packageName }
-            val fill = suggested.filterNot { it.packageName in pinnedPackages }.take(ROW_SIZE - pinned.size)
-            pinned.map { DockItem(it, pinned = true) } + fill.map { DockItem(it, pinned = false) }
+            ws.inContainer(Container.Home).mapNotNull { item -> byKey[item.key]?.let { PlacedApp(it, item.pos) } }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * One entry per dock slot. Pinned apps keep their slot; empty slots are filled, left to
+     * right, with suggestions not already pinned in the dock (like Pixel).
+     */
+    val dock: StateFlow<List<DockSlot>> =
+        combine(repo.apps, prefs.workspace, suggestions) { apps, ws, suggested ->
+            val byKey = apps.associateBy { it.key }
+            val pinned = ws.inContainer(Container.Dock).associateBy { it.pos }
+            val pinnedPackages = pinned.values.mapTo(HashSet()) { it.key.packageName }
+            val fill = suggested.filterNot { it.packageName in pinnedPackages }.iterator()
+            GRID.positions(Container.Dock).map { pos ->
+                val placed = pinned[pos]
+                when {
+                    // A pinned app that isn't currently available (e.g. paused work profile)
+                    // keeps its slot reserved instead of being replaced by a suggestion.
+                    placed != null -> DockSlot(pos, byKey[placed.key], pinned = true)
+                    fill.hasNext() -> DockSlot(pos, fill.next(), pinned = false)
+                    else -> DockSlot(pos, null, pinned = false)
+                }
+            }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private var lastRefresh = 0L
 
     init {
         repo.start()
-        viewModelScope.launch { repo.apps.collect { refreshSuggestions(force = true) } }
+        viewModelScope.launch {
+            repo.apps.collect { apps ->
+                refreshSuggestions(force = true)
+                // Also covers uninstalls that happened while the launcher wasn't running.
+                if (apps.isNotEmpty()) launch(Dispatchers.IO) { prefs.pruneUninstalled(repo::isInstalled) }
+            }
+        }
     }
 
     /** Called whenever home becomes visible. Cheap enough to run each time, but throttled. */
@@ -77,8 +108,15 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         actions.launch(app, view, bounds)
     }
 
-    fun pin(key: AppKey) = prefs.pin(key, ROW_SIZE)
-    fun unpin(key: AppKey) = prefs.unpin(key)
+    /** Drop [key] (dragged from [from], or new if null) at [to]. False if rejected. */
+    fun drop(key: AppKey, from: ItemPos?, to: ItemPos): Boolean =
+        prefs.updateWorkspace { it.drop(key, from, to, GRID) }
+
+    fun remove(pos: ItemPos) = prefs.updateWorkspace { it.remove(pos) }
+    fun addToHome(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Home, GRID) }
+    fun pinToDock(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Dock, GRID) }
+    fun isInDock(key: AppKey): Boolean = prefs.workspace.value.inContainer(Container.Dock).any { it.key == key }
+
     fun dontSuggest(app: AppEntry) = prefs.blockSuggestion(app.packageName)
 
     private fun refreshSuggestions(force: Boolean) {
@@ -105,4 +143,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-data class DockItem(val app: AppEntry, val pinned: Boolean)
+/** An app on the home grid at [pos]. */
+data class PlacedApp(val app: AppEntry, val pos: ItemPos)
+
+/** A dock slot: a pinned app, a suggestion filling an empty slot, or nothing. */
+data class DockSlot(val pos: ItemPos, val app: AppEntry?, val pinned: Boolean)
