@@ -46,8 +46,9 @@ class HardcodedTextTest {
             Toast.makeText(context, "Couldn't add", Toast.LENGTH_SHORT)
             IconMenuAction("Remove") { }
             LinkItem(title = "Calendar", summary = "Allowed")
+            LinkItem("Default home app", onClick = open)
         """.trimIndent()
-        assertEquals(listOf(1, 3, 6, 7, 8, 9, 10, 11, 12, 13, 13), findHardcodedText(source).map { it.substringBefore(':').toInt() })
+        assertEquals(listOf(1, 3, 6, 7, 8, 9, 10, 11, 12, 13, 13, 14), findHardcodedText(source).map { it.substringBefore(':').toInt() })
     }
 
     @Test
@@ -75,7 +76,7 @@ class HardcodedTextTest {
             Regex("""\bText\(\s*(?:text\s*=\s*)?(?:if\s*\([^)]*\)\s*)?($LITERAL)"""),
             Regex("""\b(?:contentDescription|onClickLabel|onLongClickLabel|paneTitle|stateDescription|title|summary)\s*=\s*($LITERAL)"""),
             Regex("""\bToast\.makeText\([^,]+,\s*($LITERAL)"""),
-            Regex("""\b(?:IconMenuAction|toast|section)\(\s*($LITERAL)"""),
+            Regex("""\b(?:IconMenuAction|toast|section|LinkItem|SwitchItem)\(\s*($LITERAL)"""),
         )
 
         val TEMPLATE = Regex("""\$\{[^}]*}|\$\w+""")
