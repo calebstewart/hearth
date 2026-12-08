@@ -86,15 +86,18 @@
     <!-- At a Glance -->
     <string name="open_calendar">Open calendar</string>
     <string name="open_event">Open event</string>
-    <!-- Follows the event title: "Standup now". -->
-    <string name="event_now">now</string>
-    <!-- Follows the event title: "Standup in 5 min". -->
+    <!-- The next event, starting now: "Standup now". %1$s is the event title: keep it exactly
+         once, anywhere in the line. When the line is too long only the title is shortened. -->
+    <string name="event_now">%1$s now</string>
+    <!-- The next event, starting soon: "Standup in 5 min". %1$s is the event title (keep it
+         exactly once), %2$d the minutes until it starts. -->
     <plurals name="event_in_minutes">
-        <item quantity="one">in %d min</item>
-        <item quantity="other">in %d min</item>
+        <item quantity="one">%1$s in %2$d min</item>
+        <item quantity="other">%1$s in %2$d min</item>
     </plurals>
-    <!-- Follows the event title: "Standup at 3:00 PM". The argument is a formatted time. -->
-    <string name="event_at">at %1$s</string>
+    <!-- The next event, starting later: "Standup at 3:00 PM". %1$s is the event title (keep it
+         exactly once), %2$s the formatted start time. -->
+    <string name="event_at">%1$s at %2$s</string>
     <string name="event_no_title">(No title)</string>
     <!-- Weather content description: condition, temperature. -->
     <string name="weather_description">%1$s, %2$s</string>
