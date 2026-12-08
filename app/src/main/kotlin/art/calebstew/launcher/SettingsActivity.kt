@@ -49,6 +49,7 @@ import art.calebstew.launcher.data.GridPreset
 import art.calebstew.launcher.data.IconRenderer
 import art.calebstew.launcher.data.IconShape
 import art.calebstew.launcher.data.LauncherSettings
+import art.calebstew.launcher.notifications.NotificationDotsService
 import art.calebstew.launcher.predict.UsageHistory
 import art.calebstew.launcher.system.SystemActions
 import art.calebstew.launcher.ui.LauncherTheme
@@ -96,9 +97,13 @@ private fun SettingsScreen(
     val blocked by settings.blockedSuggestions.collectAsStateWithLifecycle()
 
     // Usage access is granted in system Settings; re-check whenever we come back.
+    // The same goes for notification access (notification dots).
+    val context = LocalContext.current
     var hasUsageAccess by remember { mutableStateOf(usage.hasUsageAccess()) }
+    var hasNotificationAccess by remember { mutableStateOf(NotificationDotsService.hasAccess(context)) }
     LifecycleResumeEffect(Unit) {
         hasUsageAccess = usage.hasUsageAccess()
+        hasNotificationAccess = NotificationDotsService.hasAccess(context)
         onPauseOrDispose { }
     }
 
@@ -172,6 +177,17 @@ private fun SettingsScreen(
                     }
                 }
             }
+            item(key = "notification-dots") {
+                LinkItem(
+                    title = "Notification dots",
+                    summary = if (hasNotificationAccess) {
+                        "On: apps with notifications show a dot. Turn off by removing notification access."
+                    } else {
+                        "Off: allow notification access to show a dot on apps with notifications"
+                    },
+                    onClick = actions::openNotificationAccessSettings,
+                )
+            }
 
             section("Suggestions")
             item(key = "dock-suggestions") {
@@ -208,7 +224,6 @@ private fun SettingsScreen(
                 LinkItem("Default home app", onClick = actions::openHomeSettings)
             }
             item(key = "about") {
-                val context = LocalContext.current
                 val version = remember {
                     context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
                 }

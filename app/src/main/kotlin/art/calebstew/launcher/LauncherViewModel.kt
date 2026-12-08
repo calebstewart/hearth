@@ -13,6 +13,9 @@ import art.calebstew.launcher.data.IconCache
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
+import art.calebstew.launcher.notifications.NotificationDot
+import art.calebstew.launcher.notifications.NotificationDotsService
+import art.calebstew.launcher.notifications.PackageUser
 import art.calebstew.launcher.predict.Predictor
 import art.calebstew.launcher.predict.UsageHistory
 import art.calebstew.launcher.system.SystemActions
@@ -37,6 +40,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private val predictor = Predictor()
 
     val apps: StateFlow<List<AppEntry>> = repo.apps
+
+    /** Notification dots per package and profile (empty without notification access). */
+    val notificationDots: StateFlow<Map<PackageUser, NotificationDot>> = NotificationDotsService.dots
 
     /** Home grid and dock size; the drawer uses the same column count. */
     val grid: StateFlow<GridSize> = settings.grid
