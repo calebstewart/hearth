@@ -48,5 +48,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- APPLICATION_PREFERENCES puts a gear on Hearth's App info page. -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="true"
+            android:label="Home settings"
+            android:taskAffinity="art.calebstew.launcher.settings"
+            android:theme="@style/Theme.Launcher.Settings">
+            <intent-filter>
+                <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

@@ -11,6 +11,7 @@ import android.net.Uri
 import android.provider.Settings
 import android.util.Log
 import android.view.View
+import art.calebstew.launcher.SettingsActivity
 import art.calebstew.launcher.data.AppEntry
 
 private const val TAG = "SystemActions"
@@ -75,6 +76,12 @@ class SystemActions(private val context: Context) {
         val intent = Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), null)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
+    }
+
+    fun openLauncherSettings() {
+        context.startActivity(
+            Intent(context, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
     }
 
     fun openHomeSettings() {

@@ -52,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.R
-import art.calebstew.launcher.ROW_SIZE
 import art.calebstew.launcher.data.AppEntry
 
 /**
@@ -71,6 +70,8 @@ fun AppDrawer(
     val apps by vm.apps.collectAsStateWithLifecycle()
     val suggestions by vm.suggestions.collectAsStateWithLifecycle()
     val hasUsageAccess by vm.hasUsageAccess.collectAsStateWithLifecycle()
+    val showSuggestions by vm.settings.drawerSuggestions.collectAsStateWithLifecycle()
+    val columns = vm.grid.collectAsStateWithLifecycle().value.homeColumns
     val queryState = rememberTextFieldState()
     val query = queryState.text.toString()
     val focusRequester = remember { FocusRequester() }
@@ -120,16 +121,16 @@ fun AppDrawer(
         )
 
         LazyVerticalGrid(
-            columns = GridCells.Fixed(ROW_SIZE),
+            columns = GridCells.Fixed(columns),
             state = gridState,
             contentPadding = WindowInsets.navigationBars.asPaddingValues(),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 8.dp),
         ) {
-            if (query.isBlank()) {
+            if (query.isBlank() && showSuggestions) {
                 if (suggestions.isNotEmpty()) {
-                    items(suggestions.take(ROW_SIZE), key = { "s:" + it.key }) { app ->
+                    items(suggestions.take(columns), key = { "s:" + it.key }) { app ->
                         AppIcon(app, vm, menuActions = suggestionMenu(vm, app), dragSource = DragSource.New)
                     }
                 }

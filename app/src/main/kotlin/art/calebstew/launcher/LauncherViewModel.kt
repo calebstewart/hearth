@@ -12,6 +12,7 @@ import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.IconCache
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.LauncherPrefs
+import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.predict.Predictor
 import art.calebstew.launcher.predict.UsageHistory
 import art.calebstew.launcher.system.SystemActions
@@ -21,25 +22,26 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.ZonedDateTime
 
-/** Icons per row: dock, drawer suggestion row, drawer grid and home grid. */
-const val ROW_SIZE = 5
-
-/** Home grid and dock dimensions (fixed for now; see the settings issue). */
-val GRID = GridSize(homeColumns = ROW_SIZE, homeRows = 5, dockSlots = ROW_SIZE)
-
 class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     val repo = AppRepository(app, viewModelScope)
     val prefs = LauncherPrefs(app, repo)
+    val settings = LauncherSettings(app)
     val icons = IconCache(app)
     val actions = SystemActions(app)
     private val history = UsageHistory(app)
     private val predictor = Predictor()
 
     val apps: StateFlow<List<AppEntry>> = repo.apps
+
+    /** Home grid and dock size; the drawer uses the same column count. */
+    val grid: StateFlow<GridSize> = settings.grid
+        .map { it.size }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, settings.grid.value.size)
 
     /** Package names ranked best-first by the predictor. */
     private val ranking = MutableStateFlow<List<String>>(emptyList())
@@ -49,7 +51,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ranked suggestions as app entries (main-profile entry preferred per package). */
     val suggestions: StateFlow<List<AppEntry>> =
-        combine(repo.apps, ranking, prefs.blockedSuggestions) { apps, ranked, blocked ->
+        combine(repo.apps, ranking, settings.blockedSuggestions) { apps, ranked, blocked ->
             val byPackage = apps.groupBy { it.packageName }
                 .mapValues { (_, entries) -> entries.firstOrNull { it.isMainProfile } ?: entries.first() }
             ranked.asSequence().filterNot { it in blocked }.mapNotNull(byPackage::get).toList()
@@ -67,12 +69,14 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * right, with suggestions not already pinned in the dock (like Pixel).
      */
     val dock: StateFlow<List<DockSlot>> =
-        combine(repo.apps, prefs.workspace, suggestions) { apps, ws, suggested ->
+        combine(repo.apps, prefs.workspace, suggestions, grid, settings.dockSuggestions) { apps, ws, suggested, size, suggest ->
             val byKey = apps.associateBy { it.key }
             val pinned = ws.inContainer(Container.Dock).associateBy { it.pos }
             val pinnedPackages = pinned.values.mapTo(HashSet()) { it.key.packageName }
-            val fill = suggested.filterNot { it.packageName in pinnedPackages }.iterator()
-            GRID.positions(Container.Dock).map { pos ->
+            val fill = (if (suggest) suggested else emptyList())
+                .filterNot { it.packageName in pinnedPackages }
+                .iterator()
+            size.positions(Container.Dock).map { pos ->
                 val placed = pinned[pos]
                 when {
                     // A pinned app that isn't currently available (e.g. paused work profile)
@@ -95,6 +99,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 if (apps.isNotEmpty()) launch(Dispatchers.IO) { prefs.pruneUninstalled(repo::isInstalled) }
             }
         }
+        // Fit the layout whenever the grid size changes (including at start-up).
+        viewModelScope.launch { grid.collect { size -> prefs.updateWorkspace { it.fitTo(size) } } }
     }
 
     /** Called whenever home becomes visible. Cheap enough to run each time, but throttled. */
@@ -110,14 +116,14 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Drop [key] (dragged from [from], or new if null) at [to]. False if rejected. */
     fun drop(key: AppKey, from: ItemPos?, to: ItemPos): Boolean =
-        prefs.updateWorkspace { it.drop(key, from, to, GRID) }
+        prefs.updateWorkspace { it.drop(key, from, to, grid.value) }
 
     fun remove(pos: ItemPos) = prefs.updateWorkspace { it.remove(pos) }
-    fun addToHome(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Home, GRID) }
-    fun pinToDock(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Dock, GRID) }
+    fun addToHome(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Home, grid.value) }
+    fun pinToDock(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Dock, grid.value) }
     fun isInDock(key: AppKey): Boolean = prefs.workspace.value.inContainer(Container.Dock).any { it.key == key }
 
-    fun dontSuggest(app: AppEntry) = prefs.blockSuggestion(app.packageName)
+    fun dontSuggest(app: AppEntry) = settings.blockSuggestion(app.packageName)
 
     private fun refreshSuggestions(force: Boolean) {
         val now = SystemClock.elapsedRealtime()

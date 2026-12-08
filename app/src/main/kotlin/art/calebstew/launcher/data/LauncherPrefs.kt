@@ -8,17 +8,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Small persisted settings: the home grid and dock layout, and the packages the user has
- * asked never to be suggested.
+ * The persisted home grid and dock layout. (User preferences live in [LauncherSettings].)
  */
 class LauncherPrefs(context: Context, private val repo: AppRepository) {
     private val prefs = context.applicationContext.getSharedPreferences("launcher", Context.MODE_PRIVATE)
 
     private val _workspace = MutableStateFlow(loadWorkspace())
     val workspace: StateFlow<Workspace<AppKey>> = _workspace.asStateFlow()
-
-    private val _blocked = MutableStateFlow(prefs.getStringSet(KEY_BLOCKED, emptySet())!!.toSet())
-    val blockedSuggestions: StateFlow<Set<String>> = _blocked.asStateFlow()
 
     /** Apply [change] to the layout; a null result (rejected drop) leaves it untouched. */
     @Synchronized
@@ -31,16 +27,6 @@ class LauncherPrefs(context: Context, private val repo: AppRepository) {
     /** Forget placements of apps that are no longer installed. */
     fun pruneUninstalled(isInstalled: (AppKey) -> Boolean) {
         updateWorkspace { ws -> ws.removeAll { !isInstalled(it) } }
-    }
-
-    fun blockSuggestion(packageName: String) {
-        _blocked.value = _blocked.value + packageName
-        prefs.edit { putStringSet(KEY_BLOCKED, _blocked.value) }
-    }
-
-    fun clearBlockedSuggestions() {
-        _blocked.value = emptySet()
-        prefs.edit { remove(KEY_BLOCKED) }
     }
 
     private fun saveWorkspace(ws: Workspace<AppKey>) {
@@ -98,6 +84,5 @@ class LauncherPrefs(context: Context, private val repo: AppRepository) {
     private companion object {
         const val KEY_WORKSPACE = "workspace_v1"
         const val KEY_LEGACY_DOCK = "dock"
-        const val KEY_BLOCKED = "blocked_suggestions"
     }
 }

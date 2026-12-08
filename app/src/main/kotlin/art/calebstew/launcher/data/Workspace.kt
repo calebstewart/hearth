@@ -72,6 +72,33 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
 
     fun removeAll(predicate: (K) -> Boolean): Workspace<K> = Workspace(items.filterNot { predicate(it.key) })
 
+    /**
+     * Adapt the layout to a new grid size. Items that still fit stay put. Items now out of
+     * bounds move to the free position nearest their old spot, clamped into the new grid,
+     * processed in reading order. Items with no room left are dropped.
+     */
+    fun fitTo(size: GridSize): Workspace<K> {
+        val (inside, outside) = items.partition { size.contains(it.pos) }
+        if (outside.isEmpty()) return this
+        var ws = Workspace(inside)
+        outside
+            .sortedWith(compareBy({ it.pos.container }, { it.pos.y }, { it.pos.x }))
+            .forEach { item ->
+                val clamped = item.pos.copy(
+                    x = item.pos.x.coerceAtMost(maxX(item.pos.container, size)),
+                    y = item.pos.y.coerceAtMost(maxY(item.pos.container, size)),
+                )
+                ws.nearestEmpty(clamped, size)?.let { ws = Workspace(ws.items + PlacedItem(item.key, it)) }
+            }
+        return ws
+    }
+
+    private fun maxX(container: Container, size: GridSize) =
+        if (container == Container.Home) size.homeColumns - 1 else size.dockSlots - 1
+
+    private fun maxY(container: Container, size: GridSize) =
+        if (container == Container.Home) size.homeRows - 1 else 0
+
     /** Nearest free position to [target] within the same container (Manhattan distance). */
     fun nearestEmpty(target: ItemPos, size: GridSize): ItemPos? =
         size.positions(target.container)

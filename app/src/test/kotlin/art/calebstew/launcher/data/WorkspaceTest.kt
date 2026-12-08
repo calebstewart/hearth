@@ -81,6 +81,53 @@ class WorkspaceTest {
     }
 
     @Test
+    fun `fitTo keeps a layout that already fits`() {
+        assertSame(ws, ws.fitTo(size))
+    }
+
+    @Test
+    fun `fitTo moves out-of-bounds items to the nearest free cell`() {
+        val layout = Workspace(
+            listOf(
+                PlacedItem("kept", home(0, 0)),
+                PlacedItem("right", home(4, 0)),
+                PlacedItem("corner", home(4, 4)),
+                PlacedItem("dock", dock(4)),
+            ),
+        )
+        val small = GridSize(homeColumns = 4, homeRows = 4, dockSlots = 4)
+
+        val out = layout.fitTo(small).layout()
+
+        assertEquals(
+            mapOf(home(0, 0) to "kept", home(3, 0) to "right", home(3, 3) to "corner", dock(3) to "dock"),
+            out,
+        )
+    }
+
+    @Test
+    fun `fitTo resolves collisions and drops items with no room`() {
+        // Two items clamp onto the same cell; one dock item has nowhere to go.
+        val layout = Workspace(
+            listOf(
+                PlacedItem("a", home(3, 0)),
+                PlacedItem("b", home(4, 0)),
+                PlacedItem("d0", dock(0)),
+                PlacedItem("d3", dock(3)),
+                PlacedItem("d4", dock(4)),
+            ),
+        )
+        val small = GridSize(homeColumns = 3, homeRows = 1, dockSlots = 2)
+
+        val out = layout.fitTo(small)
+
+        assertEquals("a", out.at(home(2, 0))?.key)
+        assertEquals("b", out.at(home(1, 0))?.key)
+        assertEquals(listOf("d0", "d3"), out.inContainer(Container.Dock).sortedBy { it.pos.x }.map { it.key })
+        assertNull(out.items.firstOrNull { it.key == "d4" })
+    }
+
+    @Test
     fun `removeAll drops every placement of a key`() {
         val twice = ws.drop("a", null, home(2, 1), size)!!
         assertEquals(listOf("b", "d"), twice.removeAll { it == "a" }.items.map { it.key })

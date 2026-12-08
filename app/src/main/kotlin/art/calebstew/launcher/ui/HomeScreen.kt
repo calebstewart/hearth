@@ -57,7 +57,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.DockSlot
-import art.calebstew.launcher.GRID
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.PlacedApp
 import art.calebstew.launcher.R
@@ -87,7 +86,8 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
-    val drag = rememberDragController(GRID) { session, target ->
+    val grid by vm.grid.collectAsStateWithLifecycle()
+    val drag = rememberDragController(grid) { session, target ->
         val placed = session.source as? DragSource.Placed
         val dropped = when (target) {
             is DropTarget.Cell -> vm.drop(session.app.key, placed?.pos, target.pos)
@@ -150,7 +150,8 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                             focusManager.clearFocus()
                             keyboard?.hide()
                         },
-                        onShade = vm.actions::expandNotifications,
+                        // Read at call time: the gesture handler outlives recompositions.
+                        onShade = { if (vm.settings.swipeDownForNotifications.value) vm.actions.expandNotifications() },
                     ),
             ) {
                 HomeContent(
@@ -247,23 +248,23 @@ private fun HomeContent(
         Box(Modifier.align(Alignment.Center)) {
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(text = { Text("Wallpaper & style") }, onClick = { menuOpen = false; vm.actions.openWallpaperPicker() })
-                DropdownMenuItem(text = { Text("Suggestion access") }, onClick = { menuOpen = false; vm.actions.openUsageAccessSettings() })
-                DropdownMenuItem(text = { Text("Default home app") }, onClick = { menuOpen = false; vm.actions.openHomeSettings() })
+                DropdownMenuItem(text = { Text("Home settings") }, onClick = { menuOpen = false; vm.actions.openLauncherSettings() })
             }
         }
     }
 }
 
-/** The home-screen grid: GRID.homeColumns x GRID.homeRows equal cells. */
+/** The home-screen grid: homeColumns x homeRows equal cells (size from settings). */
 @Composable
 private fun HomeGrid(vm: LauncherViewModel, modifier: Modifier = Modifier) {
     val items by vm.homeItems.collectAsStateWithLifecycle()
+    val grid by vm.grid.collectAsStateWithLifecycle()
     val drag = LocalDragController.current
     val target by remember(drag) { derivedStateOf { (drag.target as? DropTarget.Cell)?.pos } }
 
     BoxWithConstraints(modifier) {
-        val cellW = maxWidth / GRID.homeColumns
-        val cellH = maxHeight / GRID.homeRows
+        val cellW = maxWidth / grid.homeColumns
+        val cellH = maxHeight / grid.homeRows
 
         target?.takeIf { it.container == Container.Home }?.let { pos ->
             Box(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH), contentAlignment = Alignment.Center) {
