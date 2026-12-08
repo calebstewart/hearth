@@ -8,11 +8,14 @@ import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.view.View
 import art.calebstew.launcher.SettingsActivity
 import art.calebstew.launcher.data.AppEntry
+import art.calebstew.launcher.notifications.NotificationDotsService
+import art.calebstew.launcher.notifications.NotificationPreview
 
 private const val TAG = "SystemActions"
 
@@ -70,6 +73,39 @@ class SystemActions(private val context: Context) {
         runCatching { context.startActivity(intent) }.onFailure {
             context.startActivity(intent.setData(null))
         }
+    }
+
+    /** Notification access for [NotificationDotsService], straight to Hearth's own page. */
+    fun openNotificationAccessSettings() {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(
+                Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                NotificationDotsService.component(context).flattenToString(),
+            )
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }.onFailure {
+            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    /**
+     * Open a notification from the long-press menu, as tapping it in the shade would. The
+     * launcher is visible, so it lends the PendingIntent its permission to start activities.
+     */
+    fun openNotification(preview: NotificationPreview, view: View, bounds: Rect?) {
+        val intent = preview.contentIntent ?: return
+        val options = bounds
+            ?.let { ActivityOptions.makeScaleUpAnimation(view, it.left, it.top, it.width(), it.height()) }
+            ?: ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+        }
+        runCatching { intent.send(context, 0, null, null, null, null, options.toBundle()) }
+            .onFailure { Log.w(TAG, "notification ${preview.key} failed", it) }
+        if (preview.autoCancel) NotificationDotsService.cancel(preview.key)
     }
 
     fun openWallpaperPicker() {

@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -65,6 +65,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** Events from the activity, e.g. the Home button pressed while already home. */
@@ -76,31 +77,43 @@ sealed interface HomeEvent {
 @Composable
 fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
     val drawer = rememberDrawerState()
-    val gridState = rememberLazyGridState()
+    val drawerContent = rememberDrawerContentState()
     val haptics = LocalHapticFeedback.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
     val grid by vm.grid.collectAsStateWithLifecycle()
+    val pages = rememberHomePages(vm)
     val drag = rememberDragController(grid) { session, target ->
         val placed = session.source as? DragSource.Placed
         val dropped = when (target) {
-            is DropTarget.Cell -> vm.drop(session.app.key, placed?.pos, target.pos)
+            is DropTarget.Cell -> {
+                val landed = vm.drop(session.app.key, placed?.pos, target.pos)
+                if (landed?.container == Container.Home) pages.showAfterDrop(landed.page)
+                landed != null
+            }
             DropTarget.Remove -> placed?.let { vm.remove(it.pos) } ?: false
             null -> false
         }
         if (dropped) haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
     }
+    pages.isDragging = { drag.session != null }
+    drag.homePage = { pages.pager.currentPage }
+    drag.edgeWidthPx = with(LocalDensity.current) { PAGE_EDGE_WIDTH.toPx() }
 
     LaunchedEffect(events) {
         events.collect {
             drag.cancel()
             when (it) {
-                HomeEvent.HomePressed -> drawer.close()
+                // Pixel: Home closes the drawer, or if home is already showing, goes to page 0.
+                HomeEvent.HomePressed -> if (drawer.progress > 0f) drawer.close() else launch { pages.pager.animateScrollToPage(0) }
                 HomeEvent.Hidden -> drawer.snapClosed()
             }
         }
     }
+
+    PageTurnOnEdge(drag, pages.pager)
+    WallpaperScroll(pages)
 
     // Starting a drag in the drawer closes it so the icon can be dropped on home, as Pixel.
     LaunchedEffect(drag) {
@@ -140,7 +153,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                     .fillMaxSize()
                     .launcherGestures(
                         drawer = drawer,
-                        isListAtTop = { !gridState.canScrollBackward },
+                        isListAtTop = { drawerContent.isAtTop },
                         isIconHeld = { drag.iconHeld || drag.session != null },
                         shadeTriggerPx = shadeTrigger,
                         onDrawerDragStart = {
@@ -153,6 +166,8 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
             ) {
                 HomeContent(
                     vm = vm,
+                    pages = pages,
+                    pagerEnabled = !drawerShowing,
                     onSearch = drawer::open, // opening focuses search anyway
                     onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                     modifier = Modifier
@@ -169,7 +184,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                 AppDrawer(
                     vm = vm,
                     drawer = drawer,
-                    gridState = gridState,
+                    content = drawerContent,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -191,12 +206,17 @@ private const val HOME_PARALLAX = 0.06f
 /** How far the drawer sinks while a back gesture is in progress (fraction of travel). */
 private const val BACK_PEEK = 0.12f
 
+/** Space between the home grid and the dock, where the page dots appear. */
+private val PAGE_INDICATOR_HEIGHT = 12.dp
+
 /** Scale of the icon under the finger while dragging. */
 private const val DRAG_SCALE = 1.15f
 
 @Composable
 private fun HomeContent(
     vm: LauncherViewModel,
+    pages: HomePages,
+    pagerEnabled: Boolean,
     onSearch: () -> Unit,
     onLongPressBackground: () -> Unit,
     modifier: Modifier = Modifier,
@@ -215,13 +235,19 @@ private fun HomeContent(
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             TopArea(Modifier.fillMaxWidth())
 
-            HomeGrid(
+            HomePager(
                 vm,
+                pages,
+                pagerEnabled,
                 Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
-                    .onGloballyPositioned { drag.homeArea = it },
+                    .fillMaxWidth(),
+            )
+
+            PageIndicator(
+                pages,
+                active = { drag.session != null },
+                modifier = Modifier.fillMaxWidth().height(PAGE_INDICATOR_HEIGHT),
             )
 
             Dock(
@@ -246,10 +272,43 @@ private fun HomeContent(
     }
 }
 
-/** The home-screen grid: homeColumns x homeRows equal cells (size from settings). */
+/**
+ * The home pages, swiped horizontally. Vertical swipes are claimed first by the root
+ * [launcherGestures] handler, which lets horizontal ones through to the pager.
+ */
 @Composable
-private fun HomeGrid(vm: LauncherViewModel, modifier: Modifier = Modifier) {
+private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean, modifier: Modifier = Modifier) {
     val items by vm.homeItems.collectAsStateWithLifecycle()
+    val byPage = remember(items) { items.groupBy { it.pos.page } }
+    val drag = LocalDragController.current
+
+    Box(modifier) {
+        HorizontalPager(
+            state = pages.pager,
+            modifier = Modifier.fillMaxSize(),
+            // Off while the drawer shows: horizontal swipes through gaps in the drawer (status
+            // bar, around the search field) would otherwise page the hidden home screen.
+            userScrollEnabled = enabled,
+            // Keep every page composed: a dragged icon's gesture lives in its source page, so
+            // that page must not be disposed when an edge drag turns away from it.
+            beyondViewportPageCount = pages.count,
+        ) { page ->
+            HomeGrid(vm, page, byPage[page].orEmpty(), Modifier.fillMaxSize().padding(horizontal = 8.dp))
+        }
+        // The drop zone for the visible page: the same area as a page's grid, but fixed in
+        // place while pages slide. No pointer input, so touches pass through to the pager.
+        Spacer(
+            Modifier
+                .matchParentSize()
+                .padding(horizontal = 8.dp)
+                .onGloballyPositioned { drag.homeArea = it },
+        )
+    }
+}
+
+/** One home page: homeColumns x homeRows equal cells (size from settings). */
+@Composable
+private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedApp>, modifier: Modifier = Modifier) {
     val grid by vm.grid.collectAsStateWithLifecycle()
     val drag = LocalDragController.current
     val target by remember(drag) { derivedStateOf { (drag.target as? DropTarget.Cell)?.pos } }
@@ -258,7 +317,7 @@ private fun HomeGrid(vm: LauncherViewModel, modifier: Modifier = Modifier) {
         val cellW = maxWidth / grid.homeColumns
         val cellH = maxHeight / grid.homeRows
 
-        target?.takeIf { it.container == Container.Home }?.let { pos ->
+        target?.takeIf { it.container == Container.Home && it.page == page }?.let { pos ->
             Box(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH), contentAlignment = Alignment.Center) {
                 DropOutline(showLabel = true)
             }

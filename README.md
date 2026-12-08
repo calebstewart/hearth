@@ -11,6 +11,11 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
   place it on the home grid or dock. Dropping on an occupied cell swaps; dragging an
   already-placed app to the top of the screen removes it.
+- Multiple home pages: swipe sideways between them (page dots show while swiping or
+  dragging). Hold a dragged icon at the left or right edge to turn the page; at the last
+  page's edge that makes a new page. Empty pages disappear (except the first), and Home
+  returns to the first page. The wallpaper scrolls with the pages if it's wider than the
+  screen.
 - Swipe up anywhere for the app drawer (search, suggested-apps row, A–Z grid). Swipe down
   on home pulls the notification shade.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
@@ -18,11 +23,19 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   *Don't suggest app*, *App info* and *Uninstall*.
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
-  restoring hidden suggestions, Usage access, calendar access, weather location and units,
-  wallpaper and default home app.
+  restoring hidden suggestions, Usage access, notification dots, calendar access, weather
+  location and units, wallpaper and default home app.
 - Themed (monochrome) icons in your wallpaper colours, and an icon-shape choice (system,
   circle, squircle, rounded square). Older non-adaptive icons sit on a matching shape.
-- Personal and work-profile apps (work apps are badged). Private space isn't shown yet.
+- Work profile: the drawer gets **Personal** and **Work** tabs (tap or swipe), with a
+  *Pause work apps* button and a paused state that can unpause them. Search covers both
+  profiles (work apps are badged); suggestions are personal only. Private space isn't shown yet.
+- **Notification dots** on home, dock and drawer icons, tinted from each icon's main colour
+  as on Pixel. The long-press menu shows the app's latest notification; tap it to open it.
+  Needs notification access: Home settings → *Notification dots*. Apps or channels with
+  dots turned off, ongoing notifications (music, navigation) and group summaries don't count.
+  If Android says the setting is restricted (common for sideloaded apps), open Hearth's App
+  info, then ⋮ → *Allow restricted settings*, and try again.
 
 ## App suggestions
 
@@ -134,6 +147,6 @@ to `main` and on pull requests.
 
 ## Roadmap ideas
 
-- Widgets (`AppWidgetHost`), pinned shortcuts from other apps, and multiple home pages.
+- Widgets (`AppWidgetHost`) and pinned shortcuts from other apps.
 - Private space section (needs `ACCESS_HIDDEN_PROFILES`).
 - More At a Glance items: tomorrow morning's alarm, a running timer, Do Not Disturb.

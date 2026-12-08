@@ -62,8 +62,30 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
     var dockArea: LayoutCoordinates? = null
     var removeArea: LayoutCoordinates? = null
 
+    /** The home page currently shown; drops on the home grid land on it. */
+    var homePage: () -> Int = { 0 }
+
+    /** Width of the page-turn zone inside each side of the home grid. */
+    var edgeWidthPx = 0f
+
     /** Current drop target, recomputed as the finger moves. */
     val target: DropTarget? get() = session?.let { targetAt(it.pointer, it.source) }
+
+    /**
+     * -1 or 1 while the dragged icon is held near the left or right edge of the home grid
+     * (asking to turn the page that way), otherwise 0.
+     */
+    val edge: Int
+        get() {
+            val p = session?.pointer?.takeIf { it.isSpecified } ?: return 0
+            val home = homeArea.bounds
+            if (home.isEmpty || p.y !in home.top..home.bottom) return 0
+            return when {
+                p.x < home.left + edgeWidthPx -> -1
+                p.x > home.right - edgeWidthPx -> 1
+                else -> 0
+            }
+        }
 
     fun start(app: AppEntry, source: DragSource, icon: ImageBitmap?, pointer: Offset) {
         session = DragSession(app, source, icon).also { it.pointer = pointer }
@@ -100,7 +122,8 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
     private fun cellIn(bounds: Rect, p: Offset, container: Container, cols: Int, rows: Int): DropTarget {
         val x = ((p.x - bounds.left) / (bounds.width / cols)).toInt().coerceIn(0, cols - 1)
         val y = ((p.y - bounds.top) / (bounds.height / rows)).toInt().coerceIn(0, rows - 1)
-        return DropTarget.Cell(ItemPos(container, x, y))
+        val page = if (container == Container.Home) homePage() else 0
+        return DropTarget.Cell(ItemPos(container, x, y, page))
     }
 
     private val LayoutCoordinates?.bounds: Rect

@@ -3,14 +3,20 @@ package art.calebstew.launcher.ui
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import art.calebstew.launcher.data.DrawerTab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -94,6 +100,54 @@ class DrawerState(
         }
     }
 }
+
+/**
+ * What the drawer shows and where its lists are scrolled: the search query, the
+ * Personal/Work pager, and one grid per tab plus one for search results.
+ *
+ * Hoisted so the root gesture handler can ask [isAtTop] about whichever list is on screen.
+ */
+@Stable
+class DrawerContentState {
+    val query = TextFieldState()
+
+    /** Tabs in pager order; set by the drawer from the profiles present. */
+    var tabs by mutableStateOf(listOf(DrawerTab.Personal))
+        internal set
+
+    val pager = PagerState { tabs.size }
+
+    val searching: Boolean get() = query.text.isNotBlank()
+
+    /** Search results span every profile, so they get their own grid outside the pager. */
+    val searchGrid = LazyGridState()
+    private val tabGrids = DrawerTab.entries.associateWith { LazyGridState() }
+
+    fun grid(tab: DrawerTab): LazyGridState = tabGrids.getValue(tab)
+
+    /** The tab currently on screen when not searching. */
+    val currentTab: DrawerTab
+        get() = tabs[pager.currentPage.coerceIn(0, tabs.lastIndex)]
+
+    /** The grid currently on screen. */
+    val current: LazyGridState get() = if (searching) searchGrid else grid(currentTab)
+
+    val isAtTop: Boolean get() = !current.canScrollBackward
+
+    /**
+     * Back to the first tab with every list at the top. requestScroll* (rather than
+     * scrollTo*) applies on the next layout pass and overrides the grid's habit of keeping
+     * the first visible item in view by key.
+     */
+    fun reset() {
+        pager.requestScrollToPage(0)
+        searchGrid.requestScrollToItem(0)
+        tabGrids.values.forEach { it.requestScrollToItem(0) }
+    }
+}
+
+@Composable
+fun rememberDrawerContentState(): DrawerContentState = remember { DrawerContentState() }
 
 @Composable
 fun rememberDrawerState(): DrawerState {
