@@ -58,7 +58,7 @@ class WebSearchTest {
         assertFalse(WebSearch.maySuggest("x".repeat(WebSearch.MAX_QUERY_LENGTH + 1)))
     }
 
-    private fun submit(labels: List<String>, query: String) = submitAction(labels, query) { it }
+    private fun submit(labels: List<String>, query: String) = submitAction(labels, query, label = { it })
 
     @Test
     fun `search key launches the only app starting with the query`() {
@@ -90,6 +90,45 @@ class WebSearchTest {
         assertEquals(SubmitAction.SearchWeb, submit(emptyList(), "weather tomorrow"))
         // The same app in two profiles.
         assertEquals(SubmitAction.SearchWeb, submit(listOf("Chrome", "Chrome"), "chrome"))
+    }
+
+    private data class App(val label: String, val component: String, val personal: Boolean)
+
+    private fun submitApps(apps: List<App>, query: String) =
+        submitAction(apps, query, App::label) { tied -> personalCopyOfSameApp(tied, App::component, App::personal) }
+
+    @Test
+    fun `search key opens the personal copy when the only tie is one app in two profiles`() {
+        val personal = App("Chrome", "com.android.chrome/Main", personal = true)
+        val work = App("Chrome", "com.android.chrome/Main", personal = false)
+        assertEquals(SubmitAction.LaunchApp(personal), submitApps(listOf(work, personal), "chrome"))
+        assertEquals(SubmitAction.LaunchApp(personal), submitApps(listOf(personal, work), "chr"))
+    }
+
+    @Test
+    fun `search key still searches the web for any other tie`() {
+        val personal = App("Chrome", "com.android.chrome/Main", personal = true)
+        val work = App("Chrome", "com.android.chrome/Main", personal = false)
+        // A different app with the same label.
+        val beta = App("Chrome", "com.chrome.beta/Main", personal = true)
+        assertEquals(SubmitAction.SearchWeb, submitApps(listOf(personal, work, beta), "chrome"))
+        // The same app twice but neither copy personal (e.g. two work profiles).
+        assertEquals(SubmitAction.SearchWeb, submitApps(listOf(work, work.copy()), "chrome"))
+        // Two personal copies (e.g. a clone profile) aren't a clear choice either.
+        assertEquals(SubmitAction.SearchWeb, submitApps(listOf(personal, personal.copy()), "chrome"))
+        // Different apps sharing a prefix.
+        val calendar = App("Calendar", "cal/Main", personal = true)
+        val camera = App("Camera", "cam/Main", personal = true)
+        assertEquals(SubmitAction.SearchWeb, submitApps(listOf(calendar, camera), "ca"))
+    }
+
+    @Test
+    fun `search key tie-break only applies within the best tier`() {
+        val maps = App("Maps", "maps/Main", personal = true)
+        val workMaps = App("Maps", "maps/Main", personal = false)
+        val mapsMe = App("Maps.me", "mapsme/Main", personal = true)
+        // The exact matches tie (one app in two profiles), so the personal copy opens despite Maps.me.
+        assertEquals(SubmitAction.LaunchApp(maps), submitApps(listOf(mapsMe, workMaps, maps), "maps"))
     }
 
     @Test

@@ -29,7 +29,12 @@ import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.data.PinnedShortcut
 import art.calebstew.launcher.data.PinnedShortcuts
+import art.calebstew.launcher.data.SearchShortcut
+import art.calebstew.launcher.data.ShortcutIndex
 import art.calebstew.launcher.data.ShortcutKey
+import art.calebstew.launcher.data.shortcutsForSearch
+import art.calebstew.launcher.system.SearchEntryPoints
+import kotlinx.coroutines.flow.flowOn
 import art.calebstew.launcher.data.StoredItem
 import art.calebstew.launcher.data.UnavailableReason
 import art.calebstew.launcher.data.WorkspaceItem
@@ -73,6 +78,24 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Apps with their profiles' states, published together. Drives the drawer. */
     val appsState: StateFlow<AppsState> = repo.state
+
+    private val shortcutIndex = ShortcutIndex(app, viewModelScope)
+
+    /**
+     * Every app shortcut drawer search may match, with the drawer entry it belongs to. Only
+     * apps listed and searchable right now ([searchable]): never a paused work profile's, and
+     * private space's only while it is unlocked, like its apps.
+     */
+    val searchShortcuts: StateFlow<List<SearchShortcut>> =
+        combine(repo.state, shortcutIndex.shortcuts) { state, index -> shortcutsForSearch(state, index) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** The search pill's mic and Lens buttons (null hides one), re-checked as apps change. */
+    val searchEntryPoints: StateFlow<SearchEntryPoints> = repo.apps
+        .map { actions.searchEntryPoints() }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SearchEntryPoints())
 
     /** Notification dots per package and profile (empty without notification access). */
     val notificationDots: StateFlow<Map<PackageUser, NotificationDot>> = NotificationDotsService.dots
@@ -199,6 +222,16 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
+        // Shortcut search indexes the profiles whose apps are listed: not a paused work
+        // profile, and private space only while unlocked.
+        shortcutIndex.start()
+        viewModelScope.launch {
+            repo.state
+                .map { state -> state.profiles.filterNot { it.paused }.mapTo(HashSet()) { it.user } }
+                .distinctUntilChanged()
+                .collect(shortcutIndex::setUsers)
+        }
+
         pinned.onGone = { gone ->
             prefs.updateWorkspace { ws -> ws.removeAll { it is WorkspaceItem.Shortcut && it.key in gone } }
         }
@@ -224,6 +257,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         _hasUsageAccess.value = history.hasUsageAccess()
         refreshSuggestions(force = false)
         repo.refreshProfiles()
+        // Shortcuts can only be read by the default home app, which may have just changed.
+        shortcutIndex.refreshPermission()
     }
 
     fun launch(app: AppEntry, view: android.view.View, bounds: android.graphics.Rect?) {
@@ -484,7 +519,15 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Start an app shortcut found by search. False if it didn't start. */
+    fun launch(shortcut: SearchShortcut, bounds: android.graphics.Rect?): Boolean {
+        if (!actions.launchShortcut(shortcut.shortcut.info, bounds)) return false
+        if (mayRecordLaunch(shortcut.app.profile)) history.recordLaunch(shortcut.app.packageName)
+        return true
+    }
+
     override fun onCleared() {
+        shortcutIndex.stop()
         pinned.stop()
         repo.stop()
     }

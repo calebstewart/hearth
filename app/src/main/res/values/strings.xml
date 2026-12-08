@@ -30,7 +30,24 @@
     <!-- App drawer -->
     <!-- Accessibility pane title announced when the app drawer opens. -->
     <string name="drawer_pane_title">Apps</string>
-    <string name="search_apps">Search apps</string>
+    <!-- The search pill on home and the drawer's search field (hint and accessibility label). -->
+    <string name="search_hint">Search your phone and more</string>
+    <!-- Search pill button: voice search (in the Google app when installed). -->
+    <string name="voice_search">Voice search</string>
+    <string name="voice_search_failed">Couldn\'t start voice search</string>
+    <!-- Search pill button: opens Google Lens (search with the camera). -->
+    <string name="google_lens">Search with Google Lens</string>
+    <string name="google_lens_failed">Couldn\'t open Google Lens</string>
+    <string name="clear_search">Clear search</string>
+    <!-- Calculator search result: the value of the typed expression, e.g. "= 42". -->
+    <string name="calculator_result">= %1$s</string>
+    <!-- Accessibility action on the calculator result row. -->
+    <string name="copy_result">Copy result</string>
+    <!-- Clipboard label for a copied calculator result (some keyboards show it). -->
+    <string name="calculator_clip_label">Calculator result</string>
+    <!-- Shown after copying a calculator result, on Android versions without their own
+         clipboard confirmation (before 13). -->
+    <string name="result_copied">Copied</string>
     <!-- Search results row that opens the Google app's search for the typed text. -->
     <string name="search_web">Search “%1$s” on Google</string>
     <!-- Button on a web suggestion row that copies it into the search field. -->
