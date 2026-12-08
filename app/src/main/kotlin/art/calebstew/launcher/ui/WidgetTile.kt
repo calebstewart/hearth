@@ -28,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -52,6 +54,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.drawToBitmap
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.Tile
 import art.calebstew.launcher.data.CellSize
@@ -63,7 +66,8 @@ import art.calebstew.launcher.data.WidgetSizeSpec
 import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.widgets.Widgets
 import art.calebstew.launcher.widgets.isReconfigurable
-import art.calebstew.launcher.widgets.updateSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** Gap kept around a widget inside its cells, on each side. */
@@ -122,6 +126,34 @@ class WidgetUi(private val widgets: Widgets) {
         widgets.releaseViews(all)
     }
 
+    /**
+     * Bumped when every view is remade ([onAppearance]); [WidgetTile] makes a new view
+     * when it changes.
+     */
+    var generation by mutableIntStateOf(0)
+        private set
+
+    private var appearance: WidgetAppearance? = null
+
+    /**
+     * The activity's configuration now has [uiMode] (dark theme) and [densityDpi]. The
+     * activity handles those changes itself rather than being recreated, so widget views
+     * inflated before would keep the old theme's colours and the old density's resources:
+     * as in Launcher3, they are released and made again, and the host gives the new views
+     * the widgets' current `RemoteViews`, inflated for the new configuration.
+     */
+    fun onAppearance(uiMode: Int, densityDpi: Int) {
+        val next = WidgetAppearance(uiMode, densityDpi)
+        val previous = appearance
+        appearance = next
+        if (previous == null || previous == next) return
+        clear()
+        resizing = null
+        generation++
+    }
+
+    private data class WidgetAppearance(val uiMode: Int, val densityDpi: Int)
+
     private fun View.detach() {
         (parent as? ViewGroup)?.removeView(this)
     }
@@ -130,7 +162,7 @@ class WidgetUi(private val widgets: Widgets) {
 val LocalWidgetUi = staticCompositionLocalOf<WidgetUi> { error("No WidgetUi provided") }
 
 /**
- * A placed widget at [pos], covering [span] cells of [cellW]×[cellH].
+ * A placed widget at [pos], covering [span] cells.
  *
  * The widget's own views get taps and scrolls. A long-press (holding still for the
  * long-press timeout) is the launcher's, as in Launcher3: it's watched for in the *Initial*
@@ -143,8 +175,6 @@ fun WidgetTile(
     tile: Tile.Widget,
     pos: ItemPos,
     span: Span,
-    cellW: Dp,
-    cellH: Dp,
     vm: LauncherViewModel,
     hidden: Boolean,
 ) {
@@ -159,10 +189,14 @@ fun WidgetTile(
     val hostView = remember { arrayOfNulls<AppWidgetHostView>(1) }
     val currentPos by rememberUpdatedState(pos)
     val currentSpan by rememberUpdatedState(span)
-    val cell = CellSize(cellW.value, cellH.value)
     val label = remember(info) { info?.let { runCatching { it.loadLabel(context.packageManager) }.getOrNull() } ?: "Widget" }
 
-    LaunchedEffect(id, span, cell) { hostView[0]?.updateSize(span, cell) }
+    // The widget's sizes in both orientations: they only change with its span, the grid
+    // size or the display size, not when home rotates (once both orientations are measured).
+    val grid by vm.grid.collectAsStateWithLifecycle()
+    val measured by vm.widgets.measured.collectAsStateWithLifecycle()
+    val cells = remember(grid, measured) { vm.widgets.gridCells(grid, measured) }
+    LaunchedEffect(id, span, cells) { withContext(Dispatchers.IO) { vm.widgets.reportSize(id, span, cells) } }
 
     Box(
         Modifier
@@ -196,12 +230,14 @@ fun WidgetTile(
                 },
             ),
     ) {
-        AndroidView(
-            // The size is sent by the LaunchedEffect above, which runs after this.
-            factory = { ctx -> ui.view(ctx, id, info).also { hostView[0] = it } },
-            modifier = Modifier.fillMaxSize(),
-            update = { hostView[0] = it },
-        )
+        // A new view when the views are remade for a new theme or density (WidgetUi.refresh).
+        key(ui.generation) {
+            AndroidView(
+                factory = { ctx -> ui.view(ctx, id, info).also { hostView[0] = it } },
+                modifier = Modifier.fillMaxSize(),
+                update = { hostView[0] = it },
+            )
+        }
         if (menuOpen) {
             DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
                 if (info != null && vm.widgetSpec(info).resizable) {

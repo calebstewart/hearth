@@ -12,6 +12,7 @@ import art.calebstew.launcher.data.AppRepository
 import art.calebstew.launcher.data.AppsState
 import art.calebstew.launcher.data.CellSize
 import art.calebstew.launcher.data.Container
+import art.calebstew.launcher.data.GridCells
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.PlacedItem
 import art.calebstew.launcher.data.Span
@@ -255,6 +256,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         if (item is WorkspaceItem.Widget && to.container != Container.Home) return null
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
+            // Like pinToDock: an app dragged from the drawer that is already in the dock
+            // (checked under the layout's lock) isn't pinned again.
+            if (prefs.wouldDuplicateInDock(item, from, to, ws)) return@updateWorkspace null
             ws.drop(item, from, to, grid.value)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
         }
         return if (ok) landed else null
@@ -296,10 +300,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     /** The home grid's cell size (measured, or estimated before the first layout). */
     fun cellSize(): CellSize = widgets.cellSize(grid.value)
 
-    /** The home grid was laid out with cells of [cell] for [size]. */
-    fun onCellSize(size: GridSize, cell: CellSize) {
-        widgets.measuredCell = size to cell
-    }
+    /** The home grid's cells in both orientations (measured, or estimated), for the sizes widgets are told. */
+    fun gridCells(): GridCells = widgets.gridCells(grid.value)
+
+    /** The home grid was laid out with cells of [cell] for [size], in landscape or not. */
+    fun onCellSize(size: GridSize, cell: CellSize, landscape: Boolean) = widgets.onCellMeasured(size, cell, landscape)
 
     /** The smallest span [placed] may shrink to when the grid gets smaller: 1×1 for icons. */
     private fun minSpan(placed: PlacedItem<WorkspaceItem>, size: GridSize): Span {

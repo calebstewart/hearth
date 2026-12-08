@@ -261,4 +261,43 @@ class UnresolvedItemsTest {
         assertEquals(Span(4, 1), moved.span)
         assertEquals(full.size + 2, out.items.size)
     }
+
+    // Dropping an app from the drawer into the dock (#42)
+
+    private fun Workspace<Key>.duplicates(key: Key.Resolved, from: ItemPos?, to: ItemPos) =
+        wouldDuplicateInDock(key, StoredItem.App(key.name, key.user), from, to) { (it as? Key.Unresolved)?.stored }
+
+    @Test
+    fun `an app from the drawer isn't pinned to the dock twice, resolved or not`() {
+        val a = Key.Resolved("com.example.a/.Main", 0)
+        val w = Key.Resolved("com.example.w/.Main", 10)
+        val ws = Workspace<Key>(
+            listOf(
+                PlacedItem(a, dock(0)),
+                PlacedItem(Key.Unresolved(app("w", user = 10)), dock(1)),
+            ),
+        )
+        assertTrue(ws.duplicates(a, from = null, to = dock(2)))
+        // Onto its own slot too: that would still be a second copy.
+        assertTrue(ws.duplicates(a, from = null, to = dock(0)))
+        // Its entry is unresolved (its profile wasn't available at start-up, say).
+        assertTrue(ws.duplicates(w, from = null, to = dock(2)))
+        // Another app, or the same app in another profile, may be pinned.
+        assertFalse(ws.duplicates(Key.Resolved("com.example.b/.Main", 0), from = null, to = dock(2)))
+        assertFalse(ws.duplicates(Key.Resolved("com.example.a/.Main", 10), from = null, to = dock(2)))
+        // Onto home it's fine: home may hold copies of a docked app.
+        assertFalse(ws.duplicates(a, from = null, to = home(0, 0)))
+    }
+
+    @Test
+    fun `moves within the dock and from home to the dock are still allowed`() {
+        val a = Key.Resolved("com.example.a/.Main", 0)
+        val b = Key.Resolved("com.example.b/.Main", 0)
+        val ws = Workspace<Key>(listOf(PlacedItem(a, dock(0)), PlacedItem(b, home(1, 1))))
+        assertFalse(ws.duplicates(a, from = dock(0), to = dock(2)))
+        assertFalse(ws.duplicates(b, from = home(1, 1), to = dock(1)))
+        // And the moves themselves go through.
+        assertEquals(a, ws.drop(a, dock(0), dock(2), size)!!.layout()[dock(2)])
+        assertEquals(b, ws.drop(b, home(1, 1), dock(1), size)!!.layout()[dock(1)])
+    }
 }

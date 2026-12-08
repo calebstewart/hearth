@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -120,6 +121,12 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
 
     val widgetUi = remember { WidgetUi(vm.widgets) }
     DisposableEffect(widgetUi) { onDispose { widgetUi.clear() } }
+    // Dark theme and density changes don't recreate the activity (see the manifest), so
+    // widget views are remade for them here.
+    val configuration = LocalConfiguration.current
+    LaunchedEffect(widgetUi, configuration.uiMode, configuration.densityDpi) {
+        widgetUi.onAppearance(configuration.uiMode, configuration.densityDpi)
+    }
     var pickerOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(events) {
@@ -448,12 +455,11 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
         val cellW = maxWidth / grid.homeColumns
         val cellH = maxHeight / grid.homeRows
         val icon = if (compact) fitIcon(cellW, cellH) else IconFit(IconSize, showLabel = true)
-        // New widgets' spans are worked out from the cells (and when the grid shrinks). Only
-        // portrait cells are recorded, so a widget added in landscape, whose cells are wide
-        // and short, gets the same span as in portrait.
-        if (!compact) {
-            LaunchedEffect(grid, cellW, cellH) { vm.onCellSize(grid, CellSize(cellW.value, cellH.value)) }
-        }
+        // Recorded for each orientation (compact is landscape): widgets are told their size in
+        // both. New widgets' spans are worked out from the portrait cells (and when the grid
+        // shrinks), so a widget added in landscape, whose cells are wide and short, gets the
+        // same span as in portrait.
+        LaunchedEffect(grid, cellW, cellH, compact) { vm.onCellSize(grid, CellSize(cellW.value, cellH.value), landscape = compact) }
 
         target?.takeIf { it.container == Container.Home && it.page == page }?.let { pos ->
             val widgetSpan = drag.session?.takeIf { it.isWidget }?.span
@@ -479,7 +485,7 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                     val remove = listOf(IconMenuAction("Remove") { vm.remove(pos) })
                     when (tile) {
                         is Tile.Widget -> Box(Modifier.fillMaxSize().padding(WidgetInset)) {
-                            WidgetTile(tile, pos, span, cellW, cellH, vm, hidden = drag.isDragSource(pos))
+                            WidgetTile(tile, pos, span, vm, hidden = drag.isDragSource(pos))
                         }
                         is Tile.App -> AppIcon(
                             app = tile.app,

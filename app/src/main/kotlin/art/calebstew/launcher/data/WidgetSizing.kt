@@ -7,6 +7,45 @@ import kotlin.math.floor
 data class CellSize(val widthDp: Float, val heightDp: Float)
 
 /**
+ * The home grid's cells in both orientations (home can rotate when the setting allows it).
+ * A widget is told the sizes it gets in both, so it needn't be told again on each rotation.
+ */
+data class GridCells(val portrait: CellSize, val landscape: CellSize)
+
+/** The home grid's cell as laid out for [grid] in one orientation. */
+data class MeasuredCell(val grid: GridSize, val cell: CellSize) {
+    /** As stored: `columns,rows,dock,width,height`. */
+    fun encode(): String = "${grid.homeColumns},${grid.homeRows},${grid.dockSlots},${cell.widthDp},${cell.heightDp}"
+
+    companion object {
+        /** A cell stored by [encode], or null if [text] is missing or not one. */
+        fun decode(text: String?): MeasuredCell? {
+            val parts = text?.split(',')?.takeIf { it.size == 5 } ?: return null
+            val c = parts[0].toIntOrNull() ?: return null
+            val r = parts[1].toIntOrNull() ?: return null
+            val d = parts[2].toIntOrNull() ?: return null
+            val w = parts[3].toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: return null
+            val h = parts[4].toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: return null
+            return MeasuredCell(GridSize(c, r, d), CellSize(w, h))
+        }
+    }
+}
+
+/**
+ * The sizes a widget is told it is shown at, in dp: [sizes] for `OPTION_APPWIDGET_SIZES`
+ * (Android 12+), and the legacy min/max options. As in Launcher3, the minimum width and
+ * maximum height are the portrait ones and the others the landscape ones (when landscape
+ * cells are wider and shorter, as they usually are; otherwise whichever is smaller/larger).
+ */
+data class ReportedSizes(
+    val sizes: List<Pair<Float, Float>>,
+    val minWidth: Int,
+    val minHeight: Int,
+    val maxWidth: Int,
+    val maxHeight: Int,
+)
+
+/**
  * A widget provider's size rules, in dp, as declared in its `appwidget-provider` XML
  * (`AppWidgetProviderInfo`). A zero means "not declared".
  */
@@ -47,6 +86,48 @@ object WidgetSizing {
     /** Size in dp a widget covering [span] cells is laid out at. */
     fun contentSize(span: Span, cell: CellSize): Pair<Float, Float> =
         (span.x * cell.widthDp - PADDING_DP).coerceAtLeast(1f) to (span.y * cell.heightDp - PADDING_DP).coerceAtLeast(1f)
+
+    /**
+     * What a widget covering [span] is told about its size: its content size in portrait
+     * and in landscape (once, if they are the same).
+     */
+    fun reportedSizes(span: Span, cells: GridCells): ReportedSizes {
+        val sizes = listOf(contentSize(span, cells.portrait), contentSize(span, cells.landscape)).distinct()
+        return ReportedSizes(
+            sizes = sizes,
+            minWidth = sizes.minOf { it.first }.toInt(),
+            minHeight = sizes.minOf { it.second }.toInt(),
+            maxWidth = sizes.maxOf { it.first }.toInt(),
+            maxHeight = sizes.maxOf { it.second }.toInt(),
+        )
+    }
+
+    /**
+     * Estimated home grid cells for a display whose sides are [longDp] and [shortDp] (the
+     * whole display, system bars included), for an orientation home hasn't been laid out in
+     * yet. Approximates home's layout: in portrait the grid has the full width and what At a
+     * Glance, the dock, the search pill and the system bars leave of the height; in landscape
+     * it has [landscapeGridFraction] of the width (At a Glance and the dock go to the side)
+     * and the height less the system bars, page dots and pill.
+     */
+    fun estimateCells(longDp: Float, shortDp: Float, grid: GridSize, landscapeGridFraction: Float): GridCells {
+        val portraitHeight = maxOf(longDp - PORTRAIT_CHROME_DP, longDp / 2)
+        val portraitWidth = shortDp - GRID_SIDE_PADDING_DP
+        val landscapeWidth = (longDp - LANDSCAPE_SIDE_INSETS_DP) * landscapeGridFraction - GRID_SIDE_PADDING_DP
+        val landscapeHeight = maxOf(shortDp - LANDSCAPE_CHROME_DP, shortDp / 2)
+        return GridCells(
+            portrait = CellSize(portraitWidth.coerceAtLeast(1f) / grid.homeColumns, portraitHeight / grid.homeRows),
+            landscape = CellSize(landscapeWidth.coerceAtLeast(1f) / grid.homeColumns, landscapeHeight / grid.homeRows),
+        )
+    }
+
+    // Rough figures for estimateCells. Portrait: status bar, At a Glance, page dots, dock,
+    // search pill and navigation bar. Landscape: status bar, gesture bar, page dots and
+    // search pill; and a cutout or 3-button navigation bar at the side.
+    private const val PORTRAIT_CHROME_DP = 380f
+    private const val LANDSCAPE_CHROME_DP = 150f
+    private const val LANDSCAPE_SIDE_INSETS_DP = 48f
+    private const val GRID_SIDE_PADDING_DP = 16f
 
     /** Fewest cells (of [cellDp]) whose space is at least [dp]; at least 1. */
     fun cellsFor(dp: Float, cellDp: Float): Int =

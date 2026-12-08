@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun addWidget(info: AppWidgetProviderInfo) {
         val pending = vm.beginAddWidget(info) ?: return toast("Couldn't add the widget")
-        val options = sizeOptions(pending.span, vm.cellSize())
+        val options = sizeOptions(pending.span, vm.gridCells())
         val bound = runCatching {
             vm.widgets.manager.bindAppWidgetIdIfAllowed(pending.appWidgetId, info.profile, info.provider, options)
         }.onFailure { Log.w(TAG, "binding ${info.provider} failed", it) }.getOrDefault(false)

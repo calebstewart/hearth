@@ -96,6 +96,10 @@ class LauncherPrefs private constructor(context: Context) {
     fun isPlaced(item: WorkspaceItem.Resolved, ws: Workspace<WorkspaceItem> = _workspace.value, container: Container? = null): Boolean =
         ws.holds(item, toStored(item), container) { (it as? WorkspaceItem.Unresolved)?.stored }
 
+    /** Whether dropping [item] (from [from], or new if null) at [to] would pin it to the dock twice ([wouldDuplicateInDock]). */
+    fun wouldDuplicateInDock(item: WorkspaceItem.Resolved, from: ItemPos?, to: ItemPos, ws: Workspace<WorkspaceItem> = _workspace.value): Boolean =
+        ws.wouldDuplicateInDock(item, toStored(item), from, to) { (it as? WorkspaceItem.Unresolved)?.stored }
+
     private fun saveWorkspace(ws: Workspace<WorkspaceItem>) {
         _workspace.value = ws
         persist(ws)

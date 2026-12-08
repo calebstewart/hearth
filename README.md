@@ -10,7 +10,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   the next few hours (tap to open it), and the current weather.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
   place it on the home grid or dock. Dropping on an occupied cell swaps; dragging an
-  already-placed app to the top of the screen removes it.
+  already-placed app to the top of the screen removes it. An app dragged from the drawer
+  into the dock when it is already there is not pinned a second time.
 - Multiple home pages: swipe sideways between them (page dots show while swiping or
   dragging). Hold a dragged icon at the left or right edge to turn the page; at the last
   page's edge that makes a new page. Empty pages disappear (except the first), and Home
@@ -42,7 +43,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   long-press and move to drag it to another spot or page, or to *Remove* at the top.
   Dropping an icon on a widget puts it in the nearest free cell; a widget dropped on icons
   goes to the nearest area with room. If the grid gets smaller, a widget that no longer
-  fits shrinks (not below its minimum size) or moves to a page with room.
+  fits shrinks (not below its minimum size) or moves to a page with room. Widgets are told
+  their size in both portrait and landscape (as on Pixel), and are redrawn when dark theme
+  or display size changes.
 - **Unavailable items** stay in their cell as a greyed placeholder instead of leaving a gap
   that can't be used: apps and shortcuts of paused work apps (tap to unpause), apps that are
   disabled or mid-update, and items Hearth can't show (a profile that isn't available, a

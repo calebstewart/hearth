@@ -1,6 +1,9 @@
 package art.calebstew.launcher.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WidgetSizingTest {
@@ -95,5 +98,63 @@ class WidgetSizingTest {
         val span = Span(3, 3)
         assertEquals(pos to span, WidgetSizing.resize(pos, span, Edge.Right, 0, Span(1, 1), Span(2, 2), grid))
         assertEquals(pos to Span(2, 3), WidgetSizing.resize(pos, span, Edge.Right, -1, Span(1, 1), Span(2, 2), grid))
+    }
+
+    // Sizes a widget is told (#41)
+
+    @Test
+    fun `a widget is told its size in portrait and landscape, and the legacy min and max`() {
+        val cells = GridCells(portrait = CellSize(100f, 150f), landscape = CellSize(160f, 60f))
+        val reported = WidgetSizing.reportedSizes(Span(2, 2), cells)
+        assertEquals(listOf(192f to 292f, 312f to 112f), reported.sizes)
+        // As Launcher3: min width and max height are portrait's, max width and min height landscape's.
+        assertEquals(192, reported.minWidth)
+        assertEquals(292, reported.maxHeight)
+        assertEquals(312, reported.maxWidth)
+        assertEquals(112, reported.minHeight)
+    }
+
+    @Test
+    fun `the same size in both orientations is reported once`() {
+        val reported = WidgetSizing.reportedSizes(Span(1, 1), GridCells(cell, cell))
+        assertEquals(listOf(72f to 92f), reported.sizes)
+        assertEquals(ReportedSizes(listOf(72f to 92f), 72, 92, 72, 92), reported)
+    }
+
+    @Test
+    fun `reported sizes change with the span, not with anything else`() {
+        val cells = GridCells(portrait = CellSize(100f, 150f), landscape = CellSize(160f, 60f))
+        assertEquals(WidgetSizing.reportedSizes(Span(3, 1), cells), WidgetSizing.reportedSizes(Span(3, 1), cells.copy()))
+        assertNotEquals(WidgetSizing.reportedSizes(Span(3, 1), cells), WidgetSizing.reportedSizes(Span(3, 2), cells))
+    }
+
+    @Test
+    fun `estimated landscape cells are wider and shorter than portrait ones`() {
+        val g = GridSize(homeColumns = 4, homeRows = 5, dockSlots = 5)
+        val est = WidgetSizing.estimateCells(longDp = 915f, shortDp = 412f, grid = g, landscapeGridFraction = 0.64f)
+        assertEquals((412f - 16f) / 4, est.portrait.widthDp, 0.01f)
+        assertEquals((915f - 380f) / 5, est.portrait.heightDp, 0.01f)
+        assertEquals(((915f - 48f) * 0.64f - 16f) / 4, est.landscape.widthDp, 0.01f)
+        assertEquals((412f - 150f) / 5, est.landscape.heightDp, 0.01f)
+        assertTrue(est.landscape.widthDp > est.portrait.widthDp)
+        assertTrue(est.landscape.heightDp < est.portrait.heightDp)
+    }
+
+    @Test
+    fun `estimates stay positive on tiny displays`() {
+        val est = WidgetSizing.estimateCells(longDp = 100f, shortDp = 10f, grid = grid, landscapeGridFraction = 0.64f)
+        listOf(est.portrait, est.landscape).forEach { assertTrue("$it", it.widthDp > 0f && it.heightDp > 0f) }
+    }
+
+    @Test
+    fun `measured cells round-trip through storage, bad entries are dropped`() {
+        val m = MeasuredCell(GridSize(5, 6, 4), CellSize(82.28571f, 117.5f))
+        assertEquals(m, MeasuredCell.decode(m.encode()))
+        assertNull(MeasuredCell.decode(null))
+        assertNull(MeasuredCell.decode(""))
+        assertNull(MeasuredCell.decode("5,6,4,82.2"))
+        assertNull(MeasuredCell.decode("5,6,4,x,1"))
+        assertNull(MeasuredCell.decode("5,6,4,NaN,1"))
+        assertNull(MeasuredCell.decode("5,6,4,0,1"))
     }
 }
