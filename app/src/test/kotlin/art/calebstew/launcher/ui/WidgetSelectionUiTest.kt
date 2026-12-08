@@ -1,0 +1,270 @@
+package art.calebstew.launcher.ui
+
+import android.content.ComponentName
+import android.content.Context
+import android.os.Process
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import art.calebstew.launcher.data.Container
+import art.calebstew.launcher.data.GridSize
+import art.calebstew.launcher.data.ItemPos
+import art.calebstew.launcher.data.LauncherPrefs
+import art.calebstew.launcher.data.Span
+import art.calebstew.launcher.data.WidgetIds
+import art.calebstew.launcher.data.WorkspaceItem
+import art.calebstew.launcher.widgets.Widgets
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+/**
+ * The selected widget's frame, menu and removal, laid out and touched as on the home screen
+ * (the root deselect watcher, the background's long-press menu, the pager and a page of
+ * cells), on Robolectric.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class WidgetSelectionUiTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val grid = GridSize(homeColumns = 4, homeRows = 5, dockSlots = 4)
+
+    private fun widgetUi(): WidgetUi {
+        val widgets = Widgets::class.java.getDeclaredConstructor(Context::class.java)
+            .apply { isAccessible = true }
+            .newInstance(app)
+        return WidgetUi(widgets)
+    }
+
+    /**
+     * Home's structure around a page: [page] is given its cell size. Returns how often the
+     * background's long-press menu would have opened.
+     */
+    private fun home(ui: WidgetUi, page: @Composable (cellW: Dp, cellH: Dp) -> Unit): IntArray {
+        val backgroundLongPresses = intArrayOf(0)
+        rule.setContent {
+            CompositionLocalProvider(LocalWidgetUi provides ui) {
+                val root = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                Box(Modifier.fillMaxSize().onGloballyPositioned { root[0] = it }.deselectsWidgetElsewhere(ui) { root[0] }) {
+                    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { backgroundLongPresses[0]++ }) }) {
+                        HorizontalPager(rememberPagerState { 2 }) { index ->
+                            // As HomeGrid: the page's grid has a narrow margin on each side.
+                            BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+                                if (index == 0) page(maxWidth / grid.homeColumns, maxHeight / grid.homeRows)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return backgroundLongPresses
+    }
+
+    // #56
+
+    @Test
+    fun `a widget menu item's click goes through, and deselects`() {
+        val ui = widgetUi()
+        ui.selection = WidgetSelection.Selected(1)
+        var clicks = 0
+        val pos = ItemPos(Container.Home, 0, 2, 0)
+        val span = Span(4, 2)
+        home(ui) { cellW, cellH ->
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.cellArea(pos, span, cellW, cellH).onGloballyPositioned { ui.frameArea = it })
+                WidgetMenu(pos, span, cellW, cellH) {
+                    DropdownMenuItem(text = { Text("Widget settings") }, onClick = { ui.deselect(); clicks++ })
+                }
+            }
+        }
+        rule.onNodeWithText("Widget settings").performClick()
+        rule.waitForIdle()
+        assertEquals(1, clicks)
+        assertEquals(WidgetSelection.None, ui.selection)
+    }
+
+    @Test
+    fun `a long-press on the menu doesn't open the background's menu or deselect`() {
+        val ui = widgetUi()
+        ui.selection = WidgetSelection.Selected(1)
+        val pos = ItemPos(Container.Home, 1, 2, 0)
+        val span = Span(2, 2)
+        var item = Rect.Zero
+        val longPresses = home(ui) { cellW, cellH ->
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.cellArea(pos, span, cellW, cellH).onGloballyPositioned { ui.frameArea = it })
+                WidgetMenu(pos, span, cellW, cellH) {
+                    DropdownMenuItem(
+                        text = { Text("Widget settings") },
+                        onClick = {},
+                        modifier = Modifier.onGloballyPositioned { item = it.boundsInRoot() },
+                    )
+                }
+            }
+        }
+        // On the menu's padding, just above its item.
+        rule.onRoot().performTouchInput { longClick(Offset(item.center.x, item.top - 4f)) }
+        rule.onNodeWithText("Widget settings").performTouchInput { longClick() }
+        rule.waitForIdle()
+        assertEquals(0, longPresses[0])
+        assertTrue(ui.selection is WidgetSelection.Selected)
+    }
+
+    // #55
+
+    @Test
+    fun `a full-width frame with room for handles covers every column`() {
+        val ui = widgetUi()
+        val room = 28.dp
+        var frame = Rect.Zero
+        var cells = Rect.Zero
+        var cellWPx = 0f
+        home(ui) { cellW, cellH ->
+            Box(Modifier.fillMaxSize()) {
+                val pos = ItemPos(Container.Home, 0, 1, 0)
+                Box(Modifier.cellArea(pos, Span(grid.homeColumns, 2), cellW, cellH, room).onGloballyPositioned { frame = Rect(it.positionInRoot(), it.size.toSize()) })
+                Box(Modifier.cellArea(pos, Span(grid.homeColumns, 2), cellW, cellH).onGloballyPositioned { c -> cells = c.boundsInRoot() })
+                Box(Modifier.size(cellW, cellH).onGloballyPositioned { cellWPx = it.size.width.toFloat() })
+            }
+        }
+        rule.waitForIdle()
+        val roomPx = with(rule.density) { room.toPx() }
+        // The cells span the page's whole grid width.
+        assertEquals(cellWPx * grid.homeColumns, cells.width, 1f)
+        // The frame is the cells plus the room on each side: not cut to the page.
+        assertEquals(cells.left - roomPx, frame.left, 1f)
+        assertEquals(cells.right + roomPx, frame.right, 1f)
+        assertEquals(cells.height + 2 * roomPx, frame.height, 1f)
+    }
+
+    @Test
+    fun `a touch on a full-width frame's room beside the grid reaches it, and doesn't deselect`() {
+        // The room lies outside the page grid's box (the frame's parent), in the page's side
+        // margin: Compose still hit-tests it, as nothing between clips it.
+        val ui = widgetUi()
+        ui.selection = WidgetSelection.Selected(1)
+        val downs = intArrayOf(0)
+        var cells = Rect.Zero
+        home(ui) { cellW, cellH ->
+            Box(Modifier.fillMaxSize()) {
+                val pos = ItemPos(Container.Home, 0, 1, 0)
+                val span = Span(grid.homeColumns, 2)
+                Box(Modifier.cellArea(pos, span, cellW, cellH, 28.dp).onGloballyPositioned { ui.frameArea = it }) {
+                    Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); downs[0]++ } })
+                }
+                Box(Modifier.cellArea(pos, span, cellW, cellH).onGloballyPositioned { cells = it.boundsInRoot() })
+            }
+        }
+        rule.waitForIdle()
+        val margin = with(rule.density) { 4.dp.toPx() }
+        rule.onRoot().performTouchInput { click(Offset(cells.left - margin, cells.center.y)) }
+        rule.onRoot().performTouchInput { click(Offset(cells.right + margin, cells.center.y)) }
+        rule.waitForIdle()
+        assertEquals(2, downs[0])
+        assertTrue(ui.selection is WidgetSelection.Selected)
+    }
+
+    @Test
+    fun `a frame in the last column reaches the grid's right edge`() {
+        val ui = widgetUi()
+        var page = Rect.Zero
+        var cells = Rect.Zero
+        home(ui) { cellW, cellH ->
+            Box(Modifier.fillMaxSize().onGloballyPositioned { page = it.boundsInRoot() }) {
+                Box(Modifier.cellArea(ItemPos(Container.Home, grid.homeColumns - 1, 0, 0), Span(1, 1), cellW, cellH).onGloballyPositioned { cells = it.boundsInRoot() })
+            }
+        }
+        rule.waitForIdle()
+        assertEquals(page.right, cells.right, 1f)
+    }
+
+    // Removing a widget: drag it to Remove
+
+    @Test
+    fun `a widget dragged onto Remove drops there, from where it was placed`() {
+        val pos = ItemPos(Container.Home, 0, 1, 0)
+        val widget = WorkspaceItem.Widget(7, ComponentName("p", "p.W"), Process.myUserHandle())
+        var dropped: Pair<DragSession, DropTarget?>? = null
+        val drag = DragController(grid) { s, t -> dropped = s to t }
+        var remove = Rect.Zero
+        var home = Rect.Zero
+        rule.setContent {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth().height(100.dp).onGloballyPositioned { drag.removeArea = it; remove = it.boundsInRoot() })
+                Box(Modifier.padding(top = 120.dp).fillMaxSize().onGloballyPositioned { drag.homeArea = it; home = it.boundsInRoot() })
+            }
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            drag.start(widget, DragSource.Placed(pos), null, pointer = home.center, span = Span(4, 2), grab = Offset(10f, 10f))
+            assertTrue(drag.target is DropTarget.Cell)
+            drag.move(remove.center)
+            assertEquals(DropTarget.Remove, drag.target)
+            drag.end()
+        }
+        val (session, target) = dropped!!
+        assertEquals(DropTarget.Remove, target)
+        assertEquals(DragSource.Placed(pos), session.source)
+    }
+
+    @Test
+    fun `removing a widget from the layout frees its id`() {
+        val prefs = LauncherPrefs.get(app)
+        val widget = WorkspaceItem.Widget(7, ComponentName("p", "p.W"), Process.myUserHandle())
+        lateinit var placedAt: ItemPos
+        assertTrue(
+            prefs.updateWorkspace { ws ->
+                ws.add(widget, Container.Home, grid, Span(4, 2))?.also { added ->
+                    placedAt = added.items.single { it.key == widget }.pos
+                }
+            },
+        )
+        val before = prefs.referencedWidgetIds()
+        assertTrue(7 in before)
+        // What dropping it on Remove does (HomeScreen's onDrop: vm.remove(placed.pos)).
+        prefs.updateWorkspace { it.remove(placedAt) }
+        val after = prefs.referencedWidgetIds()
+        assertFalse(prefs.workspace.value.items.any { it.key == widget })
+        assertEquals(setOf(7), WidgetIds.freedByChange(before, after, inFlight = emptySet()))
+    }
+}

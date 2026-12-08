@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MenuDefaults
@@ -41,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -193,6 +195,20 @@ class WidgetUi(private val widgets: Widgets) {
 }
 
 val LocalWidgetUi = staticCompositionLocalOf<WidgetUi> { error("No WidgetUi provided") }
+
+/**
+ * For the home screen's root, whose coordinates [coordinates] gives: a touch anywhere but
+ * the selected widget, its handles and its menu deselects it ([WidgetUi.onDown]). Watched
+ * before anything else sees the touch, and not consumed: the touch still does whatever it
+ * would have.
+ */
+internal fun Modifier.deselectsWidgetElsewhere(ui: WidgetUi, coordinates: () -> LayoutCoordinates?): Modifier =
+    pointerInput(ui) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            coordinates()?.takeIf { it.isAttached }?.let { ui.onDown(it.localToRoot(down.position)) }
+        }
+    }
 
 /**
  * A placed widget at [pos], covering [span] cells of [cell] size.
@@ -467,7 +483,8 @@ fun WidgetDropOutline(modifier: Modifier = Modifier) {
 /**
  * The selected widget ([WidgetSelection.Selected]) at [pos]: if it can be resized, a frame
  * around it with a handle on each edge it can be resized along, and while [menu], its menu
- * (Widget settings, Remove) just above or below it.
+ * just above or below it, if it has anything to show (*Widget settings*, for a widget that
+ * can be reconfigured). A widget is removed by dragging it to *Remove*, like an icon.
  *
  * Dragging a handle hides the menu and snaps the frame to whole cells, within the widget's
  * limits and the free space around it; letting go applies it. Only the handles and the menu
@@ -501,6 +518,8 @@ fun WidgetSelectionFrame(
 
     Box(Modifier.fillMaxSize()) {
         val (p, s) = proposal
+        // Drawn on the same cells as the widget's tile (HomeGrid).
+        val shown = WidgetSizing.shownSpan(p, s, grid)
         // The widget's cells and room around them for the handles: what a touch may land on
         // without deselecting. No pointer input of its own, so touches reach the widget.
         // No room without handles, so a touch just beside the widget still deselects it.
@@ -508,37 +527,43 @@ fun WidgetSelectionFrame(
         val room = if (resizable) HANDLE_HIT else 0.dp
         Box(
             Modifier
-                .offset(cellW * p.x - room, cellH * p.y - room)
-                .size(cellW * s.x + room * 2, cellH * s.y + room * 2)
+                .cellArea(p, shown, cellW, cellH, room)
                 .onGloballyPositioned { ui.frameArea = it },
         ) {
             if (resizable && spec != null) {
-                Box(Modifier.padding(HANDLE_HIT).fillMaxSize().border(2.dp, Color.White, WidgetCorner))
-                ResizeHandles(spec, pos, span, s, grid, cellW, cellH, vm, onPropose = { proposal = it })
+                Box(Modifier.padding(room).fillMaxSize().border(2.dp, Color.White, WidgetCorner))
+                ResizeHandles(spec, pos, span, shown, grid, cellW, cellH, vm, onPropose = { proposal = it })
             }
         }
-        if (menu) {
-            WidgetMenu(pos, span, cellW, cellH) {
-                if (info?.isReconfigurable == true) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.widget_settings)) },
-                        onClick = {
-                            ui.deselect()
-                            reconfigure(context, vm.widgets, appWidgetId)
-                        },
-                    )
-                }
+        // Only Widget settings: like an icon, a widget is removed by dragging it to Remove
+        // (TalkBack users have a Remove action). Nothing to show, no menu: just the handles.
+        if (menu && info?.isReconfigurable == true) {
+            WidgetMenu(pos, WidgetSizing.shownSpan(pos, span, grid), cellW, cellH) {
                 DropdownMenuItem(
-                    text = { Text(stringResource(R.string.remove)) },
+                    text = { Text(stringResource(R.string.widget_settings)) },
                     onClick = {
                         ui.deselect()
-                        vm.remove(pos)
+                        reconfigure(context, vm.widgets, appWidgetId)
                     },
                 )
             }
         }
     }
 }
+
+/**
+ * Lays this out over [span] cells from [pos], on a grid of [cellW] by [cellH] cells, with
+ * [room] more on every side.
+ *
+ * The area may reach past the page: the room around a widget at the page's edge, or all
+ * of it for a full-width or full-height widget. It must not be cut to the page's size, as
+ * `size` alone would be (to the page's constraints), which shrinks it from the right and
+ * bottom while the offset still moves it left and up.
+ */
+internal fun Modifier.cellArea(pos: ItemPos, span: Span, cellW: Dp, cellH: Dp, room: Dp = 0.dp): Modifier =
+    offset(cellW * pos.x - room, cellH * pos.y - room)
+        .wrapContentSize(Alignment.TopStart, unbounded = true)
+        .size(cellW * span.x + room * 2, cellH * span.y + room * 2)
 
 /**
  * The handles of a widget at [pos] covering [span], drawn on its proposed frame of [shown]
@@ -623,7 +648,7 @@ private fun ResizeHandles(
  * else below it, else over its top.
  */
 @Composable
-private fun WidgetMenu(pos: ItemPos, span: Span, cellW: Dp, cellH: Dp, items: @Composable () -> Unit) {
+internal fun WidgetMenu(pos: ItemPos, span: Span, cellW: Dp, cellH: Dp, items: @Composable () -> Unit) {
     val ui = LocalWidgetUi.current
     Layout(
         content = {
@@ -634,12 +659,13 @@ private fun WidgetMenu(pos: ItemPos, span: Span, cellW: Dp, cellH: Dp, items: @C
                 shadowElevation = MenuDefaults.ShadowElevation,
                 modifier = Modifier
                     .onGloballyPositioned { ui.menuArea = it }
-                    // Consumed once its items have seen them, so a long-press on the menu
-                    // doesn't also open the home background's menu.
+                    // A press on the menu (its items consume theirs, this also takes one on
+                    // its padding) mustn't start the home background's long-press menu, which
+                    // only starts on an unconsumed down. Only the down: an item's click
+                    // checks, after every handler has seen the lift, that nobody consumed
+                    // it, so consuming the rest here would cancel every click (#56).
                     .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) awaitPointerEvent().changes.forEach { it.consume() }
-                        }
+                        awaitEachGesture { awaitFirstDown(requireUnconsumed = false).consume() }
                     },
             ) {
                 Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 8.dp)) { items() }

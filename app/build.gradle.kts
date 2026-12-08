@@ -78,6 +78,9 @@ android {
         compose = true
     }
 
+    // Robolectric tests (the Compose ones) need the app's resources.
+    testOptions { unitTests { isIncludeAndroidResources = true } }
+
     lint {
         // User-visible text lives in res/values/strings.xml. These only see XML, Views and
         // the resources themselves; Compose Text("...") is caught by HardcodedTextTest.
@@ -114,4 +117,10 @@ dependencies {
     testImplementation(libs.junit)
     // Real org.json for JVM unit tests (android.jar only has stubs).
     testImplementation(libs.orgjson)
+    // Compose layout and touch tests on the JVM (Robolectric).
+    testImplementation(libs.robolectric)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    // The empty activity those tests are hosted in.
+    debugImplementation(libs.compose.ui.test.manifest)
 }

@@ -8,8 +8,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -52,7 +50,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -76,6 +73,7 @@ import art.calebstew.launcher.Tile
 import art.calebstew.launcher.data.CellSize
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
+import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.data.WorkspaceItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -224,15 +222,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
                 Modifier
                     .fillMaxSize()
                     .onGloballyPositioned { rootCoords[0] = it }
-                    // Any touch away from a selected widget, its handles and its menu
-                    // deselects it. Watched before anything else sees the touch, and not
-                    // consumed: the touch still does whatever it would have.
-                    .pointerInput(widgetUi) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            rootCoords[0]?.takeIf { it.isAttached }?.let { widgetUi.onDown(it.localToRoot(down.position)) }
-                        }
-                    }
+                    .deselectsWidgetElsewhere(widgetUi) { rootCoords[0] }
                     .launcherGestures(
                         drawer = drawer,
                         isListAtTop = { drawerContent.isAtTop },
@@ -502,10 +492,9 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
             key(pos, tile.itemKey) {
                 // Widgets fill their block; a placeholder for a multi-cell item is centred in
                 // it (within the grid).
-                val spanX = span.x.coerceIn(1, maxOf(1, grid.homeColumns - pos.x))
-                val spanY = span.y.coerceIn(1, maxOf(1, grid.homeRows - pos.y))
+                val shown = WidgetSizing.shownSpan(pos, span, grid)
                 Box(
-                    Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW * spanX, cellH * spanY),
+                    Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW * shown.x, cellH * shown.y),
                     contentAlignment = Alignment.Center,
                 ) {
                     val remove = listOf(IconMenuAction(R.string.remove) { vm.remove(pos) })
