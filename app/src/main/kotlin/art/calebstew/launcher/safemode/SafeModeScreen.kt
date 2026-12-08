@@ -117,7 +117,7 @@ private fun Menu(activity: Activity, onOpenApps: () -> Unit) {
                 Text(stringResource(R.string.safe_mode_restore))
             }
         }
-        OutlinedButton(onClick = { start(activity, Intent(Settings.ACTION_HOME_SETTINGS)) }, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { chooseHome(activity) }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.safe_mode_choose_home))
         }
         OutlinedButton(onClick = { shareCrash(activity) }, modifier = Modifier.fillMaxWidth()) {
@@ -218,6 +218,15 @@ private fun shareCrash(activity: Activity) {
         .putExtra(Intent.EXTRA_SUBJECT, activity.getString(R.string.safe_mode_crash_subject))
         .putExtra(Intent.EXTRA_TEXT, details)
     start(activity, Intent.createChooser(send, activity.getString(R.string.safe_mode_share_crash)))
+}
+
+/** The system's default home app setting, or the Settings app if a device doesn't have it. */
+private fun chooseHome(activity: Activity) {
+    // Tried rather than resolved first: package visibility can hide the Settings app.
+    runCatching { activity.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }.onFailure {
+        Log.w(TAG, "no home settings page", it)
+        start(activity, Intent(Settings.ACTION_SETTINGS))
+    }
 }
 
 private fun start(activity: Activity, intent: Intent) {

@@ -75,6 +75,12 @@ object CrashGuard {
      * count, and lasting [CrashWindow.HEALTHY_AFTER_MS] leaves safe mode for good.
      */
     fun startHome(context: Context): Boolean {
+        // Already started normally in this process: a recreated activity (locale, font or
+        // theme change, none of which the manifest handles) stays normal. Re-deciding could
+        // flip a running home into safe mode within 30 s of "Try again", with its view model
+        // still alive. (A safe-mode process can't become normal again: the history only
+        // clears after a normal start, and "Try again" starts a new process.)
+        if (homeStartedAt != null) return false
         val prefs = try {
             prefs(context)
         } catch (t: Throwable) {

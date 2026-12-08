@@ -39,6 +39,23 @@ class SafeModeScreenTest {
     }
 
     @Test
+    fun `a second reset keeps the full layout in the backup`() {
+        val prefs = rule.activity.getSharedPreferences(SafeModeLayout.PREFS, Context.MODE_PRIVATE)
+        val original = "$homeLine\n$dockLine"
+        prefs.edit().putString(SafeModeLayout.KEY_LAYOUT, original).commit()
+        rule.setContent { SafeModeScreen(rule.activity) }
+
+        rule.onNodeWithText("Reset home pages").performScrollTo().performClick()
+        rule.onNodeWithText("Reset").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Reset home layout").performScrollTo().performClick()
+        rule.onNodeWithText("Reset").performClick()
+        rule.waitForIdle()
+        assertEquals("", prefs.getString(SafeModeLayout.KEY_LAYOUT, null))
+        assertEquals(original, prefs.getString(SafeModeLayout.KEY_BACKUP, null))
+    }
+
+    @Test
     fun `reset home layout clears everything`() {
         val prefs = rule.activity.getSharedPreferences(SafeModeLayout.PREFS, Context.MODE_PRIVATE)
         prefs.edit().putString(SafeModeLayout.KEY_LAYOUT, "$homeLine\n$dockLine").commit()

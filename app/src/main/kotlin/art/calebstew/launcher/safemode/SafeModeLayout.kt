@@ -56,8 +56,24 @@ object SafeModeLayout {
     private fun replace(context: Context, change: (String) -> String): Boolean = runCatching {
         val prefs = prefs(context)
         val current = prefs.getString(KEY_LAYOUT, null).orEmpty()
-        prefs.edit(commit = true) { putString(KEY_BACKUP, current).putString(KEY_LAYOUT, change(current)) }
+        val backup = prefs.getString(KEY_BACKUP, null)
+        prefs.edit(commit = true) {
+            if (!keepsBackup(current, backup)) putString(KEY_BACKUP, current)
+            putString(KEY_LAYOUT, change(current))
+        }
     }.isSuccess
+
+    /**
+     * Whether a reset of [current] keeps the existing [backup] rather than replacing it:
+     * when the backup already has every line of the current layout. That is the case for a
+     * second reset in a row ("Reset home pages", then "Reset home layout"), which must not
+     * replace the full layout in the backup with the dock-only one.
+     */
+    fun keepsBackup(current: String, backup: String?): Boolean {
+        if (backup == null) return false
+        val saved = backup.lineSequence().filter { it.isNotBlank() }.toHashSet()
+        return current.lineSequence().filter { it.isNotBlank() }.all { it in saved }
+    }
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

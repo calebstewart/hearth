@@ -39,6 +39,8 @@ class MainActivity : ComponentActivity() {
 
     /** The system's "Allow Hearth to create widgets and access their data?" dialog. */
     private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        // A result restored into a safe-mode start must not load the view model.
+        if (safeMode) return@registerForActivityResult
         val pending = vm.widgets.pending ?: return@registerForActivityResult
         if (result.resultCode == RESULT_OK) afterBind(pending) else vm.cancelAddWidget(pending)
     }
