@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds install alongside the release build (".debug" suffix); make them obvious. -->
+<resources>
+    <string name="app_name">Hearth Dev</string>
+</resources>
