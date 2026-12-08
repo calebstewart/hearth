@@ -52,7 +52,24 @@
     <!-- App drawer -->
     <!-- Accessibility pane title announced when the app drawer opens. -->
     <string name="drawer_pane_title">Apps</string>
-    <string name="search_apps">Search apps</string>
+    <!-- The search pill on home and the drawer's search field (hint and accessibility label). -->
+    <string name="search_hint">Search your phone and more</string>
+    <!-- Search pill button: voice search (in the Google app when installed). -->
+    <string name="voice_search">Voice search</string>
+    <string name="voice_search_failed">Couldn\'t start voice search</string>
+    <!-- Search pill button: opens Google Lens (search with the camera). -->
+    <string name="google_lens">Search with Google Lens</string>
+    <string name="google_lens_failed">Couldn\'t open Google Lens</string>
+    <string name="clear_search">Clear search</string>
+    <!-- Calculator search result: the value of the typed expression, e.g. "= 42". -->
+    <string name="calculator_result">= %1$s</string>
+    <!-- Accessibility action on the calculator result row. -->
+    <string name="copy_result">Copy result</string>
+    <!-- Clipboard label for a copied calculator result (some keyboards show it). -->
+    <string name="calculator_clip_label">Calculator result</string>
+    <!-- Shown after copying a calculator result, on Android versions without their own
+         clipboard confirmation (before 13). -->
+    <string name="result_copied">Copied</string>
     <!-- Search results row that opens the Google app's search for the typed text. -->
     <string name="search_web">Search “%1$s” on Google</string>
     <!-- Button on a web suggestion row that copies it into the search field. -->
@@ -134,6 +151,27 @@
          exactly once), %2$s the formatted start time. -->
     <string name="event_at">%1$s at %2$s</string>
     <string name="event_no_title">(No title)</string>
+    <!-- A running timer, next to a timer icon: "4:32 left". %1$s is the time left
+         (glance_countdown_*). -->
+    <string name="glance_timer">%1$s left</string>
+    <!-- Screen readers: "Timer, 4:32 left". %1$s is the time left. -->
+    <string name="glance_timer_description">Timer, %1$s left</string>
+    <!-- Time left on a timer: minutes and seconds, "4:32". -->
+    <string name="glance_countdown_ms">%1$d:%2$02d</string>
+    <!-- Time left on a timer: hours, minutes and seconds, "1:02:03". -->
+    <string name="glance_countdown_hms">%1$d:%2$02d:%3$02d</string>
+    <string name="open_timer">Open timer</string>
+    <!-- Now playing, next to a music note: "Song title · Artist". %1$s is the title, %2$s the
+         artist. Without an artist only the title is shown. -->
+    <string name="glance_now_playing">%1$s · %2$s</string>
+    <!-- Screen readers: "Now playing: Song title · Artist". -->
+    <string name="glance_now_playing_description">Now playing: %1$s</string>
+    <string name="open_media_app">Open media app</string>
+    <!-- Screen readers, the alarm chip: "Alarm at 7:00 AM". %1$s is the formatted time. -->
+    <string name="glance_alarm_description">Alarm at %1$s</string>
+    <string name="open_alarm">Open alarm</string>
+    <string name="glance_dnd_description">Do Not Disturb is on</string>
+    <string name="open_dnd_settings">Open Do Not Disturb settings</string>
     <!-- Weather content description: condition, temperature. -->
     <string name="weather_description">%1$s, %2$s</string>
     <string name="temperature_celsius">%1$d°C</string>
@@ -207,4 +245,25 @@
     <string name="weather_search_failed">Couldn\'t search. Check your connection and try again.</string>
     <string name="weather_search_no_results">No places found.</string>
     <string name="weather_turn_off">Turn off weather</string>
+
+    <!-- Safe mode: shown instead of home after repeated start-up crashes -->
+    <string name="safe_mode_title">Hearth safe mode</string>
+    <string name="safe_mode_explanation">Hearth crashed several times while starting, so it opened in safe mode. Your home screen isn\'t loaded here. You can open apps, try again, reset the home layout (it\'s backed up first), or switch to another home app.</string>
+    <string name="safe_mode_open_apps">Apps</string>
+    <string name="safe_mode_try_again">Try again</string>
+    <string name="safe_mode_reset_pages">Reset home pages</string>
+    <string name="safe_mode_reset_pages_confirm">Remove everything from the home pages, keeping the dock? The current layout is backed up, and “Restore previous layout” brings it back.</string>
+    <string name="safe_mode_reset_all">Reset home layout</string>
+    <string name="safe_mode_reset_all_confirm">Remove everything from the home pages and the dock? The current layout is backed up, and “Restore previous layout” brings it back.</string>
+    <string name="safe_mode_reset">Reset</string>
+    <string name="safe_mode_reset_done">Layout reset. Tap Try again to start home.</string>
+    <string name="safe_mode_restore">Restore previous layout</string>
+    <string name="safe_mode_restored">Previous layout restored</string>
+    <string name="safe_mode_choose_home">Choose another home app</string>
+    <string name="safe_mode_share_crash">Share crash details</string>
+    <string name="safe_mode_crash_subject">Hearth crash details</string>
+    <string name="safe_mode_no_crash">No crash details saved</string>
+    <string name="safe_mode_failed">Something went wrong</string>
+    <!-- An app of another profile (work or private space) in safe mode's app list. -->
+    <string name="safe_mode_app_other_profile">%1$s (work or private)</string>
 </resources>

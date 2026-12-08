@@ -39,9 +39,17 @@
         <intent>
             <action android:name="android.intent.action.WEB_SEARCH" />
         </intent>
+        <!-- The search pill's mic (voice search) and Lens buttons, shown only if these resolve
+             (SystemActions.searchEntryPoints). Lens is the Google app's google://lens link, or
+             the standalone Lens app. -->
+        <intent>
+            <action android:name="android.speech.action.WEB_SEARCH" />
+        </intent>
+        <package android:name="com.google.ar.lens" />
     </queries>
 
     <application
+        android:name=".HearthApplication"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"

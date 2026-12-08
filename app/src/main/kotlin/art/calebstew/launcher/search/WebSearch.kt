@@ -72,10 +72,18 @@ sealed interface SubmitAction<out T> {
  * apps decides, and it's a clear match only if it has exactly one. So "chr" opens Chrome if
  * nothing else starts with "chr", "maps" opens Maps even with "Maps.me" installed (or Google
  * Maps, if that's the only one), but "c" or "weather tomorrow" searches the web. Matches in
- * the middle of a word never count. Two apps with the same label (personal and work Chrome,
- * say) aren't a clear match either. [results] are the drawer's app results.
+ * the middle of a word never count. Two different apps with the same label aren't a clear
+ * match either. [results] are the drawer's app results.
+ *
+ * When the best tier has several apps, [breakTie] may still pick one of them (see
+ * [personalCopyOfSameApp]: the personal copy of an app that is also in the work profile).
  */
-fun <T> submitAction(results: List<T>, query: String, label: (T) -> String): SubmitAction<T> {
+fun <T> submitAction(
+    results: List<T>,
+    query: String,
+    label: (T) -> String,
+    breakTie: (List<T>) -> T? = { null },
+): SubmitAction<T> {
     val q = normalizeForSearch(query.trim())
     if (q.isEmpty()) return SubmitAction.None
     val labels = results.map { it to normalizeForSearch(label(it).trim()) }
@@ -85,7 +93,18 @@ fun <T> submitAction(results: List<T>, query: String, label: (T) -> String): Sub
         { l -> l.split(*WORD_SEPARATORS).any { it.startsWith(q) } },
     )
     val best = tiers.map { matches -> labels.filter { matches(it.second) } }.firstOrNull { it.isNotEmpty() }
-    return best?.singleOrNull()?.let { SubmitAction.LaunchApp(it.first) } ?: SubmitAction.SearchWeb
+    val winner = best?.let { tier -> tier.singleOrNull()?.first ?: breakTie(tier.map { it.first }) }
+    return winner?.let { SubmitAction.LaunchApp(it) } ?: SubmitAction.SearchWeb
+}
+
+/**
+ * Of apps tied for the search key, the personal copy, but only when the tie is exactly one
+ * app (the same [identity], e.g. its activity) in several profiles: personal and work Chrome
+ * open the personal Chrome. Any other tie, or no single personal copy, gives null.
+ */
+fun <T> personalCopyOfSameApp(tied: List<T>, identity: (T) -> Any, isPersonal: (T) -> Boolean): T? {
+    if (tied.size < 2 || tied.distinctBy(identity).size != 1) return null
+    return tied.singleOrNull(isPersonal)
 }
 
 /** Where a word starts in an app label, for word-prefix matches ("maps" in "Google Maps"). */
