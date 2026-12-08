@@ -256,8 +256,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         if (item is WorkspaceItem.Widget && to.container != Container.Home) return null
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
-            // Like pinToDock: an app dragged from the drawer that is already in the dock
-            // (checked under the layout's lock) isn't pinned again.
+            // Like pinToDock: an app already in the dock isn't pinned there again, whether
+            // dragged from the drawer or as its home copy (unless swapped with the dock's own
+            // copy). Checked under the layout's lock.
             if (prefs.wouldDuplicateInDock(item, from, to, ws)) return@updateWorkspace null
             ws.drop(item, from, to, grid.value)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
         }
