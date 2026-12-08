@@ -151,6 +151,15 @@ private fun SettingsScreen(
                     }
                 }
             }
+            item(key = "add-new-apps") {
+                val addNewApps by settings.addNewApps.collectAsStateWithLifecycle()
+                SwitchItem(
+                    title = stringResource(R.string.settings_add_new_apps),
+                    summary = stringResource(R.string.settings_add_new_apps_summary),
+                    checked = addNewApps,
+                    onChange = settings::setAddNewApps,
+                )
+            }
             item(key = "swipe-down") {
                 SwitchItem(
                     title = stringResource(R.string.settings_swipe_down),

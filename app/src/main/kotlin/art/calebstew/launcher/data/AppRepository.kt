@@ -50,7 +50,12 @@ data class AppEntry(
  * reload's apps with another's profile states (e.g. an empty Work tab for a frame after
  * pausing, or a private section before its apps arrive).
  */
-data class AppsState(val apps: List<AppEntry> = emptyList(), val profiles: List<ProfileInfo> = emptyList()) {
+data class AppsState(
+    val apps: List<AppEntry> = emptyList(),
+    val profiles: List<ProfileInfo> = emptyList(),
+    /** Wall-clock time just before this was listed (0 before the first listing). */
+    val listedAt: Long = 0L,
+) {
     val work: WorkProfileState
         get() = workProfileState(profiles.filter { it.kind == ProfileKind.Work }.map { it.paused })
 
@@ -125,8 +130,9 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
 
     fun reload() {
         scope.launch(reloadDispatcher) {
+            val now = System.currentTimeMillis()
             val profiles = queryProfiles()
-            _state.value = AppsState(query(profiles), profiles)
+            _state.value = AppsState(query(profiles), profiles, now)
         }
     }
 
@@ -137,8 +143,9 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
      */
     fun refreshProfiles() {
         scope.launch(reloadDispatcher) {
+            val now = System.currentTimeMillis()
             val profiles = queryProfiles()
-            if (profiles != _state.value.profiles) _state.value = AppsState(query(profiles), profiles)
+            if (profiles != _state.value.profiles) _state.value = AppsState(query(profiles), profiles, now)
         }
     }
 
@@ -168,6 +175,15 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
     fun isInstalled(packageName: String, user: UserHandle): Boolean = runCatching {
         launcherApps.getApplicationInfo(packageName, 0, user) != null
     }.getOrElse { it !is PackageManager.NameNotFoundException }
+
+    /**
+     * When [app]'s package was first installed in its profile, or null if that can't be read
+     * (uninstalled meanwhile, its profile went away, ...). A binder call: not on the main thread.
+     */
+    fun firstInstallTime(app: AppEntry): Long? = runCatching { app.info.firstInstallTime }
+        .onFailure { Log.w(TAG, "Can't read the install time of ${app.packageName}", it) }
+        .getOrNull()
+        ?.takeIf { it > 0 }
 
     fun userSerial(user: UserHandle): Long = userManager.getSerialNumberForUser(user)
 
