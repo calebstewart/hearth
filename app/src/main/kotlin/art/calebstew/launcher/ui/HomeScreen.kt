@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
@@ -82,7 +81,7 @@ sealed interface HomeEvent {
 @Composable
 fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
     val drawer = rememberDrawerState()
-    val gridState = rememberLazyGridState()
+    val drawerContent = rememberDrawerContentState()
     val haptics = LocalHapticFeedback.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -158,7 +157,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                     .fillMaxSize()
                     .launcherGestures(
                         drawer = drawer,
-                        isListAtTop = { !gridState.canScrollBackward },
+                        isListAtTop = { drawerContent.isAtTop },
                         isIconHeld = { drag.iconHeld || drag.session != null },
                         shadeTriggerPx = shadeTrigger,
                         onDrawerDragStart = {
@@ -189,7 +188,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                 AppDrawer(
                     vm = vm,
                     drawer = drawer,
-                    gridState = gridState,
+                    content = drawerContent,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {

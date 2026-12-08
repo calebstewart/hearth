@@ -13,6 +13,12 @@ import art.calebstew.launcher.data.IconCache
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
+import art.calebstew.launcher.data.ProfileKind
+import art.calebstew.launcher.data.WorkProfileState
+import art.calebstew.launcher.data.workProfileState
+import art.calebstew.launcher.notifications.NotificationDot
+import art.calebstew.launcher.notifications.NotificationDotsService
+import art.calebstew.launcher.notifications.PackageUser
 import art.calebstew.launcher.predict.Predictor
 import art.calebstew.launcher.predict.UsageHistory
 import art.calebstew.launcher.system.SystemActions
@@ -38,6 +44,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     val apps: StateFlow<List<AppEntry>> = repo.apps
 
+    /** Notification dots per package and profile (empty without notification access). */
+    val notificationDots: StateFlow<Map<PackageUser, NotificationDot>> = NotificationDotsService.dots
+
     /** Home grid and dock size; the drawer uses the same column count. */
     val grid: StateFlow<GridSize> = settings.grid
         .map { it.size }
@@ -49,11 +58,18 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private val _hasUsageAccess = MutableStateFlow(history.hasUsageAccess())
     val hasUsageAccess: StateFlow<Boolean> = _hasUsageAccess.asStateFlow()
 
-    /** Ranked suggestions as app entries (main-profile entry preferred per package). */
+    /** Whether there is a work profile, and whether it is paused. Drives the drawer's tabs. */
+    val workProfile: StateFlow<WorkProfileState> = repo.profiles
+        .map { profiles -> workProfileState(profiles.filter { it.kind == ProfileKind.Work }.map { it.paused }) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, WorkProfileState.Absent)
+
+    /**
+     * Ranked suggestions as app entries. Main profile only: usage history can't see what
+     * happens inside the work profile, so work apps would be ranked on launcher taps alone.
+     */
     val suggestions: StateFlow<List<AppEntry>> =
         combine(repo.apps, ranking, settings.blockedSuggestions) { apps, ranked, blocked ->
-            val byPackage = apps.groupBy { it.packageName }
-                .mapValues { (_, entries) -> entries.firstOrNull { it.isMainProfile } ?: entries.first() }
+            val byPackage = apps.filter { it.isMainProfile }.associateBy { it.packageName }
             ranked.asSequence().filterNot { it in blocked }.mapNotNull(byPackage::get).toList()
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -141,6 +157,16 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     /** The drawer is starting to open: make sure its suggestion row is current. */
     fun onDrawerOpening() = refreshSuggestions(force = false)
 
+    /**
+     * Pause or unpause every work profile. Returns false if the system refused, which
+     * happens when Hearth isn't the default home app.
+     */
+    fun setWorkPaused(paused: Boolean): Boolean =
+        repo.profiles.value
+            .filter { it.kind == ProfileKind.Work }
+            .map { repo.setPaused(it.user, paused) }
+            .all { it }
+
     /** Hide [app] from suggestions; it disappears from the dock and drawer immediately. */
     fun dontSuggest(app: AppEntry) {
         settings.blockSuggestion(app.packageName)
@@ -152,7 +178,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         if (!force && now - lastRefresh < REFRESH_THROTTLE_MS) return
         lastRefresh = now
         viewModelScope.launch(Dispatchers.Default) {
-            val candidates = repo.apps.value.mapTo(HashSet()) { it.packageName }
+            val candidates = repo.apps.value.filter { it.isMainProfile }.mapTo(HashSet()) { it.packageName }
             if (candidates.isEmpty()) return@launch
             val nowMillis = System.currentTimeMillis()
             val events = history.events(nowMillis - HISTORY_WINDOW_MS, nowMillis)
