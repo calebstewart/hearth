@@ -179,6 +179,11 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                         },
                 )
 
+                // While the drawer shows at all (open, animating, or following a finger), home
+                // takes no touches: this layer is hit wherever the drawer isn't, so nothing
+                // beneath it is. The root handler above still sees every event.
+                if (drawerShowing) Box(Modifier.fillMaxSize().blockTouches())
+
                 // Always composed (just parked off-screen) so the first swipe doesn't wait for
                 // the app grid to build. With the drawer at the bottom, nothing on screen is hit.
                 AppDrawer(
@@ -197,6 +202,20 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                 DragOverlay(drag)
             }
         }
+    }
+}
+
+/**
+ * A hit target over its whole bounds that handles nothing. In Compose, once a layout's
+ * pointer input is hit, the siblings drawn beneath it aren't hit-tested at all, so this is
+ * enough to shield them; ancestors (the root [launcherGestures]) still get every event.
+ *
+ * It doesn't consume: with nothing beneath hit, there's no one to hide events from. (The
+ * root handler reads the Initial pass, before this layer, so it couldn't be starved anyway.)
+ */
+private fun Modifier.blockTouches(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent()
     }
 }
 
@@ -223,17 +242,18 @@ private fun HomeContent(
 ) {
     val drag = LocalDragController.current
     var menuOpen by remember { mutableStateOf(false) }
+    val openMenu = {
+        onLongPressBackground()
+        menuOpen = true
+    }
 
     Box(
         modifier.pointerInput(Unit) {
-            detectTapGestures(onLongPress = {
-                onLongPressBackground()
-                menuOpen = true
-            })
+            detectTapGestures(onLongPress = { openMenu() })
         },
     ) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            TopArea(Modifier.fillMaxWidth())
+            TopArea(onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
 
             HomePager(
                 vm,
@@ -388,11 +408,12 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
 }
 
 /**
- * Top of the home screen: At a Glance normally. While an already-placed app is being
+ * Top of the home screen: At a Glance normally; long-pressing its text opens the home menu
+ * ([onLongPress]), like the background. While an already-placed app is being
  * dragged, the date fades out and a Remove target takes its place, as on Pixel.
  */
 @Composable
-private fun TopArea(modifier: Modifier = Modifier) {
+private fun TopArea(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     val drag = LocalDragController.current
     val haptics = LocalHapticFeedback.current
     val removing by remember(drag) { derivedStateOf { drag.session?.source is DragSource.Placed } }
@@ -405,7 +426,8 @@ private fun TopArea(modifier: Modifier = Modifier) {
 
     Box(modifier) {
         AtAGlance(
-            Modifier
+            onLongPress = onLongPress,
+            modifier = Modifier
                 .padding(horizontal = 24.dp, vertical = 24.dp)
                 .graphicsLayer { alpha = 1f - removeAlpha },
         )
