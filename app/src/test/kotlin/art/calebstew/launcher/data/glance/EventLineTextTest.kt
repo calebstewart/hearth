@@ -45,7 +45,7 @@ class EventLineTextTest {
                 val (kind, name, body) = match.destructured
                 val texts = if (kind == "plurals") items.findAll(body).map { it.groupValues[1] }.toList() else listOf(body)
                 for (text in texts) {
-                    assertEquals("${file.parentFile.name}/$name: \"$text\"", 1, Regex("""%1\$s""").findAll(text).count())
+                    assertEquals("${file.parentFile?.name}/$name: \"$text\"", 1, text.split("%1\$s").size - 1)
                     checked++
                 }
             }
