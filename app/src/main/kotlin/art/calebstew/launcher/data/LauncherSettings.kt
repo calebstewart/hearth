@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.reflect.KClass
 
 /** Home grid presets offered in settings (columns x rows); the dock has one slot per column. */
 enum class GridPreset(val columns: Int, val rows: Int) {
@@ -152,6 +153,24 @@ class LauncherSettings(context: Context) {
 
         /** Keys that describe this device rather than the user's settings: not exported or imported. */
         val DEVICE_KEYS: Set<String> get() = setOf(KEY_CONTACTS_ASKED)
+
+        /**
+         * The user's settings, with the type each is stored as: what an exported file holds,
+         * and all an import may write (a value of another type would throw when read).
+         */
+        val USER_KEYS: Map<String, KClass<*>>
+            get() = mapOf(
+                KEY_GRID to String::class,
+                KEY_DOCK_SUGGESTIONS to Boolean::class,
+                KEY_DRAWER_SUGGESTIONS to Boolean::class,
+                KEY_SWIPE_DOWN to Boolean::class,
+                KEY_BLOCKED to Set::class,
+                KEY_THEMED_ICONS to Boolean::class,
+                KEY_ICON_SHAPE to String::class,
+                KEY_ALLOW_ROTATION to Boolean::class,
+                KEY_WEB_SUGGESTIONS to Boolean::class,
+                KEY_CONTACTS_SEARCH to Boolean::class,
+            )
         private const val KEY_GRID = "grid"
         private const val KEY_DOCK_SUGGESTIONS = "dock_suggestions"
         private const val KEY_DRAWER_SUGGESTIONS = "drawer_suggestions"

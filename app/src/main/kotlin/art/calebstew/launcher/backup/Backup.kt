@@ -13,6 +13,7 @@ import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.data.WorkspaceFormat
 import art.calebstew.launcher.data.glance.GlanceSettings
 import java.util.UUID
+import kotlin.reflect.KClass
 
 /**
  * Android Backup (Auto Backup, and device-to-device transfer): what is backed up is set in
@@ -47,17 +48,19 @@ object Backup {
         GlanceSettings.forgetDeviceState(context)
     }
 
-    /** Settings files that go in an exported file, with their keys that don't ([LauncherSettings.DEVICE_KEYS], ...). */
-    private val exportedPrefs: Map<String, Set<String>>
-        get() = mapOf(LauncherSettings.PREFS to LauncherSettings.DEVICE_KEYS, GlanceSettings.PREFS to GlanceSettings.DEVICE_KEYS)
+    /**
+     * Settings files that go in an exported file, with the keys that do and the type each is
+     * stored as ([LauncherSettings.USER_KEYS], ...). Nothing else is read from a file.
+     */
+    private val exportedPrefs: Map<String, Map<String, KClass<*>>>
+        get() = mapOf(LauncherSettings.PREFS to LauncherSettings.USER_KEYS, GlanceSettings.PREFS to GlanceSettings.USER_KEYS)
 
     /** The home layout and settings, as a file for Settings > *Export* ([LayoutFile]). */
     fun export(context: Context): String {
         val (layout, mainUser) = LauncherPrefs.get(context).exportLayout()
-        val prefs = exportedPrefs.mapValues { (file, deviceKeys) ->
+        val prefs = exportedPrefs.mapValues { (file, keys) ->
             context.getSharedPreferences(file, Context.MODE_PRIVATE).all
-                .filterKeys { it !in deviceKeys }
-                .mapNotNull { (key, value) -> value?.let { key to it } }
+                .mapNotNull { (key, value) -> value?.takeIf { keys[key]?.isInstance(it) == true }?.let { key to it } }
                 .toMap()
         }
         return LayoutFile.encode(LayoutFile.Contents(layout, mainUser, prefs))
@@ -73,13 +76,20 @@ object Backup {
         val contents = LayoutFile.decode(text) ?: return false
         val layout = runCatching { WorkspaceFormat.decode(contents.layout, WorkspaceFormat.CURRENT) }.getOrNull() ?: return false
         LauncherPrefs.get(context).replaceWithForeign(layout, contents.mainUser)
-        exportedPrefs.forEach { (file, deviceKeys) ->
+        exportedPrefs.forEach { (file, keys) ->
             val values = contents.prefs[file] ?: return@forEach
             val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
             prefs.edit {
-                // Key by key rather than clear(), so listeners hear about each change.
-                prefs.all.keys.filter { it !in deviceKeys && it !in values }.forEach(::remove)
-                values.filterKeys { it !in deviceKeys }.forEach { (key, value) -> put(key, value) }
+                // Key by key rather than clear(), so listeners hear about each change. Only
+                // known keys, each only with a value of its type: settings read with another
+                // type would throw, on every start of home.
+                keys.forEach { (key, type) ->
+                    val value = values[key]
+                    when {
+                        value == null -> remove(key)
+                        type.isInstance(value) -> put(key, value)
+                    }
+                }
                 // A weather reading is for the old location.
                 if (file == GlanceSettings.PREFS) GlanceSettings.CACHE_KEYS.forEach(::remove)
             }

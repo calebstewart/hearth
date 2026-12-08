@@ -2,6 +2,7 @@ package art.calebstew.launcher.data
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import android.os.Process
 import android.os.UserHandle
@@ -72,15 +73,15 @@ class LauncherPrefs private constructor(context: Context) {
         updateWorkspace { ws -> ws.removeDeep(folders) { it is WorkspaceItem.Resolved && !isInstalled(it.packageName, it.user) } }
     }
 
+    /** The profile with stored serial number [serial], or null if there is none. */
+    fun userFor(serial: Long): UserHandle? = runCatching { userManager.getUserForSerialNumber(serial) }.getOrNull()
+
     /**
      * Resolve entries whose profile is available again, and drop those of profiles that were
      * removed. Call once the profiles are known (the app list has loaded) and whenever they
      * change. [visible] are the profiles the launcher lists; with the profiles [UserManager]
      * reports they make up the profiles that exist. A profile missing from both is gone.
      */
-    /** The profile with stored serial number [serial], or null if there is none. */
-    fun userFor(serial: Long): UserHandle? = runCatching { userManager.getUserForSerialNumber(serial) }.getOrNull()
-
     fun reconcileProfiles(visible: Collection<UserHandle>) {
         val live = (runCatching { userManager.userProfiles }.getOrDefault(emptyList()) + visible).toSet()
         val serials = live.mapTo(HashSet(), userManager::getSerialNumberForUser).apply { remove(-1L) }
@@ -137,9 +138,14 @@ class LauncherPrefs private constructor(context: Context) {
     }
 
     // Must not touch _workspace: also called from its initializer (migration).
-    private fun persist(ws: Workspace<WorkspaceItem>) {
+    // [also] goes in the same edit: a migration's or a take-in's other changes, so a process
+    // killed in between never leaves the new layout with the old bookkeeping.
+    private fun persist(ws: Workspace<WorkspaceItem>, also: SharedPreferences.Editor.() -> Unit = {}) {
         val text = WorkspaceFormat.encode(ws.mapKeysNotNull(::toStored), unplaced)
-        prefs.edit { putString(workspaceKey(WorkspaceFormat.CURRENT), text) }
+        prefs.edit {
+            putString(workspaceKey(WorkspaceFormat.CURRENT), text)
+            also()
+        }
     }
 
     /**
@@ -150,14 +156,10 @@ class LauncherPrefs private constructor(context: Context) {
      */
     private fun loadWorkspace(): Workspace<WorkspaceItem> {
         val foreign = isForeign()
+        if (foreign) Log.i(TAG, "taking in a layout from another install")
         val ws = loadStored(foreign)
-        if (foreign) {
-            Log.i(TAG, "taking in a layout from another install")
-            // Safe mode's copy of an earlier layout is the other install's too: its widget
-            // ids would be another widget's here, so it can't be put back.
-            prefs.edit { remove(SafeModeLayout.KEY_BACKUP) }
-        }
-        claim()
+        // Usually done already, with the re-saved layout; not when there was none to load.
+        prefs.edit { claim(foreign) }
         return ws
     }
 
@@ -167,8 +169,14 @@ class LauncherPrefs private constructor(context: Context) {
             val layout = WorkspaceFormat.decode(saved, version).let { if (foreign) adopt(it) else it }
             unplaced = layout.unplaced
             val ws = layout.workspace.mapKeysNotNull(::fromStored).collapseFolders(folders).removeEmptyPages()
-            if (version != WorkspaceFormat.CURRENT || foreign) persist(ws)
-            if (version != WorkspaceFormat.CURRENT) prefs.edit { remove(workspaceKey(version)) }
+            // The taken-in layout and the claim go in one edit: taking in a layout that was
+            // already taken in would map its serials a second time.
+            if (version != WorkspaceFormat.CURRENT || foreign) {
+                persist(ws) {
+                    if (version != WorkspaceFormat.CURRENT) remove(workspaceKey(version))
+                    claim(foreign)
+                }
+            }
             return ws
         }
         return migrateLegacyDock(foreign)
@@ -186,8 +194,10 @@ class LauncherPrefs private constructor(context: Context) {
             .mapIndexed { i, item -> PlacedItem(item, ItemPos(Container.Dock, i)) }
             .toList()
         val ws = Workspace(items)
-        persist(ws)
-        prefs.edit { remove(KEY_LEGACY_DOCK) }
+        persist(ws) {
+            remove(KEY_LEGACY_DOCK)
+            claim(foreign)
+        }
         return ws
     }
 
@@ -209,12 +219,17 @@ class LauncherPrefs private constructor(context: Context) {
         return origin != InstallId.get(appContext)
     }
 
-    /** Record the stored layout as this install's, with this install's main profile serial. */
-    private fun claim() {
+    /**
+     * Record the stored layout as this install's, with this install's main profile serial.
+     * If it was [foreign], safe mode's copy of an earlier layout goes too: it is the other
+     * install's, and its widget ids would be another widget's here, so it can't be put back.
+     */
+    private fun SharedPreferences.Editor.claim(foreign: Boolean) {
+        if (foreign) remove(SafeModeLayout.KEY_BACKUP)
         val install = InstallId.get(appContext)
         val serial = mainSerial
         if (prefs.getString(KEY_ORIGIN, null) == install && storedMainSerial() == serial) return
-        prefs.edit { putString(KEY_ORIGIN, install).putLong(KEY_MAIN_SERIAL, serial) }
+        putString(KEY_ORIGIN, install).putLong(KEY_MAIN_SERIAL, serial)
     }
 
     /**
@@ -225,8 +240,19 @@ class LauncherPrefs private constructor(context: Context) {
     private fun adopt(layout: StoredLayout, from: Long? = storedMainSerial()): StoredLayout =
         runCatching { LayoutRestore.adopt(layout, from, mainSerial) }.getOrElse { e ->
             Log.w(TAG, "taking in the layout failed; leaving its widgets out", e)
-            StoredLayout(Workspace(layout.workspace.items.filterNot { it.key is StoredItem.Widget }))
+            StoredLayout(
+                Workspace(layout.workspace.items.filterNot { hasWidgetId(it.key) }),
+                layout.unplaced.filter { WorkspaceFormat.widgetIdIn(it) == null },
+            )
         }
+
+    /** Whether [item] (or an item in it) claims a widget id: a widget, or an unreadable widget line. */
+    private fun hasWidgetId(item: StoredItem): Boolean = when (item) {
+        is StoredItem.Widget -> true
+        is StoredItem.Opaque -> WorkspaceFormat.widgetIdIn(item.line) != null
+        is StoredItem.Folder -> item.children.any(::hasWidgetId)
+        else -> false
+    }
 
     /**
      * Replace the layout with [layout], written by another install (or an earlier one)
