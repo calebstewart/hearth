@@ -363,8 +363,11 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
 
         items.forEach { (tile, pos) ->
             key(pos, tile.itemKey) {
+                // A placeholder for a multi-cell item is centred in its block (within the grid).
+                val spanX = (tile as? Tile.Unavailable)?.spanX?.coerceIn(1, maxOf(1, grid.homeColumns - pos.x)) ?: 1
+                val spanY = (tile as? Tile.Unavailable)?.spanY?.coerceIn(1, maxOf(1, grid.homeRows - pos.y)) ?: 1
                 Box(
-                    Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH),
+                    Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW * spanX, cellH * spanY),
                     contentAlignment = Alignment.Center,
                 ) {
                     val remove = listOf(IconMenuAction("Remove") { vm.remove(pos) })
@@ -384,6 +387,7 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                             hidden = drag.isDragSource(pos),
                             menuActions = remove,
                         )
+                        is Tile.Unavailable -> UnavailableIcon(tile = tile, vm = vm, menuActions = remove)
                     }
                 }
             }
@@ -422,6 +426,15 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
                 vm = vm,
                 showLabel = false,
                 hidden = hidden,
+                menuActions = listOf(IconMenuAction("Remove from dock") { vm.remove(slot.pos) }),
+            )
+            return
+        }
+        is Tile.Unavailable -> {
+            UnavailableIcon(
+                tile = tile,
+                vm = vm,
+                showLabel = false,
                 menuActions = listOf(IconMenuAction("Remove from dock") { vm.remove(slot.pos) }),
             )
             return

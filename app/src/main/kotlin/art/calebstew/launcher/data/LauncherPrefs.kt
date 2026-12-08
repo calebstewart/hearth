@@ -14,10 +14,19 @@ import kotlinx.coroutines.flow.asStateFlow
  *
  * One instance per process ([get]): the home screen and the pin-shortcut confirmation
  * activity both change the layout, and must see each other's changes.
+ *
+ * Nothing stored is lost just because it can't be read right now: entries of a profile that
+ * doesn't resolve, or of a kind this build doesn't know, stay in the layout as
+ * [WorkspaceItem.Unresolved] (and lines without a usable position are carried along
+ * unchanged). They are only dropped once their profile is known to be gone
+ * ([reconcileProfiles]), or by the user.
  */
 class LauncherPrefs private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
     private val userManager = context.getSystemService(UserManager::class.java)
+
+    /** Stored lines that have no usable position; written back after the layout on save. */
+    @Volatile private var unplaced: List<String> = emptyList()
 
     private val _workspace = MutableStateFlow(loadWorkspace())
     val workspace: StateFlow<Workspace<WorkspaceItem>> = _workspace.asStateFlow()
@@ -35,7 +44,27 @@ class LauncherPrefs private constructor(context: Context) {
 
     /** Forget items (apps and shortcuts) whose package is no longer installed. */
     fun pruneUninstalled(isInstalled: (packageName: String, user: UserHandle) -> Boolean) {
-        updateWorkspace { ws -> ws.removeAll { !isInstalled(it.packageName, it.user) } }
+        updateWorkspace { ws -> ws.removeAll { it is WorkspaceItem.Resolved && !isInstalled(it.packageName, it.user) } }
+    }
+
+    /**
+     * Resolve entries whose profile is available again, and drop those of profiles that were
+     * removed. Call once the profiles are known (the app list has loaded) and whenever they
+     * change. [visible] are the profiles the launcher lists; with the profiles [UserManager]
+     * reports they make up the profiles that exist. A profile missing from both is gone.
+     */
+    fun reconcileProfiles(visible: Collection<UserHandle>) {
+        val live = (runCatching { userManager.userProfiles }.getOrDefault(emptyList()) + visible).toSet()
+        val serials = live.mapTo(HashSet(), userManager::getSerialNumberForUser).apply { remove(-1L) }
+        updateWorkspace { ws ->
+            ws.reconcileProfiles(
+                liveSerials = serials,
+                unresolved = { (it as? WorkspaceItem.Unresolved)?.stored },
+                resolve = ::resolve,
+                // A removed user no longer has a serial number.
+                isRemoved = { it is WorkspaceItem.Resolved && it.user !in live && userManager.getSerialNumberForUser(it.user) == -1L },
+            )
+        }
     }
 
     private fun saveWorkspace(ws: Workspace<WorkspaceItem>) {
@@ -45,7 +74,7 @@ class LauncherPrefs private constructor(context: Context) {
 
     // Must not touch _workspace: also called from its initializer (migration).
     private fun persist(ws: Workspace<WorkspaceItem>) {
-        val text = WorkspaceFormat.encode(ws.mapKeysNotNull(::toStored))
+        val text = WorkspaceFormat.encode(ws.mapKeysNotNull(::toStored), unplaced)
         prefs.edit { putString(workspaceKey(WorkspaceFormat.CURRENT), text) }
     }
 
@@ -56,7 +85,9 @@ class LauncherPrefs private constructor(context: Context) {
     private fun loadWorkspace(): Workspace<WorkspaceItem> {
         for (version in WorkspaceFormat.CURRENT downTo 1) {
             val saved = prefs.getString(workspaceKey(version), null) ?: continue
-            val ws = WorkspaceFormat.decode(saved, version).mapKeysNotNull(::fromStored).removeEmptyPages()
+            val layout = WorkspaceFormat.decode(saved, version)
+            unplaced = layout.unplaced
+            val ws = layout.workspace.mapKeysNotNull(::fromStored).removeEmptyPages()
             if (version != WorkspaceFormat.CURRENT) {
                 persist(ws)
                 prefs.edit { remove(workspaceKey(version)) }
@@ -80,16 +111,18 @@ class LauncherPrefs private constructor(context: Context) {
         return ws
     }
 
-    private fun toStored(item: WorkspaceItem): StoredItem {
-        val serial = userManager.getSerialNumberForUser(item.user)
-        return when (item) {
-            is WorkspaceItem.App -> StoredItem.App(item.key.component.flattenToString(), serial)
-            is WorkspaceItem.Shortcut -> StoredItem.Shortcut(item.key.packageName, item.key.id, serial)
-        }
+    private fun toStored(item: WorkspaceItem): StoredItem = when (item) {
+        is WorkspaceItem.App -> StoredItem.App(item.key.component.flattenToString(), serialOf(item.user))
+        is WorkspaceItem.Shortcut -> StoredItem.Shortcut(item.key.packageName, item.key.id, serialOf(item.user))
+        is WorkspaceItem.Unresolved -> item.stored
     }
 
-    /** Null if the item's profile no longer exists (or the stored component is malformed). */
-    private fun fromStored(item: StoredItem): WorkspaceItem? = when (item) {
+    private fun serialOf(user: UserHandle): Long = userManager.getSerialNumberForUser(user)
+
+    /** Unresolved (kept as stored) if its profile doesn't resolve now, or it can't be read. */
+    private fun fromStored(item: StoredItem): WorkspaceItem = resolve(item) ?: WorkspaceItem.Unresolved(item)
+
+    private fun resolve(item: StoredItem): WorkspaceItem.Resolved? = when (item) {
         is StoredItem.App -> {
             val component = ComponentName.unflattenFromString(item.component)
             val user = userManager.getUserForSerialNumber(item.userSerial)
@@ -98,6 +131,7 @@ class LauncherPrefs private constructor(context: Context) {
         is StoredItem.Shortcut -> userManager.getUserForSerialNumber(item.userSerial)?.let { user ->
             WorkspaceItem.Shortcut(ShortcutKey(item.packageName, item.id, user))
         }
+        is StoredItem.Opaque -> null
     }
 
     companion object {

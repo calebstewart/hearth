@@ -1,0 +1,185 @@
+package art.calebstew.launcher.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Entries that can't be read or resolved (#30): they keep their cells, survive saves, and go
+ * only once their profile is known to be removed.
+ */
+class UnresolvedItemsTest {
+    private val size = GridSize(homeColumns = 4, homeRows = 4, dockSlots = 3)
+    private fun home(x: Int, y: Int, page: Int = 0) = ItemPos(Container.Home, x, y, page)
+    private fun dock(x: Int) = ItemPos(Container.Dock, x)
+
+    private fun opaque(spanX: Int = 1, spanY: Int = 1) = StoredItem.Opaque("""{"kind":"widget"}""", spanX, spanY)
+    private fun app(name: String, user: Long = 0) = StoredItem.App("com.example.$name/.Main", user)
+    private fun <K> Workspace<K>.layout() = items.associate { it.pos to it.key }
+
+    // Occupancy
+
+    @Test
+    fun `a multi-cell item occupies its whole block, on its own page only`() {
+        val widget = PlacedItem<StoredItem>(opaque(spanX = 2, spanY = 2), home(1, 1))
+        val ws = Workspace(listOf(widget))
+        for (cell in listOf(home(1, 1), home(2, 1), home(1, 2), home(2, 2))) assertSame(widget, ws.at(cell))
+        for (cell in listOf(home(0, 1), home(3, 1), home(1, 0), home(1, 3), home(1, 1, page = 1), dock(1))) assertNull(ws.at(cell))
+    }
+
+    @Test
+    fun `spans don't apply in the dock`() {
+        val ws = Workspace(listOf(PlacedItem<StoredItem>(opaque(spanX = 3), dock(0))))
+        assertTrue(ws.at(dock(0)) != null)
+        assertNull(ws.at(dock(1)))
+    }
+
+    @Test
+    fun `nothing is added on top of an unreadable item`() {
+        val ws = Workspace(listOf(PlacedItem<StoredItem>(opaque(spanX = 2), home(0, 0)), PlacedItem(opaque(), home(2, 0))))
+        val out = ws.add(app("new"), Container.Home, size)!!
+        assertEquals(home(3, 0), out.items.last().pos)
+    }
+
+    @Test
+    fun `a new item dropped on an unreadable item goes to the nearest free cell`() {
+        val ws = Workspace(listOf(PlacedItem<StoredItem>(opaque(spanX = 2, spanY = 2), home(0, 0))))
+        val out = ws.drop(app("new"), from = null, to = home(1, 1), size)!!
+        val landed = out.items.last().pos
+        assertFalse(landed in listOf(home(0, 0), home(1, 0), home(0, 1), home(1, 1)))
+        assertEquals(2, out.items.size)
+    }
+
+    @Test
+    fun `an item moved onto a multi-cell item is refused, onto a one-cell one it swaps`() {
+        val big = PlacedItem<StoredItem>(opaque(spanX = 2, spanY = 2), home(0, 0))
+        val small = PlacedItem<StoredItem>(opaque(), home(3, 3))
+        val a = PlacedItem<StoredItem>(app("a"), home(3, 0))
+        val ws = Workspace(listOf(big, small, a))
+        assertNull(ws.drop(a.key, from = a.pos, to = home(1, 1), size))
+        assertEquals(
+            mapOf(home(0, 0) to big.key, home(3, 0) to small.key, home(3, 3) to a.key),
+            ws.drop(a.key, from = a.pos, to = home(3, 3), size)!!.layout(),
+        )
+    }
+
+    @Test
+    fun `an unreadable item keeps its page from being removed`() {
+        val ws = Workspace(listOf(PlacedItem<StoredItem>(app("a"), home(0, 0)), PlacedItem(opaque(), home(1, 1, page = 2))))
+        assertEquals(mapOf(home(0, 0) to app("a"), home(1, 1, page = 1) to opaque()), ws.removeEmptyPages().layout())
+    }
+
+    @Test
+    fun `removing by position removes an unreadable item`() {
+        val ws = Workspace(listOf(PlacedItem<StoredItem>(opaque(spanX = 2), home(0, 0))))
+        assertTrue(ws.remove(home(0, 0)).items.isEmpty())
+    }
+
+    // Reconciling with the user's profiles
+
+    /** Test key: a resolved item (name, user) or an unresolved stored entry. */
+    private sealed interface Key {
+        data class Resolved(val name: String, val user: Long) : Key
+        // Like WorkspaceItem.Unresolved: an unreadable entry's span is its footprint.
+        data class Unresolved(val stored: StoredItem) : Key, Spanned {
+            override val spanX: Int get() = (stored as? Spanned)?.spanX ?: 1
+            override val spanY: Int get() = (stored as? Spanned)?.spanY ?: 1
+        }
+    }
+
+    private fun Workspace<Key>.reconcile(live: Set<Long>, resolvable: Set<Long> = live, removed: Set<String> = emptySet()) =
+        reconcileProfiles(
+            liveSerials = live,
+            unresolved = { (it as? Key.Unresolved)?.stored },
+            resolve = { stored ->
+                when (stored) {
+                    is StoredItem.App -> if (stored.userSerial in resolvable) Key.Resolved(stored.component, stored.userSerial) else null
+                    else -> null
+                }
+            },
+            isRemoved = { it is Key.Resolved && it.name in removed },
+        )
+
+    @Test
+    fun `entries of a profile that is back resolve again`() {
+        val ws = Workspace<Key>(listOf(PlacedItem(Key.Unresolved(app("w", user = 10)), home(0, 0))))
+        assertEquals(mapOf(home(0, 0) to Key.Resolved("com.example.w/.Main", 10)), ws.reconcile(live = setOf(0, 10)).layout())
+    }
+
+    @Test
+    fun `entries that resolve are kept even if their profile isn't listed`() {
+        // E.g. private space left out of the profile lists while Hearth isn't the default home app.
+        val ws = Workspace<Key>(listOf(PlacedItem(Key.Unresolved(app("p", user = 11)), home(0, 0))))
+        assertEquals(
+            mapOf(home(0, 0) to Key.Resolved("com.example.p/.Main", 11)),
+            ws.reconcile(live = setOf(0), resolvable = setOf(0, 11)).layout(),
+        )
+    }
+
+    @Test
+    fun `entries of a live profile that still don't resolve are kept as they are`() {
+        val ws = Workspace<Key>(listOf(PlacedItem(Key.Unresolved(app("w", user = 10)), dock(1))))
+        assertEquals(ws, ws.reconcile(live = setOf(0, 10), resolvable = setOf(0)))
+    }
+
+    @Test
+    fun `entries of a removed profile are dropped, unreadable ones are kept`() {
+        val ws = Workspace<Key>(
+            listOf(
+                PlacedItem(Key.Unresolved(app("w", user = 10)), home(0, 0)),
+                PlacedItem(Key.Unresolved(StoredItem.Shortcut("p", "s", 10)), dock(0)),
+                PlacedItem(Key.Unresolved(opaque(spanX = 2)), home(1, 0)),
+                PlacedItem(Key.Resolved("a", 0), home(3, 0)),
+            ),
+        )
+        assertEquals(
+            mapOf(home(1, 0) to Key.Unresolved(opaque(spanX = 2)), home(3, 0) to Key.Resolved("a", 0)),
+            ws.reconcile(live = setOf(0)).layout(),
+        )
+    }
+
+    @Test
+    fun `resolved items are only dropped when their profile is gone`() {
+        val ws = Workspace<Key>(listOf(PlacedItem(Key.Resolved("a", 0), home(0, 0)), PlacedItem(Key.Resolved("w", 10), home(1, 0))))
+        assertEquals(ws, ws.reconcile(live = setOf(0)))
+        assertEquals(mapOf(home(0, 0) to Key.Resolved("a", 0)), ws.reconcile(live = setOf(0), removed = setOf("w")).layout())
+    }
+
+    // The whole cycle, as LauncherPrefs does it: load, save while a profile is missing, reload.
+
+    @Test
+    fun `a layout saved while a profile was unavailable loses nothing`() {
+        val widget = """{"container":"Home","page":0,"x":2,"y":0,"spanX":2,"item":{"kind":"widget","id":1}}"""
+        val stored = listOf(
+            """{"container":"Home","page":0,"x":0,"y":0,"item":{"kind":"app","component":"com.example.a/.Main","user":0}}""",
+            """{"container":"Home","page":0,"x":1,"y":0,"item":{"kind":"app","component":"com.example.w/.Main","user":10}}""",
+            widget,
+            "garbage from the future",
+        ).joinToString("\n")
+
+        // Profile 10 doesn't resolve at startup.
+        val decoded = WorkspaceFormat.decode(stored, WorkspaceFormat.CURRENT)
+        val loaded = decoded.workspace.mapKeysNotNull { s ->
+            if (s is StoredItem.App && s.userSerial == 0L) Key.Resolved(s.component, 0) else Key.Unresolved(s)
+        }
+        // The user adds an app: it doesn't go on top of the unresolved app or the widget.
+        val edited = loaded.add(Key.Resolved("com.example.b/.Main", 0), Container.Home, size)!!
+        assertEquals(home(0, 1), edited.items.last().pos)
+
+        // Saved and loaded again, the unresolved entries are all still there.
+        val toStored = { k: Key ->
+            when (k) {
+                is Key.Resolved -> StoredItem.App(k.name, k.user)
+                is Key.Unresolved -> k.stored
+            }
+        }
+        val saved = WorkspaceFormat.encode(edited.mapKeysNotNull(toStored), decoded.unplaced)
+        val reloaded = WorkspaceFormat.decode(saved, WorkspaceFormat.CURRENT)
+        assertEquals(edited.mapKeysNotNull(toStored), reloaded.workspace)
+        assertEquals(listOf("garbage from the future"), reloaded.unplaced)
+        assertTrue(widget in saved.lines())
+    }
+}

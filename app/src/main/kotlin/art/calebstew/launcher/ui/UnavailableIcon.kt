@@ -1,0 +1,189 @@
+package art.calebstew.launcher.ui
+
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import art.calebstew.launcher.LauncherViewModel
+import art.calebstew.launcher.R
+import art.calebstew.launcher.Tile
+import art.calebstew.launcher.data.UnavailableReason
+import art.calebstew.launcher.data.WorkspaceItem
+import kotlinx.coroutines.CancellationException
+
+/**
+ * A placed item that can't be shown right now ([Tile.Unavailable]), drawn greyed out so its
+ * cell doesn't look empty. With a last known app or shortcut it shows that icon and label;
+ * otherwise (private space, an unknown profile or kind, nothing known yet) a generic icon
+ * and label that give nothing away.
+ *
+ *  - Tap explains why it's unavailable. For a paused work profile it offers to unpause.
+ *  - Long-press shows [menuActions] (Remove). It can't be dragged.
+ */
+@Composable
+fun UnavailableIcon(
+    tile: Tile.Unavailable,
+    vm: LauncherViewModel,
+    modifier: Modifier = Modifier,
+    showLabel: Boolean = true,
+    iconSize: Dp = IconSize,
+    menuActions: List<IconMenuAction> = emptyList(),
+) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val drag = LocalDragController.current
+    var menuOpen by remember { mutableStateOf(false) }
+    var askUnpause by remember { mutableStateOf(false) }
+    val label = tile.label ?: if (tile.reason == UnavailableReason.WorkPaused) "Paused" else "Unavailable"
+    val description = when (tile.reason) {
+        UnavailableReason.WorkPaused -> "$label, paused"
+        else -> if (tile.label != null) "$label, unavailable" else label
+    }
+
+    Column(
+        modifier = modifier
+            .iconGestures(
+                key = tile.item,
+                draggable = false,
+                onTap = {
+                    if (tile.reason == UnavailableReason.WorkPaused) {
+                        askUnpause = true
+                    } else {
+                        Toast.makeText(context, explanation(tile), Toast.LENGTH_LONG).show()
+                    }
+                },
+                onLongPress = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    drag.iconHeld = true
+                    menuOpen = true
+                },
+                onDragStart = {},
+                onDrag = {},
+                onDragEnd = {},
+                onGestureEnd = { drag.iconHeld = false },
+            )
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(iconSize)) {
+            val bitmap = lastKnownIcon(tile, vm, iconSize)
+            if (bitmap != null) {
+                Image(bitmap, contentDescription = description, colorFilter = Greyscale, alpha = DISABLED_ALPHA, modifier = Modifier.size(iconSize))
+            } else {
+                GenericIcon(tile.reason, description, iconSize)
+            }
+            if (menuOpen) {
+                DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
+                    menuActions.forEach { action ->
+                        DropdownMenuItem(text = { Text(action.label) }, onClick = { menuOpen = false; action.onClick() })
+                    }
+                }
+            }
+        }
+        if (showLabel) IconLabel(label, onWallpaper = true)
+    }
+
+    if (askUnpause) {
+        AlertDialog(
+            onDismissRequest = { askUnpause = false },
+            title = { Text("Work apps are paused") },
+            text = { Text("Unpause them to use this item.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        askUnpause = false
+                        if (!vm.setWorkPaused(false)) {
+                            Toast.makeText(context, "Couldn't unpause work apps. Is Hearth the default home app?", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                ) { Text("Unpause") }
+            },
+            dismissButton = { TextButton(onClick = { askUnpause = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Why [tile] can't be shown, for a tap. Never says anything about private space. */
+private fun explanation(tile: Tile.Unavailable): String = when (tile.reason) {
+    UnavailableReason.WorkPaused -> "Work apps are paused"
+    UnavailableReason.Missing ->
+        if (tile.item is WorkspaceItem.Shortcut) "This shortcut isn't available right now" else "This app isn't available right now"
+    UnavailableReason.Hidden -> "This item isn't available. Touch & hold to remove it."
+    UnavailableReason.Unreadable -> "This item was added by a newer version of Hearth. Touch & hold to remove it."
+}
+
+/** The last known icon (only set on [tile] when it may be shown), or null. */
+@Composable
+private fun lastKnownIcon(tile: Tile.Unavailable, vm: LauncherViewModel, size: Dp): ImageBitmap? {
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val style = LocalIconStyle.current
+    val app = tile.app
+    val shortcut = tile.shortcut
+    val initial = when {
+        app != null -> vm.icons.peek(app, px, style)
+        shortcut != null -> vm.icons.peekPinned(shortcut.info, px, style)
+        else -> null
+    }
+    val bitmap by produceState(initial, app?.key, shortcut?.info, px, style) {
+        if (value != null) return@produceState
+        // The app's profile may be paused, so loading can fail: keep the generic icon then.
+        value = try {
+            when {
+                app != null -> vm.icons.icon(app, px, style)
+                shortcut != null -> vm.icons.pinned(shortcut.info, px, style)
+                else -> null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+    return bitmap
+}
+
+/** A grey disc with a glyph: a pause sign for paused work apps, otherwise a "not available" sign. */
+@Composable
+private fun GenericIcon(reason: UnavailableReason, description: String, size: Dp) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .size(size)
+            .background(colors.surfaceContainerHighest.copy(alpha = DISABLED_ALPHA), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painterResource(if (reason == UnavailableReason.WorkPaused) R.drawable.ic_pause else R.drawable.ic_block),
+            contentDescription = description,
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(size * 0.45f),
+        )
+    }
+}

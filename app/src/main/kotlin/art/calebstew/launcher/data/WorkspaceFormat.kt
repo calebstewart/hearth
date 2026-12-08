@@ -4,6 +4,13 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /**
+ * A decoded layout: the placed items, plus stored lines that couldn't even be placed (no
+ * valid position). Those are kept so that saving writes them back: they may be from a
+ * newer version of Hearth that a later upgrade will understand again.
+ */
+data class StoredLayout(val workspace: Workspace<StoredItem> = Workspace(), val unplaced: List<String> = emptyList())
+
+/**
  * Text encoding of the stored layout, one item per line. Free of Android types (users are
  * serial numbers, see [StoredItem]) so the format and its migrations can be unit-tested.
  *
@@ -15,11 +22,15 @@ import org.json.JSONObject
  *    `{"container":"Home","page":0,"x":1,"y":2,"item":{"kind":"app",...}}`. The position
  *    fields are shared by every kind; `item` holds the kind and its own fields (see
  *    [encodeItem]). JSON escapes line breaks, so free text (shortcut ids) can't split a line.
+ *    Optional `spanX`/`spanY` next to `x`/`y` give a multi-cell item's size (1 when absent).
  *
  * In versions 1 and 2 the key is `<flattened component>#<user serial>`.
  *
- * Decoding is lenient: a line that doesn't parse, or an item of a kind this build doesn't
- * know (for example from a newer version), is skipped rather than failing the whole layout.
+ * Decoding never throws away what it can't read, so a downgrade (or a bug) doesn't destroy a
+ * newer layout. A v3 line with a valid position but an item this build can't read (unknown
+ * kind, bad values) becomes a [StoredItem.Opaque] that keeps its cells; any other line it
+ * can't read is kept in [StoredLayout.unplaced]. Both are written back by [encode]. (Lines of
+ * versions 1 and 2 that don't parse are dropped: no build will ever read those formats again.)
  *
  * To change the format: if a new kind or an optional field is enough, add it to
  * [encodeItem]/[decodeItem] without a new version. Otherwise bump [CURRENT], add the new
@@ -32,26 +43,25 @@ object WorkspaceFormat {
     private const val KIND_APP = "app"
     private const val KIND_SHORTCUT = "shortcut"
 
-    fun encode(ws: Workspace<StoredItem>): String =
-        ws.items.joinToString("\n") { placed ->
-            val p = placed.pos
-            JSONObject()
-                .put("container", p.container.name)
-                .put("page", p.page)
-                .put("x", p.x)
-                .put("y", p.y)
-                .put("item", encodeItem(placed.key))
-                .toString()
-        }
+    /** Encode [ws] in the current format, then the [unplaced] lines exactly as they were. */
+    fun encode(ws: Workspace<StoredItem>, unplaced: List<String> = emptyList()): String =
+        (ws.items.map { placed -> encodeLine(placed.key, placed.pos) } + unplaced).joinToString("\n")
 
-    /** Decode text stored in format [version]. Lines that don't parse are skipped. */
-    fun decode(text: String, version: Int): Workspace<StoredItem> {
+    fun encode(layout: StoredLayout): String = encode(layout.workspace, layout.unplaced)
+
+    /** Decode text stored in format [version]. */
+    fun decode(text: String, version: Int): StoredLayout {
         require(version in 1..CURRENT) { "Unknown workspace format $version" }
-        val items = text.lineSequence()
-            .filter { it.isNotBlank() }
-            .mapNotNull { decodeLine(it, version) }
-            .toList()
-        return Workspace(items)
+        val items = ArrayList<PlacedItem<StoredItem>>()
+        val unplaced = ArrayList<String>()
+        text.lineSequence().filter { it.isNotBlank() }.forEach { line ->
+            val placed = decodeLine(line, version)
+            when {
+                placed != null -> items += placed
+                version >= 3 -> unplaced += line
+            }
+        }
+        return StoredLayout(Workspace(items), unplaced)
     }
 
     /** The app key used by versions 1 and 2 (and the pre-v1 dock list). */
@@ -60,6 +70,36 @@ object WorkspaceFormat {
         val component = key.substringBeforeLast('#').takeIf { '/' in it } ?: return null
         val serial = key.substringAfterLast('#').toLongOrNull() ?: return null
         return StoredItem.App(component, serial)
+    }
+
+    private fun encodeLine(item: StoredItem, pos: ItemPos): String {
+        if (item is StoredItem.Opaque) return encodeOpaque(item, pos)
+        return JSONObject()
+            .put("container", pos.container.name)
+            .put("page", pos.page)
+            .put("x", pos.x)
+            .put("y", pos.y)
+            .put("item", encodeItem(item))
+            .toString()
+    }
+
+    /**
+     * An unreadable line goes back exactly as it was, unless the item has moved (a page
+     * before it was removed, say): then only its position fields change.
+     */
+    private fun encodeOpaque(item: StoredItem.Opaque, pos: ItemPos): String {
+        val obj = try {
+            JSONObject(item.line)
+        } catch (_: JSONException) {
+            return item.line
+        }
+        if (decodePos(obj) == pos) return item.line
+        return obj
+            .put("container", pos.container.name)
+            .put("page", pos.page)
+            .put("x", pos.x)
+            .put("y", pos.y)
+            .toString()
     }
 
     private fun decodeLine(line: String, version: Int): PlacedItem<StoredItem>? {
@@ -74,7 +114,7 @@ object WorkspaceFormat {
         val x = fields[2].toIntOrNull() ?: return null
         val y = fields[3].toIntOrNull() ?: return null
         val key = decodeLegacyKey(fields[4]) ?: return null
-        return placed(key, container, page, x, y)
+        return position(container, page, x, y)?.let { PlacedItem(key, it) }
     }
 
     private fun decodeJsonLine(line: String): PlacedItem<StoredItem>? {
@@ -83,18 +123,24 @@ object WorkspaceFormat {
         } catch (_: JSONException) {
             return null
         }
+        val pos = decodePos(obj) ?: return null
+        val item = (obj.opt("item") as? JSONObject)?.let(::decodeItem)
+            ?: StoredItem.Opaque(line, spanX = obj.span("spanX"), spanY = obj.span("spanY"))
+        return PlacedItem(item, pos)
+    }
+
+    private fun decodePos(obj: JSONObject): ItemPos? {
         val container = obj.string("container")?.let { name -> Container.entries.firstOrNull { it.name == name } } ?: return null
         val page = obj.int("page") ?: return null
         val x = obj.int("x") ?: return null
         val y = obj.int("y") ?: return null
-        val item = (obj.opt("item") as? JSONObject)?.let(::decodeItem) ?: return null
-        return placed(item, container, page, x, y)
+        return position(container, page, x, y)
     }
 
-    private fun placed(item: StoredItem, container: Container, page: Int, x: Int, y: Int): PlacedItem<StoredItem>? {
+    private fun position(container: Container, page: Int, x: Int, y: Int): ItemPos? {
         if (page < 0) return null
         // The dock is shared by all pages.
-        return PlacedItem(item, ItemPos(container, x, y, if (container == Container.Dock) 0 else page))
+        return ItemPos(container, x, y, if (container == Container.Dock) 0 else page)
     }
 
     private fun encodeItem(item: StoredItem): JSONObject = when (item) {
@@ -107,6 +153,7 @@ object WorkspaceFormat {
             .put("package", item.packageName)
             .put("id", item.id)
             .put("user", item.userSerial)
+        is StoredItem.Opaque -> error("Opaque items are encoded as their whole line")
     }
 
     private fun decodeItem(obj: JSONObject): StoredItem? {
@@ -136,4 +183,7 @@ object WorkspaceFormat {
     }
 
     private fun JSONObject.int(name: String): Int? = long(name)?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
+
+    /** An optional span: 1 when absent or not a positive whole number. */
+    private fun JSONObject.span(name: String): Int = int(name)?.takeIf { it >= 1 } ?: 1
 }

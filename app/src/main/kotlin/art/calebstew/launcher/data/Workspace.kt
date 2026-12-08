@@ -11,7 +11,33 @@ enum class Container { Home, Dock }
  */
 data class ItemPos(val container: Container, val x: Int, val y: Int = 0, val page: Int = 0)
 
-data class PlacedItem<K>(val key: K, val pos: ItemPos)
+data class PlacedItem<K>(val key: K, val pos: ItemPos) {
+    /**
+     * Whether this item occupies [cell]: its own position, or for a [Spanned] key on a home
+     * page, any cell of the [Spanned.spanX] by [Spanned.spanY] block it anchors (top-left).
+     * In the dock every item takes one slot.
+     */
+    fun covers(cell: ItemPos): Boolean {
+        val span = key as? Spanned
+        if (span == null || pos.container != Container.Home) return pos == cell
+        if (cell.container != Container.Home || cell.page != pos.page) return false
+        // Long arithmetic: stored positions can be anywhere in Int range.
+        return cell.x.toLong() - pos.x in 0 until span.spanX && cell.y.toLong() - pos.y in 0 until span.spanY
+    }
+
+    /** Whether this item takes more than one cell. */
+    val isMultiCell: Boolean
+        get() = pos.container == Container.Home && (key as? Spanned)?.let { it.spanX > 1 || it.spanY > 1 } == true
+}
+
+/**
+ * A key that can cover more than one cell on a home page: [spanX] columns by [spanY] rows,
+ * with its position as the top-left cell. Keys that aren't [Spanned] take one cell.
+ */
+interface Spanned {
+    val spanX: Int
+    val spanY: Int
+}
 
 data class GridSize(val homeColumns: Int, val homeRows: Int, val dockSlots: Int) {
     fun contains(pos: ItemPos): Boolean = when (pos.container) {
@@ -27,15 +53,17 @@ data class GridSize(val homeColumns: Int, val homeRows: Int, val dockSlots: Int)
 }
 
 /**
- * Immutable layout of the home pages and dock: one item per position. Generic in the key
- * so the placement rules can be unit-tested without Android types.
+ * Immutable layout of the home pages and dock: one item per position (an item may cover
+ * several cells, see [Spanned]). Generic in the key so the placement rules can be
+ * unit-tested without Android types.
  *
  * Home pages are numbered from 0. Operations here may leave a page empty;
  * [removeEmptyPages] tidies that up (the persisted layout always applies it).
  */
 data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
 
-    fun at(pos: ItemPos): PlacedItem<K>? = items.firstOrNull { it.pos == pos }
+    /** The item occupying [pos], whether placed there or covering it ([PlacedItem.covers]). */
+    fun at(pos: ItemPos): PlacedItem<K>? = items.firstOrNull { it.covers(pos) }
 
     fun inContainer(container: Container): List<PlacedItem<K>> = items.filter { it.pos.container == container }
 
@@ -52,7 +80,8 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
      * Rules, simplified from Pixel:
      *  - empty target: the item moves (or is added) there. This includes a page past the
      *    last one, which is how a new page gets created;
-     *  - occupied target, item came from another position: the two swap;
+     *  - occupied target, item came from another position: the two swap, unless the
+     *    occupant covers several cells and can't fit in one: then the drop is refused;
      *  - occupied target, new item: it goes in the nearest empty position on the same page
      *    (or in the dock).
      */
@@ -64,6 +93,7 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
 
         return when {
             occupant == null -> Workspace(items.filterNot { it === source } + PlacedItem(key, to))
+            source != null && occupant.isMultiCell -> null
             source != null -> Workspace(
                 items.map {
                     when {
@@ -130,6 +160,10 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
      * into the new grid, processed in page and reading order. Home items with no room left
      * on their page go to the first free cell on any page (a new page if need be); dock
      * items with no room are dropped.
+     *
+     * Only an item's top-left cell counts as in or out of bounds, and an item that moves is
+     * placed by that cell alone. That's enough while the only multi-cell items are ones
+     * this build can't read (kept where they are unless the grid shrinks past them).
      */
     fun fitTo(size: GridSize): Workspace<K> {
         val (inside, outside) = items.partition { size.contains(it.pos) }
