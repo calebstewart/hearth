@@ -2,4 +2,168 @@
 <resources>
     <string name="app_name">Hearth</string>
     <string name="notification_dots">Hearth notification dots</string>
+
+    <!-- Common -->
+    <string name="cancel">Cancel</string>
+    <string name="add">Add</string>
+    <string name="remove">Remove</string>
+    <string name="unpause">Unpause</string>
+    <string name="back">Back</string>
+    <!-- A grid or widget size in cells: columns × rows. -->
+    <string name="size_in_cells">%1$d × %2$d</string>
+
+    <!-- Home screen -->
+    <string name="home_settings">Home settings</string>
+    <string name="wallpaper_and_style">Wallpaper &amp; style</string>
+    <string name="widgets">Widgets</string>
+    <!-- Accessibility action for long-pressing At a Glance: opens the home menu. -->
+    <string name="home_options">Home options</string>
+
+    <!-- Long-press menus on icons -->
+    <string name="add_to_home_screen">Add to home screen</string>
+    <string name="pin_to_dock">Pin to dock</string>
+    <string name="remove_from_dock">Remove from dock</string>
+    <string name="dont_suggest_app">Don\'t suggest app</string>
+    <string name="app_info">App info</string>
+    <string name="uninstall">Uninstall</string>
+
+    <!-- App drawer -->
+    <!-- Accessibility pane title announced when the app drawer opens. -->
+    <string name="drawer_pane_title">Apps</string>
+    <string name="search_apps">Search apps</string>
+    <string name="no_apps_match">No apps match “%1$s”</string>
+    <string name="tab_personal">Personal</string>
+    <string name="tab_work">Work</string>
+    <string name="pause_work_apps">Pause work apps</string>
+    <string name="work_apps_paused">Work apps are paused</string>
+    <string name="work_apps_paused_detail">You won’t get notifications from your work apps</string>
+    <string name="pause_work_apps_failed">Couldn\'t pause work apps. Is Hearth the default home app?</string>
+    <string name="unpause_work_apps_failed">Couldn\'t unpause work apps. Is Hearth the default home app?</string>
+    <string name="private_space">Private</string>
+    <!-- Typing three or more letters of this in the drawer search finds a locked private
+         space (matched ignoring case). -->
+    <string name="private_space_search_name">private space</string>
+    <string name="unlock_private_space">Unlock private space</string>
+    <string name="private_space_locked">Locked</string>
+    <string name="lock_private_space">Lock</string>
+    <string name="lock_private_space_failed">Couldn\'t lock private space. Is Hearth the default home app?</string>
+    <string name="unlock_private_space_failed">Couldn\'t unlock private space. Is Hearth the default home app?</string>
+    <string name="improve_suggestions">Improve suggestions</string>
+    <string name="improve_suggestions_detail">Allow Usage access so suggestions learn from every app you open, not just ones opened here.</string>
+
+    <!-- Unavailable items (placeholders) -->
+    <string name="unavailable_label_paused">Paused</string>
+    <string name="unavailable_label">Unavailable</string>
+    <!-- Content description of a paused work item: its name, then this state. -->
+    <string name="unavailable_description_paused">%1$s, paused</string>
+    <string name="unavailable_description">%1$s, unavailable</string>
+    <string name="unpause_to_use_item">Unpause them to use this item.</string>
+    <string name="unavailable_shortcut">This shortcut isn\'t available right now</string>
+    <!-- Tapping a pinned shortcut that the app disabled without giving a reason, or that
+         failed to start. -->
+    <string name="shortcut_unavailable">This shortcut isn\'t available</string>
+    <string name="unavailable_app">This app isn\'t available right now</string>
+    <string name="unavailable_hidden">This item isn\'t available. Touch &amp; hold to remove it.</string>
+    <string name="unavailable_unreadable">This item was added by a newer version of Hearth. Touch &amp; hold to remove it.</string>
+
+    <!-- Widgets -->
+    <string name="widget">Widget</string>
+    <string name="no_widgets">No widgets available</string>
+    <!-- Widget picker heading for an app's widgets in the work profile. -->
+    <string name="widget_group_work">%1$s (work)</string>
+    <string name="resize_widget">Resize</string>
+    <string name="widget_settings">Widget settings</string>
+    <string name="widget_settings_failed">Couldn\'t open the widget\'s settings</string>
+    <string name="add_widget_failed">Couldn\'t add the widget</string>
+    <string name="configure_widget_failed">Couldn\'t set up the widget</string>
+
+    <!-- Pin confirmation (shortcuts and widgets from other apps) -->
+    <string name="private_shortcut_rejected">Private space shortcuts can\'t be added to the home screen</string>
+    <string name="private_widget_rejected">Private space widgets can\'t be added to the home screen</string>
+    <string name="add_shortcut_failed">Couldn\'t add the shortcut</string>
+    <string name="already_on_home_screen">Already on the home screen</string>
+
+    <!-- At a Glance -->
+    <string name="open_calendar">Open calendar</string>
+    <string name="open_event">Open event</string>
+    <!-- Follows the event title: "Standup now". -->
+    <string name="event_now">now</string>
+    <!-- Follows the event title: "Standup in 5 min". -->
+    <plurals name="event_in_minutes">
+        <item quantity="one">in %d min</item>
+        <item quantity="other">in %d min</item>
+    </plurals>
+    <!-- Follows the event title: "Standup at 3:00 PM". The argument is a formatted time. -->
+    <string name="event_at">at %1$s</string>
+    <string name="event_no_title">(No title)</string>
+    <!-- Weather content description: condition, temperature. -->
+    <string name="weather_description">%1$s, %2$s</string>
+    <string name="temperature_celsius">%1$d°C</string>
+    <string name="temperature_fahrenheit">%1$d°F</string>
+    <string name="weather_clear">Clear</string>
+    <string name="weather_partly_cloudy">Partly cloudy</string>
+    <string name="weather_cloudy">Cloudy</string>
+    <string name="weather_fog">Fog</string>
+    <string name="weather_drizzle">Drizzle</string>
+    <string name="weather_rain">Rain</string>
+    <string name="weather_snow">Snow</string>
+    <string name="weather_thunderstorm">Thunderstorm</string>
+
+    <!-- Settings -->
+    <string name="settings_home_screen">Home screen</string>
+    <string name="settings_grid">Grid</string>
+    <string name="settings_grid_summary">Apps that no longer fit move to the nearest free spot, or are removed if the grid is full.</string>
+    <string name="settings_swipe_down">Swipe down for notifications</string>
+    <string name="settings_swipe_down_summary">Swipe down anywhere on the home screen to open the notification shade</string>
+    <string name="settings_rotation">Allow home screen rotation</string>
+    <string name="settings_rotation_summary">When phone is rotated</string>
+    <string name="settings_icons">Icons</string>
+    <string name="settings_themed_icons">Themed icons</string>
+    <string name="settings_themed_icons_summary">Tint icons to match your wallpaper colours (apps that support it)</string>
+    <string name="settings_icon_shape">Icon shape</string>
+    <string name="settings_icon_shape_summary">Applies to every icon, including older apps</string>
+    <string name="icon_shape_system">System</string>
+    <string name="icon_shape_circle">Circle</string>
+    <string name="icon_shape_squircle">Squircle</string>
+    <string name="icon_shape_rounded_square">Rounded square</string>
+    <string name="settings_notification_dots">Notification dots</string>
+    <string name="settings_notification_dots_on">On: apps with notifications show a dot. Turn off by removing notification access.</string>
+    <string name="settings_notification_dots_off">Off: allow notification access to show a dot on apps with notifications</string>
+    <string name="settings_suggestions">Suggestions</string>
+    <string name="settings_dock_suggestions">Suggestions in the dock</string>
+    <string name="settings_dock_suggestions_summary">Fill empty dock slots with suggested apps</string>
+    <string name="settings_drawer_suggestions">Suggestions in the app drawer</string>
+    <string name="settings_drawer_suggestions_summary">Show a row of suggested apps above the app list</string>
+    <string name="settings_usage_access">Usage access</string>
+    <string name="settings_usage_access_allowed">Allowed: suggestions learn from every app you open</string>
+    <string name="settings_usage_access_not_allowed">Not allowed: suggestions only learn from apps opened from Hearth</string>
+    <string name="settings_hidden_suggestions">Hidden suggestions</string>
+    <string name="settings_hidden_suggestions_none">None. Long-press a suggestion and choose “Don\'t suggest app” to hide it.</string>
+    <string name="settings_hidden_suggestions_summary">These apps are never suggested.</string>
+    <string name="settings_restore_all">Restore all</string>
+    <string name="settings_restore">Restore</string>
+    <string name="settings_system">System</string>
+    <string name="settings_default_home">Default home app</string>
+    <string name="settings_version">Version</string>
+    <string name="settings_version_unknown">unknown</string>
+
+    <!-- Settings: At a Glance -->
+    <string name="settings_glance">At a Glance</string>
+    <string name="settings_calendar">Calendar</string>
+    <string name="settings_calendar_allowed">Allowed: your next event in the next few hours appears on the home screen</string>
+    <string name="settings_calendar_not_allowed">Not allowed: tap to show your next event on the home screen</string>
+    <string name="settings_weather_location">Weather location</string>
+    <string name="settings_weather_location_off">Off. Set a location to show the weather on the home screen</string>
+    <string name="settings_temperature_units">Temperature units</string>
+    <string name="temperature_unit_auto">Automatic</string>
+    <!-- Automatic temperature unit, with the unit it currently picks: "Automatic (°C)". -->
+    <string name="temperature_unit_auto_with">Automatic (%1$s)</string>
+    <string name="temperature_unit_celsius">°C</string>
+    <string name="temperature_unit_fahrenheit">°F</string>
+    <string name="weather_search_city">City</string>
+    <string name="weather_search_privacy">Weather comes from Open-Meteo. Only the name you search for and the chosen place\'s approximate coordinates are sent.</string>
+    <string name="weather_searching">Searching…</string>
+    <string name="weather_search_failed">Couldn\'t search. Check your connection and try again.</string>
+    <string name="weather_search_no_results">No places found.</string>
+    <string name="weather_turn_off">Turn off weather</string>
 </resources>

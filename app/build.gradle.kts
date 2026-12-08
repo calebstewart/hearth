@@ -77,6 +77,21 @@ android {
     buildFeatures {
         compose = true
     }
+
+    lint {
+        // User-visible text lives in res/values/strings.xml. These only see XML, Views and
+        // the resources themselves; Compose Text("...") is caught by HardcodedTextTest.
+        error += listOf(
+            "HardcodedText",
+            "SetTextI18n",
+            "MissingQuantity",
+            "ImpliedQuantity",
+            "StringFormatCount",
+            "StringFormatMatches",
+            "StringFormatInvalid",
+            "UnusedQuantity",
+        )
+    }
 }
 
 kotlin {

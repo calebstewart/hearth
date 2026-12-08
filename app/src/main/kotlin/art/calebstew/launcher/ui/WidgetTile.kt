@@ -34,6 +34,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import art.calebstew.launcher.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -137,7 +139,8 @@ fun WidgetTile(
     val currentPos by rememberUpdatedState(pos)
     val currentSpan by rememberUpdatedState(span)
     val cell = CellSize(cellW.value, cellH.value)
-    val label = remember(info) { info?.let { runCatching { it.loadLabel(context.packageManager) }.getOrNull() } ?: "Widget" }
+    val fallbackLabel = stringResource(R.string.widget)
+    val label = remember(info, fallbackLabel) { info?.let { runCatching { it.loadLabel(context.packageManager) }.getOrNull() } ?: fallbackLabel }
 
     LaunchedEffect(id, span, cell) { hostView[0]?.updateSize(span, cell) }
 
@@ -182,18 +185,18 @@ fun WidgetTile(
         if (menuOpen) {
             DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
                 if (info != null && vm.widgetSpec(info).resizable) {
-                    DropdownMenuItem(text = { Text("Resize") }, onClick = { menuOpen = false; ui.resizing = id })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.resize_widget)) }, onClick = { menuOpen = false; ui.resizing = id })
                 }
                 if (info?.isReconfigurable == true) {
                     DropdownMenuItem(
-                        text = { Text("Widget settings") },
+                        text = { Text(stringResource(R.string.widget_settings)) },
                         onClick = {
                             menuOpen = false
                             reconfigure(context, vm.widgets, id)
                         },
                     )
                 }
-                DropdownMenuItem(text = { Text("Remove") }, onClick = { menuOpen = false; vm.remove(pos) })
+                DropdownMenuItem(text = { Text(stringResource(R.string.remove)) }, onClick = { menuOpen = false; vm.remove(pos) })
             }
         }
     }
@@ -203,7 +206,7 @@ private fun reconfigure(context: Context, widgets: Widgets, appWidgetId: Int) {
     val activity = context.findActivity() ?: return
     runCatching { widgets.startConfigure(activity, appWidgetId, REQUEST_RECONFIGURE_WIDGET) }.onFailure {
         Log.w("WidgetTile", "reconfiguring $appWidgetId failed", it)
-        Toast.makeText(context, "Couldn't open the widget's settings", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, R.string.widget_settings_failed, Toast.LENGTH_SHORT).show()
     }
 }
 

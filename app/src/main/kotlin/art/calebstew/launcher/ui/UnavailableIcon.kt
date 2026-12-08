@@ -29,6 +29,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.annotation.StringRes
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import art.calebstew.launcher.LauncherViewModel
@@ -61,10 +63,10 @@ fun UnavailableIcon(
     val drag = LocalDragController.current
     var menuOpen by remember { mutableStateOf(false) }
     var askUnpause by remember { mutableStateOf(false) }
-    val label = tile.label ?: if (tile.reason == UnavailableReason.WorkPaused) "Paused" else "Unavailable"
+    val label = tile.label ?: stringResource(if (tile.reason == UnavailableReason.WorkPaused) R.string.unavailable_label_paused else R.string.unavailable_label)
     val description = when (tile.reason) {
-        UnavailableReason.WorkPaused -> "$label, paused"
-        else -> if (tile.label != null) "$label, unavailable" else label
+        UnavailableReason.WorkPaused -> stringResource(R.string.unavailable_description_paused, label)
+        else -> if (tile.label != null) stringResource(R.string.unavailable_description, label) else label
     }
 
     Column(
@@ -102,7 +104,7 @@ fun UnavailableIcon(
             if (menuOpen) {
                 DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
                     menuActions.forEach { action ->
-                        DropdownMenuItem(text = { Text(action.label) }, onClick = { menuOpen = false; action.onClick() })
+                        DropdownMenuItem(text = { Text(stringResource(action.label)) }, onClick = { menuOpen = false; action.onClick() })
                     }
                 }
             }
@@ -113,30 +115,31 @@ fun UnavailableIcon(
     if (askUnpause) {
         AlertDialog(
             onDismissRequest = { askUnpause = false },
-            title = { Text("Work apps are paused") },
-            text = { Text("Unpause them to use this item.") },
+            title = { Text(stringResource(R.string.work_apps_paused)) },
+            text = { Text(stringResource(R.string.unpause_to_use_item)) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         askUnpause = false
                         if (!vm.setWorkPaused(false)) {
-                            Toast.makeText(context, "Couldn't unpause work apps. Is Hearth the default home app?", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, R.string.unpause_work_apps_failed, Toast.LENGTH_SHORT).show()
                         }
                     },
-                ) { Text("Unpause") }
+                ) { Text(stringResource(R.string.unpause)) }
             },
-            dismissButton = { TextButton(onClick = { askUnpause = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { askUnpause = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 }
 
 /** Why [tile] can't be shown, for a tap. Never says anything about private space. */
-private fun explanation(tile: Tile.Unavailable): String = when (tile.reason) {
-    UnavailableReason.WorkPaused -> "Work apps are paused"
+@StringRes
+private fun explanation(tile: Tile.Unavailable): Int = when (tile.reason) {
+    UnavailableReason.WorkPaused -> R.string.work_apps_paused
     UnavailableReason.Missing ->
-        if (tile.item is WorkspaceItem.Shortcut) "This shortcut isn't available right now" else "This app isn't available right now"
-    UnavailableReason.Hidden -> "This item isn't available. Touch & hold to remove it."
-    UnavailableReason.Unreadable -> "This item was added by a newer version of Hearth. Touch & hold to remove it."
+        if (tile.item is WorkspaceItem.Shortcut) R.string.unavailable_shortcut else R.string.unavailable_app
+    UnavailableReason.Hidden -> R.string.unavailable_hidden
+    UnavailableReason.Unreadable -> R.string.unavailable_unreadable
 }
 
 /** The last known icon (only set on [tile] when it may be shown), or null. */

@@ -140,6 +140,12 @@ Settings → Apps → Default apps → Home app.
 Debug builds use the `.debug` suffix and show up as **Hearth Dev** with an orange icon, so
 they install alongside the release build and are easy to tell apart.
 
+User-visible text lives in `app/src/main/res/values/strings.xml` (English only for now),
+read with `stringResource` / `pluralStringResource` in Compose and `getString` elsewhere.
+Lint fails on hard-coded text in XML, and `HardcodedTextTest` fails on literals passed to
+`Text(…)`, content descriptions, click labels, toasts, settings titles and menu actions in
+Kotlin. Log messages and other developer-only strings stay in code.
+
 ### Release builds
 
 **One-time setup** (inside the dev shell, with `gh` logged in):
