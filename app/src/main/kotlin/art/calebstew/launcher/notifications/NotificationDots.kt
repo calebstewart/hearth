@@ -37,7 +37,7 @@ fun <K, P> collectDots(posted: Iterable<PostedNotification<K, P>>): Map<K, Dot<P
         .groupBy { it.owner }
         .mapValues { (_, list) ->
             Dot(
-                count = list.sumOf { it.number.coerceAtLeast(1) }.coerceAtMost(MAX_COUNT),
+                count = list.sumOf { it.number.coerceIn(1, MAX_COUNT) }.coerceAtMost(MAX_COUNT),
                 latest = list.maxBy { it.postTime }.preview,
             )
         }

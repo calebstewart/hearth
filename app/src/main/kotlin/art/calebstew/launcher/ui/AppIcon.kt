@@ -18,6 +18,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -44,8 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import art.calebstew.launcher.LauncherViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.notifications.NotificationPreview
 import art.calebstew.launcher.notifications.PackageUser
@@ -89,8 +90,11 @@ fun AppIcon(
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val currentApp by rememberUpdatedState(app)
     val currentSource by rememberUpdatedState(dragSource)
-    val dots by vm.notificationDots.collectAsStateWithLifecycle()
-    val dot = dots[PackageUser(app.packageName, app.key.user)]
+    // The map is only read inside derivedStateOf, so a notification for one app recomposes
+    // that app's icon rather than every icon on screen.
+    val dots = vm.notificationDots.collectAsStateWithLifecycle()
+    val owner = PackageUser(app.packageName, app.key.user)
+    val dot by remember(dots, owner) { derivedStateOf { dots.value[owner] } }
 
     Column(
         modifier = modifier

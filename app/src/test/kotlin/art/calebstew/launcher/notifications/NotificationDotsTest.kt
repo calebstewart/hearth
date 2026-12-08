@@ -60,6 +60,9 @@ class NotificationDotsTest {
     @Test
     fun `count is capped`() {
         assertEquals(999, collectDots(listOf(posted("a", number = 5000))).getValue("a").count)
+        // Huge app-supplied numbers don't overflow the sum.
+        val huge = listOf(posted("a", number = Int.MAX_VALUE), posted("a", number = Int.MAX_VALUE))
+        assertEquals(999, collectDots(huge).getValue("a").count)
     }
 
     @Test

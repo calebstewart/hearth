@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val TAG = "NotificationDots"
@@ -50,10 +51,25 @@ class NotificationDotsService : NotificationListenerService() {
     private val refresh = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val cancelFn: (String) -> Unit = { cancelNotification(it) }
 
+    // Guards publishing against stop(), so a read that was in flight when the listener
+    // disconnected can't republish dots after they were cleared.
+    private val lock = Any()
+
+    // Keys of the notifications counted in the last read. Updates to other ongoing or summary
+    // notifications (download progress, media) can't change any dot, so they skip the re-read.
+    @Volatile
+    private var dottedKeys: Set<String> = emptySet()
+
     override fun onListenerConnected() {
         canceller = cancelFn
+        scope?.cancel()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).apply {
-            launch { refresh.collect { _dots.value = readDots() } }
+            launch {
+                refresh.collect {
+                    val dots = readDots()
+                    synchronized(lock) { if (isActive) _dots.value = dots }
+                }
+            }
         }
         refresh.tryEmit(Unit)
     }
@@ -68,11 +84,18 @@ class NotificationDotsService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
-        refresh.tryEmit(Unit)
+        if (mayChangeDots(sbn)) refresh.tryEmit(Unit)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
-        refresh.tryEmit(Unit)
+        if (mayChangeDots(sbn)) refresh.tryEmit(Unit)
+    }
+
+    private fun mayChangeDots(sbn: StatusBarNotification?): Boolean {
+        if (sbn == null) return true
+        val flags = sbn.notification.flags
+        val neverDotted = flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_GROUP_SUMMARY) != 0
+        return !neverDotted || sbn.key in dottedKeys
     }
 
     // Channel or app dot settings changed.
@@ -82,9 +105,12 @@ class NotificationDotsService : NotificationListenerService() {
 
     private fun stop() {
         if (canceller === cancelFn) canceller = null
-        scope?.cancel()
-        scope = null
-        _dots.value = emptyMap()
+        synchronized(lock) {
+            scope?.cancel()
+            scope = null
+            dottedKeys = emptySet()
+            _dots.value = emptyMap()
+        }
     }
 
     private fun readDots(): Map<PackageUser, NotificationDot> {
@@ -96,30 +122,30 @@ class NotificationDotsService : NotificationListenerService() {
         }
         val ranking = currentRanking
         val tmp = Ranking()
-        return collectDots(
-            active.map { sbn ->
-                val n = sbn.notification
-                val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-                val text = n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-                PostedNotification(
-                    owner = PackageUser(sbn.packageName, sbn.user),
-                    ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
-                    groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
-                    // A missing ranking is a race with an update that will refresh again.
-                    canShowBadge = ranking?.getRanking(sbn.key, tmp) != true || tmp.canShowBadge(),
-                    hasContent = title.isNotBlank() || text.isNotBlank(),
-                    number = n.number,
-                    postTime = sbn.postTime,
-                    preview = NotificationPreview(
-                        key = sbn.key,
-                        title = title,
-                        text = text,
-                        contentIntent = n.contentIntent,
-                        autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
-                    ),
-                )
-            },
-        )
+        val posted = active.map { sbn ->
+            val n = sbn.notification
+            val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val text = n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+            PostedNotification(
+                owner = PackageUser(sbn.packageName, sbn.user),
+                ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
+                groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+                // A missing ranking is a race with an update that will refresh again.
+                canShowBadge = ranking?.getRanking(sbn.key, tmp) != true || tmp.canShowBadge(),
+                hasContent = title.isNotBlank() || text.isNotBlank(),
+                number = n.number,
+                postTime = sbn.postTime,
+                preview = NotificationPreview(
+                    key = sbn.key,
+                    title = title,
+                    text = text,
+                    contentIntent = n.contentIntent,
+                    autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
+                ),
+            )
+        }
+        dottedKeys = posted.filter { it.showsDot() }.mapTo(HashSet()) { it.preview.key }
+        return collectDots(posted)
     }
 
     companion object {
