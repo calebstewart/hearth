@@ -80,6 +80,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             ws.inContainer(Container.Home).mapNotNull { item -> byKey[item.key]?.let { PlacedApp(it, item.pos) } }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /** Number of home pages (at least one). */
+    val homePageCount: StateFlow<Int> = prefs.workspace
+        .map { it.pageCount }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, prefs.workspace.value.pageCount)
+
     /**
      * One entry per dock slot. Pinned apps keep their slot; empty slots are filled, left to
      * right, with suggestions not already pinned in the dock (like Pixel).
@@ -130,9 +135,19 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         actions.launch(app, view, bounds)
     }
 
-    /** Drop [key] (dragged from [from], or new if null) at [to]. False if rejected. */
-    fun drop(key: AppKey, from: ItemPos?, to: ItemPos): Boolean =
-        prefs.updateWorkspace { it.drop(key, from, to, grid.value) }
+    /**
+     * Drop [key] (dragged from [from], or new if null) at [to].
+     *
+     * @return [to] with its page renumbered for any empty page the move removed (the page
+     *   to show afterwards), or null if the drop was rejected.
+     */
+    fun drop(key: AppKey, from: ItemPos?, to: ItemPos): ItemPos? {
+        var landed = to
+        val ok = prefs.updateWorkspace { ws ->
+            ws.drop(key, from, to, grid.value)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
+        }
+        return if (ok) landed else null
+    }
 
     fun remove(pos: ItemPos) = prefs.updateWorkspace { it.remove(pos) }
     fun addToHome(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Home, grid.value) }
