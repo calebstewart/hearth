@@ -113,6 +113,11 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
     } catch (e: SecurityException) {
         Log.w(TAG, "Can't change quiet mode; is Hearth the default home app?", e)
         false
+    } catch (e: IllegalArgumentException) {
+        // Before Android 15 every other profile counts as work (the type isn't visible), but
+        // the system only accepts managed profiles here; a clone profile would throw.
+        Log.w(TAG, "Can't change quiet mode for $user", e)
+        false
     }
 
     /**

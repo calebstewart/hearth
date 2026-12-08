@@ -214,7 +214,7 @@ private fun DrawerPageContent(
 
     fun setWorkPaused(paused: Boolean) {
         if (!vm.setWorkPaused(paused)) {
-            Toast.makeText(context, "Only the default home app can pause work apps", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, if (paused) "Couldn't pause work apps. Is Hearth the default home app?" else "Couldn't unpause work apps. Is Hearth the default home app?", Toast.LENGTH_SHORT).show()
         }
     }
 
