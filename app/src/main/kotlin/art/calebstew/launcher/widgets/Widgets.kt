@@ -69,8 +69,10 @@ class Widgets private constructor(context: Context) {
     fun cellSize(grid: GridSize): CellSize {
         measuredCell?.takeIf { it.first == grid }?.let { return it.second }
         val metrics = appContext.resources.configuration
-        val width = metrics.screenWidthDp.toFloat()
-        val height = metrics.screenHeightDp.toFloat()
+        // Portrait, like the measured cells (home only reports its portrait layout), so a
+        // widget added before home has been laid out in portrait gets its portrait span.
+        val width = minOf(metrics.screenWidthDp, metrics.screenHeightDp).toFloat()
+        val height = maxOf(metrics.screenWidthDp, metrics.screenHeightDp).toFloat()
         // Roughly what At a Glance, the dock, the search pill and system bars leave over.
         val gridHeight = maxOf(height - ESTIMATED_CHROME_DP, height / 2)
         return CellSize((width - 16f) / grid.homeColumns, gridHeight / grid.homeRows)
