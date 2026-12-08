@@ -17,6 +17,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
   restoring hidden suggestions, Usage access, wallpaper and default home app.
+- Themed (monochrome) icons in your wallpaper colours, and an icon-shape choice (system,
+  circle, squircle, rounded square). Older non-adaptive icons sit on a matching shape.
 - Personal and work-profile apps (work apps are badged). Private space isn't shown yet.
 
 ## App suggestions
@@ -111,6 +113,5 @@ to `main` and on pull requests.
 ## Roadmap ideas
 
 - Widgets (`AppWidgetHost`), pinned shortcuts from other apps, and multiple home pages.
-- Themed (monochrome) icons and the icon-shape setting.
 - Private space section (needs `ACCESS_HIDDEN_PROFILES`).
 - At a Glance extras (next calendar event, weather).

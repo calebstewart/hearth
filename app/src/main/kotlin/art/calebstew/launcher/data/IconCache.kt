@@ -10,19 +10,27 @@ import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Renders app icons (badged for work profile apps) to bitmaps once and keeps them around. */
+/**
+ * Rendered app icons, keyed by app, size and [IconStyle]. A theme or setting change yields
+ * a new style, so stale renders simply stop being hit and age out of the LRU.
+ */
 class IconCache(context: Context) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val density = context.resources.displayMetrics.densityDpi
-    private val cache = LruCache<Any, ImageBitmap>(400)
+    private val renderer = IconRenderer(context.applicationContext)
+    private val cache = LruCache<Key, ImageBitmap>(400)
 
-    fun peek(app: AppEntry): ImageBitmap? = cache.get(app.key)
+    private data class Key(val app: AppKey, val sizePx: Int, val style: IconStyle)
 
-    suspend fun icon(app: AppEntry, sizePx: Int): ImageBitmap =
-        cache.get(app.key) ?: withContext(Dispatchers.IO) {
-            app.info.getBadgedIcon(density).toBitmap(sizePx, sizePx).asImageBitmap()
-                .also { cache.put(app.key, it) }
+    fun peek(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap? = cache.get(Key(app.key, sizePx, style))
+
+    suspend fun icon(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap {
+        val key = Key(app.key, sizePx, style)
+        return cache.get(key) ?: withContext(Dispatchers.IO) {
+            renderer.render(app.info.getIcon(density), app.key.user, sizePx, style).asImageBitmap()
+                .also { cache.put(key, it) }
         }
+    }
 
     suspend fun shortcutIcon(shortcut: ShortcutInfo, sizePx: Int): ImageBitmap? =
         withContext(Dispatchers.IO) {
@@ -30,6 +38,4 @@ class IconCache(context: Context) {
                 launcherApps.getShortcutIconDrawable(shortcut, density)?.toBitmap(sizePx, sizePx)?.asImageBitmap()
             }.getOrNull()
         }
-
-    fun clear() = cache.evictAll()
 }

@@ -40,6 +40,12 @@ class LauncherSettings(context: Context) {
     private val _swipeDownForNotifications = MutableStateFlow(prefs.getBoolean(KEY_SWIPE_DOWN, true))
     val swipeDownForNotifications: StateFlow<Boolean> = _swipeDownForNotifications.asStateFlow()
 
+    private val _themedIcons = MutableStateFlow(prefs.getBoolean(KEY_THEMED_ICONS, false))
+    val themedIcons: StateFlow<Boolean> = _themedIcons.asStateFlow()
+
+    private val _iconShape = MutableStateFlow(readIconShape())
+    val iconShape: StateFlow<IconShape> = _iconShape.asStateFlow()
+
     private val _blockedSuggestions = MutableStateFlow(readBlocked())
 
     /** Packages the user asked never to be suggested. */
@@ -53,6 +59,8 @@ class LauncherSettings(context: Context) {
             KEY_DRAWER_SUGGESTIONS -> _drawerSuggestions.value = prefs.getBoolean(key, true)
             KEY_SWIPE_DOWN -> _swipeDownForNotifications.value = prefs.getBoolean(key, true)
             KEY_BLOCKED -> _blockedSuggestions.value = readBlocked()
+            KEY_THEMED_ICONS -> _themedIcons.value = prefs.getBoolean(key, false)
+            KEY_ICON_SHAPE -> _iconShape.value = readIconShape()
         }
     }
 
@@ -66,6 +74,8 @@ class LauncherSettings(context: Context) {
     fun setDockSuggestions(on: Boolean) = prefs.edit { putBoolean(KEY_DOCK_SUGGESTIONS, on) }
     fun setDrawerSuggestions(on: Boolean) = prefs.edit { putBoolean(KEY_DRAWER_SUGGESTIONS, on) }
     fun setSwipeDownForNotifications(on: Boolean) = prefs.edit { putBoolean(KEY_SWIPE_DOWN, on) }
+    fun setThemedIcons(on: Boolean) = prefs.edit { putBoolean(KEY_THEMED_ICONS, on) }
+    fun setIconShape(shape: IconShape) = prefs.edit { putString(KEY_ICON_SHAPE, shape.name) }
 
     fun blockSuggestion(packageName: String) = setBlocked(readBlocked() + packageName)
     fun unblockSuggestion(packageName: String) = setBlocked(readBlocked() - packageName)
@@ -90,6 +100,10 @@ class LauncherSettings(context: Context) {
         old.edit { remove(KEY_BLOCKED) }
     }
 
+    private fun readIconShape(): IconShape =
+        prefs.getString(KEY_ICON_SHAPE, null)?.let { name -> IconShape.entries.firstOrNull { it.name == name } }
+            ?: IconShape.System
+
     private fun readGrid(): GridPreset =
         prefs.getString(KEY_GRID, null)?.let { name -> GridPreset.entries.firstOrNull { it.name == name } }
             ?: GridPreset.G5x5
@@ -100,5 +114,7 @@ class LauncherSettings(context: Context) {
         const val KEY_DRAWER_SUGGESTIONS = "drawer_suggestions"
         const val KEY_SWIPE_DOWN = "swipe_down_notifications"
         const val KEY_BLOCKED = "blocked_suggestions"
+        const val KEY_THEMED_ICONS = "themed_icons"
+        const val KEY_ICON_SHAPE = "icon_shape"
     }
 }
