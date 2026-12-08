@@ -300,4 +300,126 @@ class UnresolvedItemsTest {
         assertEquals(a, ws.drop(a, dock(0), dock(2), size)!!.layout()[dock(2)])
         assertEquals(b, ws.drop(b, home(1, 1), dock(1), size)!!.layout()[dock(1)])
     }
+
+    // Moving an app's home copy into the dock (#45)
+
+    private val a = Key.Resolved("com.example.a/.Main", 0)
+    private val b = Key.Resolved("com.example.b/.Main", 0)
+
+    private fun Key.stored(): StoredItem = when (this) {
+        is Key.Resolved -> StoredItem.App(name, user)
+        is Key.Unresolved -> stored
+    }
+
+    /** Dock entries that are [key], resolved or not. */
+    private fun Workspace<Key>.dockCopies(key: Key.Resolved) =
+        inContainer(Container.Dock).count { it.key.stored().isSameItem(key.stored()) }
+
+    /** What LauncherViewModel.drop does: refuse a duplicate, otherwise drop. */
+    private fun Workspace<Key>.checkedDrop(key: Key.Resolved, from: ItemPos?, to: ItemPos) =
+        if (duplicates(key, from, to)) null else drop(key, from, to, size)
+
+    @Test
+    fun `a home copy isn't moved into the dock beside the dock's own copy`() {
+        val ws = Workspace<Key>(listOf(PlacedItem(a, dock(0)), PlacedItem(a, home(1, 1))))
+        // Onto a free slot.
+        assertTrue(ws.duplicates(a, from = home(1, 1), to = dock(2)))
+        assertNull(ws.checkedDrop(a, home(1, 1), dock(2)))
+        // Onto another app's slot: that would swap, but still give two copies.
+        val withB = Workspace(ws.items + PlacedItem(b, dock(1)))
+        assertTrue(withB.duplicates(a, from = home(1, 1), to = dock(1)))
+        // Unchecked, both would indeed give two dock copies.
+        assertEquals(2, ws.drop(a, home(1, 1), dock(2), size)!!.dockCopies(a))
+        assertEquals(2, withB.drop(a, home(1, 1), dock(1), size)!!.dockCopies(a))
+    }
+
+    @Test
+    fun `a home copy isn't moved into the dock while an unresolved copy is there`() {
+        val w = Key.Resolved("com.example.w/.Main", 10)
+        // Stored in the long form: still the same app.
+        val stored = Key.Unresolved(StoredItem.App("com.example.w/com.example.w.Main", 10))
+        val ws = Workspace<Key>(listOf(PlacedItem(stored, dock(0)), PlacedItem(w, home(0, 0))))
+        assertTrue(ws.duplicates(w, from = home(0, 0), to = dock(1)))
+        // Onto the unresolved copy it swaps: one copy each in the dock and at home.
+        assertFalse(ws.duplicates(w, from = home(0, 0), to = dock(0)))
+        val out = ws.checkedDrop(w, home(0, 0), dock(0))!!
+        assertEquals(mapOf(dock(0) to w, home(0, 0) to stored), out.layout())
+    }
+
+    @Test
+    fun `a home copy dropped on the dock's own copy swaps with it`() {
+        val ws = Workspace<Key>(listOf(PlacedItem(a, dock(1)), PlacedItem(b, dock(0)), PlacedItem(a, home(2, 3))))
+        assertFalse(ws.duplicates(a, from = home(2, 3), to = dock(1)))
+        val out = ws.checkedDrop(a, home(2, 3), dock(1))!!
+        assertEquals(mapOf(dock(0) to b, dock(1) to a, home(2, 3) to a), out.layout())
+        assertEquals(1, out.dockCopies(a))
+    }
+
+    @Test
+    fun `a home copy dropped on a dock copy it can't swap with is refused`() {
+        // A malformed dock entry with a span: drop wouldn't swap, but put the home copy beside it.
+        val ws = Workspace<Key>(listOf(PlacedItem(a, dock(0), Span(2, 1)), PlacedItem(a, home(0, 0))))
+        assertEquals(2, ws.drop(a, home(0, 0), dock(0), size)!!.dockCopies(a))
+        assertTrue(ws.duplicates(a, from = home(0, 0), to = dock(0)))
+    }
+
+    @Test
+    fun `a stale drag origin counts as a new item`() {
+        // The home copy was removed (or moved) while it was being dragged: drop adds a new copy.
+        val ws = Workspace<Key>(listOf(PlacedItem(a, dock(0)), PlacedItem(b, home(1, 1))))
+        assertTrue(ws.duplicates(a, from = home(1, 1), to = dock(2)))
+        assertTrue(ws.duplicates(a, from = home(3, 3), to = dock(0)))
+        assertFalse(ws.duplicates(b, from = home(3, 3), to = dock(2)))
+    }
+
+    @Test
+    fun `dock moves, other apps and drops at home still go through when the dock has a copy`() {
+        val other = Key.Resolved("com.example.a/.Main", 10)
+        val ws = Workspace<Key>(
+            listOf(
+                PlacedItem(a, dock(0)),
+                PlacedItem(b, dock(1)),
+                PlacedItem(a, home(0, 0)),
+                PlacedItem(other, home(1, 0)),
+                PlacedItem(Key.Resolved("com.example.c/.Main", 0), home(2, 0)),
+            ),
+        )
+        // Within the dock: to a free slot, and swapping with another app.
+        assertEquals(mapOf(dock(2) to a, dock(1) to b), ws.checkedDrop(a, dock(0), dock(2))!!.inContainer(Container.Dock).associate { it.pos to it.key })
+        assertEquals(mapOf(dock(1) to a, dock(0) to b), ws.checkedDrop(a, dock(0), dock(1))!!.inContainer(Container.Dock).associate { it.pos to it.key })
+        assertEquals(b, ws.checkedDrop(b, dock(1), dock(2))!!.layout()[dock(2)])
+        // From home: the same app in another profile, and an app not in the dock (swapping too).
+        assertEquals(other, ws.checkedDrop(other, home(1, 0), dock(2))!!.layout()[dock(2)])
+        val swapped = ws.checkedDrop(Key.Resolved("com.example.c/.Main", 0), home(2, 0), dock(1))!!
+        assertEquals(Key.Resolved("com.example.c/.Main", 0), swapped.layout()[dock(1)])
+        assertEquals(b, swapped.layout()[home(2, 0)])
+        // Within home, and a dock copy moved home.
+        assertEquals(a, ws.checkedDrop(a, home(0, 0), home(3, 3))!!.layout()[home(3, 3)])
+        assertEquals(a, ws.checkedDrop(a, dock(0), home(3, 3))!!.layout()[home(3, 3)])
+    }
+
+    @Test
+    fun `no drop adds a dock copy, and only drops that would are refused`() {
+        val c = Key.Resolved("com.example.c/.Main", 0)
+        val layouts = listOf<List<PlacedItem<Key>>>(
+            listOf(PlacedItem(a, dock(0)), PlacedItem(a, home(0, 0)), PlacedItem(b, home(1, 0))),
+            listOf(PlacedItem(a, dock(0)), PlacedItem(b, dock(1)), PlacedItem(a, home(0, 0)), PlacedItem(c, home(1, 0))),
+            listOf(PlacedItem(a, dock(2)), PlacedItem(b, dock(1)), PlacedItem(c, dock(0)), PlacedItem(a, home(3, 3)), PlacedItem(b, home(0, 0))),
+            listOf(PlacedItem(Key.Unresolved(app("a")), dock(1)), PlacedItem(a, home(2, 2)), PlacedItem(b, dock(0))),
+            listOf(PlacedItem(b, home(1, 1)), PlacedItem(c, dock(2)), PlacedItem(a, home(0, 0))),
+        ).map { Workspace<Key>(it) }
+        val targets = size.positions(Container.Dock) + size.positions(Container.Home)
+        for (ws in layouts) {
+            val drags = ws.items.mapNotNull { placed -> (placed.key as? Key.Resolved)?.let { it to placed.pos } } +
+                listOf(a, b, c).map { it to null }
+            for ((key, from) in drags) for (to in targets) {
+                val before = ws.dockCopies(key)
+                val unchecked = ws.drop(key, from, to, size)
+                val refused = ws.duplicates(key, from, to)
+                val what = "$key from $from to $to in ${ws.layout()}"
+                if (!refused) assertTrue(what, unchecked == null || unchecked.dockCopies(key) <= maxOf(before, 1))
+                else assertTrue(what, unchecked != null && unchecked.dockCopies(key) > 1 || before >= 1 && from == null)
+            }
+        }
+    }
 }
