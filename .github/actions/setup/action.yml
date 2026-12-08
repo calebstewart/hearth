@@ -1,0 +1,25 @@
+name: Set up build environment
+description: Install Nix, restore the Nix store and Gradle caches, and pre-build the dev shell.
+
+runs:
+  using: composite
+  steps:
+    - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+    # The Android SDK comes from the flake, so cache /nix keyed on the flake inputs.
+    - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+      with:
+        primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+        restore-prefixes-first-match: nix-${{ runner.os }}-
+        gc-max-store-size-linux: 4G
+        # Only main writes the cache; tags and PRs reuse it.
+        save: ${{ github.ref == 'refs/heads/main' }}
+
+    # Basic (open-source) caching provider for ~/.gradle; writes only from main by default.
+    - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      with:
+        cache-provider: basic
+
+    - name: Build dev shell
+      shell: bash
+      run: nix develop --command true

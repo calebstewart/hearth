@@ -56,9 +56,42 @@ Debug builds use the `.debug` suffix, so they install alongside a release build.
 
 ### Release builds
 
-Create an untracked `keystore.properties` in the repo root (`storeFile`, `storePassword`,
-`keyAlias`, `keyPassword`), then run `./gradlew assembleRelease`. Keep the keystore safe:
-updates must be signed with the same key.
+**One-time setup** (inside the dev shell, with `gh` logged in):
+
+```sh
+scripts/setup-release-signing.sh        # keystore defaults to ~/.android/hearth-release.jks
+```
+
+The script does three things:
+
+- generates the release key;
+- writes the untracked `keystore.properties` for local release builds;
+- uploads the `RELEASE_*` GitHub secrets and the `RELEASE_CERT_SHA256` variable.
+
+Back up the keystore and `keystore.properties`. Updates only install if they're signed with
+the same key.
+
+**Publishing a release:**
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+[`release.yml`](.github/workflows/release.yml) then runs tests and lint, builds a signed
+APK, and checks the signature. It refuses the debug key or any certificate other than
+`RELEASE_CERT_SHA256`. It then publishes `hearth-v0.2.0.apk` as a GitHub Release.
+`versionCode` comes from the tag (`1.2.3` → `1002003`), so each release upgrades the last.
+Local builds are `0.0.0-dev` (versionCode 1) unless you pass `-Phearth.version=X.Y.Z`.
+
+**Installing on the phone with [Obtainium](https://github.com/ImranR98/Obtainium):** add the
+app with source URL `https://github.com/calebstewart/hearth`. Obtainium checks Releases and
+offers each new APK as an update.
+
+Without `keystore.properties`, local release builds are signed with the debug key. Uninstall
+that copy once before installing a properly signed release.
+
+[`ci.yml`](.github/workflows/ci.yml) runs unit tests, lint and a debug build on every push
+to `main` and on pull requests.
 
 ## Platform limits
 
