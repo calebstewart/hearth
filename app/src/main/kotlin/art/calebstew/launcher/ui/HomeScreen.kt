@@ -1,12 +1,15 @@
 package art.calebstew.launcher.ui
 
 import android.appwidget.AppWidgetProviderInfo
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,7 +52,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -133,7 +138,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
     LaunchedEffect(events) {
         events.collect {
             drag.cancel()
-            widgetUi.resizing = null
+            widgetUi.deselect()
             pickerOpen = false
             when (it) {
                 // Pixel: Home closes the drawer, or if home is already showing, goes to page 0.
@@ -156,19 +161,22 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
             focusManager.clearFocus()
             keyboard?.hide()
             drawer.close()
-            widgetUi.resizing = null
+            widgetUi.deselect()
         }
     }
 
-    // Resize mode ends when the page changes or the drawer starts to open.
+    // A selected widget is deselected when the page changes or the drawer starts to open.
     LaunchedEffect(widgetUi) {
         snapshotFlow { pages.pager.currentPage to (drawer.progress > 0f) }.distinctUntilChanged().collect {
-            widgetUi.resizing = null
+            widgetUi.deselect()
         }
     }
 
     // Only flips at the ends of a drag, so it doesn't recompose on every frame.
     val drawerShowing by remember { derivedStateOf { drawer.progress > 0f } }
+
+    // Back deselects a selected widget (the drawer's handler below takes over while it shows).
+    BackHandler(enabled = widgetUi.selection is WidgetSelection.Selected) { widgetUi.deselect() }
 
     // Predictive back: the drawer sinks slightly with the back gesture, then closes or
     // springs back if the gesture is cancelled.
@@ -211,16 +219,29 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
             SideEffect { drawer.travelPx = pill.travelPx }
             val shadeTrigger = with(density) { 16.dp.toPx() }
 
+            val rootCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
             Box(
                 Modifier
                     .fillMaxSize()
+                    .onGloballyPositioned { rootCoords[0] = it }
+                    // Any touch away from a selected widget, its handles and its menu
+                    // deselects it. Watched before anything else sees the touch, and not
+                    // consumed: the touch still does whatever it would have.
+                    .pointerInput(widgetUi) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            rootCoords[0]?.takeIf { it.isAttached }?.let { widgetUi.onDown(it.localToRoot(down.position)) }
+                        }
+                    }
                     .launcherGestures(
                         drawer = drawer,
                         isListAtTop = { drawerContent.isAtTop },
-                        // Also while resizing a widget (its handles take vertical drags), and on
-                        // a widget's list, which scrolls instead.
+                        // Also while a widget is selected (its handles take vertical drags; a
+                        // touch elsewhere deselects it first, below), and on a widget's list,
+                        // which scrolls instead.
                         isIconHeld = {
-                            drag.iconHeld || drag.session != null || widgetUi.resizing != null || drag.scrollableWidgetTouched
+                            drag.iconHeld || drag.session != null ||
+                                widgetUi.selection != WidgetSelection.None || drag.scrollableWidgetTouched
                         },
                         shadeTriggerPx = shadeTrigger,
                         onDrawerDragStart = {
@@ -425,8 +446,9 @@ private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean,
             modifier = Modifier.fillMaxSize(),
             // Off while the drawer shows: horizontal swipes through gaps in the drawer (status
             // bar, around the search field) would otherwise page the hidden home screen.
-            // Off while resizing a widget too, so handle drags don't turn the page.
-            userScrollEnabled = enabled && widgetUi.resizing == null,
+            // A selected widget's resize handles consume their drags, so they don't turn
+            // the page.
+            userScrollEnabled = enabled,
             // Keep every page composed: a dragged icon's gesture lives in its source page, so
             // that page must not be disposed when an edge drag turns away from it.
             beyondViewportPageCount = pages.count,
@@ -489,7 +511,7 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                     val remove = listOf(IconMenuAction(R.string.remove) { vm.remove(pos) })
                     when (tile) {
                         is Tile.Widget -> Box(Modifier.fillMaxSize().padding(WidgetInset)) {
-                            WidgetTile(tile, pos, span, vm, hidden = drag.isDragSource(pos))
+                            WidgetTile(tile, pos, span, CellSize(cellW.value, cellH.value), vm, hidden = drag.isDragSource(pos))
                         }
                         is Tile.App -> AppIcon(
                             app = tile.app,
@@ -522,19 +544,20 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
             }
         }
 
-        // Resize mode: above everything on the page, so taps elsewhere end it.
-        val resizing = widgetUi.resizing
-        items.firstOrNull { (it.tile as? Tile.Widget)?.item?.appWidgetId == resizing }?.let { placed ->
-            val info = (placed.tile as Tile.Widget).info ?: return@let
-            WidgetResizeFrame(
+        // The selected widget's handles and menu, above everything on the page.
+        val selected = widgetUi.selection as? WidgetSelection.Selected
+        items.firstOrNull { (it.tile as? Tile.Widget)?.item?.appWidgetId == selected?.appWidgetId }?.let { placed ->
+            val tile = placed.tile as Tile.Widget
+            WidgetSelectionFrame(
+                appWidgetId = tile.item.appWidgetId,
+                info = tile.info,
                 pos = placed.pos,
                 span = placed.span,
-                spec = vm.widgetSpec(info),
+                menu = selected?.menu == true,
                 grid = grid,
                 cellW = cellW,
                 cellH = cellH,
                 vm = vm,
-                onExit = { widgetUi.resizing = null },
             )
         }
     }

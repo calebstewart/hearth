@@ -168,4 +168,49 @@ class WidgetSizingTest {
         assertFalse(m.matches(GridSize(4, 6, 4), 915, 412))
         assertFalse(m.matches(GridSize(5, 6, 4), 841, 380)) // display size or density changed
     }
+
+    @Test
+    fun `accessibility resize steps grow right or left and shrink from the right`() {
+        val min = Span(1, 1)
+        val max = Span(4, 4)
+        // 2×2 at (1, 1) in a 4×4 grid.
+        assertEquals(
+            listOf(home(1, 1) to Span(3, 2), home(0, 1) to Span(3, 2)),
+            WidgetSizing.resizeSteps(home(1, 1), Span(2, 2), horizontal = true, grow = true, min, max, grid),
+        )
+        assertEquals(
+            listOf(home(1, 1) to Span(1, 2)),
+            WidgetSizing.resizeSteps(home(1, 1), Span(2, 2), horizontal = true, grow = false, min, max, grid),
+        )
+        assertEquals(
+            listOf(home(1, 1) to Span(2, 3), home(1, 0) to Span(2, 3)),
+            WidgetSizing.resizeSteps(home(1, 1), Span(2, 2), horizontal = false, grow = true, min, max, grid),
+        )
+        // Against the right edge, growing can only take the left edge out.
+        assertEquals(
+            listOf(home(1, 1) to Span(3, 2)),
+            WidgetSizing.resizeSteps(home(2, 1), Span(2, 2), horizontal = true, grow = true, min, max, grid),
+        )
+    }
+
+    @Test
+    fun `accessibility resize steps respect the widget's limits`() {
+        // Already at its largest width and its smallest height.
+        val min = Span(1, 2)
+        val max = Span(2, 4)
+        assertEquals(emptyList<Pair<ItemPos, Span>>(), WidgetSizing.resizeSteps(home(0, 0), Span(2, 2), true, grow = true, min, max, grid))
+        assertEquals(emptyList<Pair<ItemPos, Span>>(), WidgetSizing.resizeSteps(home(0, 0), Span(2, 2), false, grow = false, min, max, grid))
+        // At the top-left corner, a full-grid widget can't grow at all.
+        assertEquals(emptyList<Pair<ItemPos, Span>>(), WidgetSizing.resizeSteps(home(0, 0), Span(4, 4), true, grow = true, Span.ONE, Span(4, 4), grid))
+    }
+
+    @Test
+    fun `moving a widget keeps it on the grid`() {
+        assertEquals(home(0, 1), WidgetSizing.moved(home(1, 1), Span(2, 2), -1, 0, grid))
+        assertEquals(home(2, 1), WidgetSizing.moved(home(1, 1), Span(2, 2), 1, 0, grid))
+        assertNull(WidgetSizing.moved(home(2, 1), Span(2, 2), 1, 0, grid))
+        assertNull(WidgetSizing.moved(home(0, 0), Span(2, 2), 0, -1, grid))
+        assertEquals(home(0, 2), WidgetSizing.moved(home(0, 1), Span(2, 2), 0, 1, grid))
+        assertNull(WidgetSizing.moved(home(0, 2), Span(2, 2), 0, 1, grid))
+    }
 }

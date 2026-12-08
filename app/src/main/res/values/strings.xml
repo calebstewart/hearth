@@ -75,8 +75,17 @@
     <string name="no_widgets">No widgets available</string>
     <!-- Widget picker heading for an app's widgets in the work profile. -->
     <string name="widget_group_work">%1$s (work)</string>
-    <string name="resize_widget">Resize</string>
     <string name="widget_settings">Widget settings</string>
+    <!-- Accessibility actions on a placed widget, standing in for dragging it and its resize
+         handles: move it one cell, or make it one cell bigger or smaller. -->
+    <string name="move_widget_left">Move left</string>
+    <string name="move_widget_right">Move right</string>
+    <string name="move_widget_up">Move up</string>
+    <string name="move_widget_down">Move down</string>
+    <string name="widget_wider">Make wider</string>
+    <string name="widget_narrower">Make narrower</string>
+    <string name="widget_taller">Make taller</string>
+    <string name="widget_shorter">Make shorter</string>
     <string name="widget_settings_failed">Couldn\'t open the widget\'s settings</string>
     <string name="add_widget_failed">Couldn\'t add the widget</string>
     <string name="configure_widget_failed">Couldn\'t set up the widget</string>

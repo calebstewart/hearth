@@ -40,9 +40,12 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   and backing out adds nothing. Apps can also ask to pin a widget (e.g. from their own
   settings); Hearth confirms with the same sheet as shortcuts. Widgets respond to taps and
   scrolling as usual (a vertical swipe on a widget's list scrolls it rather than opening
-  the drawer); long-press one for *Resize* (drag the handles; sizes snap to cells
-  within the widget's own limits), *Widget settings* (if it has them) and *Remove*, or
-  long-press and move to drag it to another spot or page, or to *Remove* at the top.
+  the drawer). Long-press one to pick it up, as on Pixel: move it to another spot or page,
+  or to *Remove* at the top. Let go without moving and it stays selected, with resize
+  handles (drag them; sizes snap to cells within the widget's own limits) and a menu with
+  *Widget settings* (if it has them) and *Remove*; touching anywhere else, Home or back
+  ends that. Screen readers get actions to move it a cell, make it bigger or smaller, open
+  its settings and remove it.
   Dropping an icon on a widget puts it in the nearest free cell; a widget dropped on icons
   goes to the nearest area with room. If the grid gets smaller, a widget that no longer
   fits shrinks (not below its minimum size) or moves to a page with room. Widgets are told
