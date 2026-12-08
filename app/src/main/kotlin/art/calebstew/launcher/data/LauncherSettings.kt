@@ -1,0 +1,98 @@
+package art.calebstew.launcher.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Home grid presets offered in settings (columns x rows); the dock has one slot per column. */
+enum class GridPreset(val columns: Int, val rows: Int) {
+    G4x4(4, 4),
+    G4x5(4, 5),
+    G5x5(5, 5),
+    G5x6(5, 6),
+    ;
+
+    val size: GridSize get() = GridSize(homeColumns = columns, homeRows = rows, dockSlots = columns)
+    val label: String get() = "$columns × $rows"
+}
+
+/**
+ * User preferences, backed by SharedPreferences.
+ *
+ * Every instance listens for changes, so the home screen picks up edits made in the
+ * settings activity straight away (same process, separate instances).
+ */
+class LauncherSettings(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    private val _grid = MutableStateFlow(readGrid())
+    val grid: StateFlow<GridPreset> = _grid.asStateFlow()
+
+    private val _dockSuggestions = MutableStateFlow(prefs.getBoolean(KEY_DOCK_SUGGESTIONS, true))
+    val dockSuggestions: StateFlow<Boolean> = _dockSuggestions.asStateFlow()
+
+    private val _drawerSuggestions = MutableStateFlow(prefs.getBoolean(KEY_DRAWER_SUGGESTIONS, true))
+    val drawerSuggestions: StateFlow<Boolean> = _drawerSuggestions.asStateFlow()
+
+    private val _swipeDownForNotifications = MutableStateFlow(prefs.getBoolean(KEY_SWIPE_DOWN, true))
+    val swipeDownForNotifications: StateFlow<Boolean> = _swipeDownForNotifications.asStateFlow()
+
+    private val _blockedSuggestions = MutableStateFlow(readBlocked())
+
+    /** Packages the user asked never to be suggested. */
+    val blockedSuggestions: StateFlow<Set<String>> = _blockedSuggestions.asStateFlow()
+
+    // Held in a field: SharedPreferences only keeps weak references to listeners.
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            KEY_GRID -> _grid.value = readGrid()
+            KEY_DOCK_SUGGESTIONS -> _dockSuggestions.value = prefs.getBoolean(key, true)
+            KEY_DRAWER_SUGGESTIONS -> _drawerSuggestions.value = prefs.getBoolean(key, true)
+            KEY_SWIPE_DOWN -> _swipeDownForNotifications.value = prefs.getBoolean(key, true)
+            KEY_BLOCKED -> _blockedSuggestions.value = readBlocked()
+        }
+    }
+
+    init {
+        migrateBlockedSuggestions(context)
+        _blockedSuggestions.value = readBlocked()
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun setGrid(preset: GridPreset) = prefs.edit { putString(KEY_GRID, preset.name) }
+    fun setDockSuggestions(on: Boolean) = prefs.edit { putBoolean(KEY_DOCK_SUGGESTIONS, on) }
+    fun setDrawerSuggestions(on: Boolean) = prefs.edit { putBoolean(KEY_DRAWER_SUGGESTIONS, on) }
+    fun setSwipeDownForNotifications(on: Boolean) = prefs.edit { putBoolean(KEY_SWIPE_DOWN, on) }
+
+    fun blockSuggestion(packageName: String) = setBlocked(readBlocked() + packageName)
+    fun unblockSuggestion(packageName: String) = setBlocked(readBlocked() - packageName)
+    fun clearBlockedSuggestions() = setBlocked(emptySet())
+
+    private fun setBlocked(packages: Set<String>) = prefs.edit { putStringSet(KEY_BLOCKED, packages) }
+
+    // Copy: the returned set must not be modified or kept across edits.
+    private fun readBlocked(): Set<String> = prefs.getStringSet(KEY_BLOCKED, emptySet())!!.toSet()
+
+    /** v0.0.2 and earlier kept the blocklist in the layout prefs file. */
+    private fun migrateBlockedSuggestions(context: Context) {
+        val old = context.applicationContext.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+        val legacy = old.getStringSet(KEY_BLOCKED, null) ?: return
+        if (!prefs.contains(KEY_BLOCKED)) prefs.edit { putStringSet(KEY_BLOCKED, legacy.toSet()) }
+        old.edit { remove(KEY_BLOCKED) }
+    }
+
+    private fun readGrid(): GridPreset =
+        prefs.getString(KEY_GRID, null)?.let { name -> GridPreset.entries.firstOrNull { it.name == name } }
+            ?: GridPreset.G5x5
+
+    private companion object {
+        const val KEY_GRID = "grid"
+        const val KEY_DOCK_SUGGESTIONS = "dock_suggestions"
+        const val KEY_DRAWER_SUGGESTIONS = "drawer_suggestions"
+        const val KEY_SWIPE_DOWN = "swipe_down_notifications"
+        const val KEY_BLOCKED = "blocked_suggestions"
+    }
+}

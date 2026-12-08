@@ -14,7 +14,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
   *Don't suggest app*, *App info* and *Uninstall*.
-- Long-press the home background for wallpaper, suggestion access and default-home settings.
+- **Home settings** (long-press the home background, or the gear on Hearth's App info page):
+  grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
+  restoring hidden suggestions, Usage access, wallpaper and default home app.
 - Personal and work-profile apps (work apps are badged). Private space isn't shown yet.
 
 ## App suggestions
@@ -110,5 +112,4 @@ to `main` and on pull requests.
 - Widgets (`AppWidgetHost`), pinned shortcuts from other apps, and multiple home pages.
 - Themed (monochrome) icons and the icon-shape setting.
 - Private space section (needs `ACCESS_HIDDEN_PROFILES`).
-- A settings screen: grid size, suggestion toggles, clearing "don't suggest".
 - At a Glance extras (next calendar event, weather).

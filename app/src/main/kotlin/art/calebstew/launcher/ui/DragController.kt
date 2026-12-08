@@ -43,7 +43,10 @@ class DragSession(val app: AppEntry, val source: DragSource, val icon: ImageBitm
  * Icons start and update a [DragSession]. Drop zones register their layout
  * coordinates, so the target is just a lookup from the finger position (root coordinates).
  */
-class DragController(private val grid: GridSize, private val onDrop: (DragSession, DropTarget?) -> Unit) {
+class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarget?) -> Unit) {
+    /** Updated from composition when the grid size setting changes. */
+    var grid: GridSize = grid
+
     var session by mutableStateOf<DragSession?>(null)
         private set
 
@@ -109,5 +112,7 @@ val LocalDragController = staticCompositionLocalOf<DragController> { error("No D
 @Composable
 fun rememberDragController(grid: GridSize, onDrop: (DragSession, DropTarget?) -> Unit): DragController {
     val latest by rememberUpdatedState(onDrop)
-    return remember(grid) { DragController(grid) { s, t -> latest(s, t) } }
+    // One controller for the screen's lifetime: drop zones register with it during layout,
+    // so replacing it would lose them until the next layout pass.
+    return remember { DragController(grid) { s, t -> latest(s, t) } }.also { it.grid = grid }
 }
