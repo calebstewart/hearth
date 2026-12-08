@@ -106,8 +106,8 @@ class WorkspaceTest {
     }
 
     @Test
-    fun `fitTo resolves collisions and drops items with no room`() {
-        // Two items clamp onto the same cell; one dock item has nowhere to go.
+    fun `fitTo resolves collisions and moves dock items with no room home`() {
+        // Two items clamp onto the same cell; one dock item has no slot left.
         val layout = Workspace(
             listOf(
                 PlacedItem("a", home(3, 0)),
@@ -124,7 +124,21 @@ class WorkspaceTest {
         assertEquals("a", out.at(home(2, 0))?.key)
         assertEquals("b", out.at(home(1, 0))?.key)
         assertEquals(listOf("d0", "d3"), out.inContainer(Container.Dock).sortedBy { it.pos.x }.map { it.key })
-        assertNull(out.items.firstOrNull { it.key == "d4" })
+        // The first free home cell, after the home items have been placed.
+        assertEquals(home(0, 0), out.items.single { it.key == "d4" }.pos)
+    }
+
+    @Test
+    fun `fitTo moves dock overflow to a new home page when the pages are full`() {
+        val full = GridSize(homeColumns = 2, homeRows = 1, dockSlots = 3)
+        val layout = Workspace(
+            listOf(PlacedItem("a", home(0, 0)), PlacedItem("b", home(1, 0)), PlacedItem("d0", dock(0)), PlacedItem("d1", dock(1)), PlacedItem("d2", dock(2))),
+        )
+        val out = layout.fitTo(full.copy(dockSlots = 1))
+        assertEquals(5, out.items.size)
+        assertEquals(dock(0), out.items.single { it.key == "d0" }.pos)
+        assertEquals(home(0, 0, page = 1), out.items.single { it.key == "d1" }.pos)
+        assertEquals(home(1, 0, page = 1), out.items.single { it.key == "d2" }.pos)
     }
 
     @Test

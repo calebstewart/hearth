@@ -80,28 +80,51 @@ const val REQUEST_RECONFIGURE_WIDGET = 0x4ea8
  *
  * Views are cached by widget id so a widget keeps its view (and its scroll position, and
  * doesn't flash) when it moves to another cell or page, which recreates its composable.
+ * A view is released ([Widgets.releaseView]) once its widget is no longer shown ([retain])
+ * and when the home screen goes ([clear]), so neither this cache nor the widget host keeps
+ * views, and through them the activity, that won't be shown again.
  */
 @Stable
 class WidgetUi(private val widgets: Widgets) {
-    private val views = HashMap<Int, AppWidgetHostView>()
+    /** Each widget's view, with the context it was made with. */
+    private val views = HashMap<Int, Pair<Context, AppWidgetHostView>>()
 
     /** The widget id being resized, or null. */
     var resizing by mutableStateOf<Int?>(null)
 
+    /** The view of [appWidgetId], made with [context] (the activity's). */
     fun view(context: Context, appWidgetId: Int, info: AppWidgetProviderInfo?): AppWidgetHostView {
-        val view = views.getOrPut(appWidgetId) { widgets.createView(context, appWidgetId, info) }
+        // A cached view made with another context (shouldn't happen: this lives as long as
+        // the activity's composition) would keep that context and its resources.
+        views[appWidgetId]?.takeIf { it.first !== context }?.let { (_, stale) ->
+            views.remove(appWidgetId)
+            stale.detach()
+            widgets.releaseView(stale)
+        }
+        val view = views.getOrPut(appWidgetId) { context to widgets.createView(context, appWidgetId, info) }.second
         // A moved widget's old composable may not have released the view yet.
-        (view.parent as? ViewGroup)?.removeView(view)
+        view.detach()
         return view
     }
 
-    /** Forget views of widgets no longer placed. */
+    /** Release the views of widgets no longer shown: removed, or now shown as placeholders. */
     fun retain(ids: Set<Int>) {
+        val gone = views.filterKeys { it !in ids }.values.map { it.second }
         views.keys.retainAll(ids)
+        gone.forEach(widgets::releaseView)
         if (resizing !in ids) resizing = null
     }
 
-    fun clear() = views.clear()
+    /** Release every view: the home screen is going (its activity is destroyed or recreated). */
+    fun clear() {
+        val all = views.values.map { it.second }
+        views.clear()
+        all.forEach(widgets::releaseView)
+    }
+
+    private fun View.detach() {
+        (parent as? ViewGroup)?.removeView(this)
+    }
 }
 
 val LocalWidgetUi = staticCompositionLocalOf<WidgetUi> { error("No WidgetUi provided") }
