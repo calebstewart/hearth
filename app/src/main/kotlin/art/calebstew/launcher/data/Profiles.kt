@@ -2,14 +2,20 @@ package art.calebstew.launcher.data
 
 import android.os.UserHandle
 
-/**
- * Which part of the launcher a user profile's apps belong to. Private space is not listed
- * yet (see [AppRepository]); it will get its own kind and drawer section.
- */
-enum class ProfileKind { Personal, Work }
+/** Which part of the launcher a user profile's apps belong to. */
+enum class ProfileKind { Personal, Work, Private }
 
-/** A user profile whose apps the launcher can show. */
-data class ProfileInfo(val user: UserHandle, val kind: ProfileKind, val paused: Boolean)
+/**
+ * A user profile whose apps the launcher can show. [paused] is quiet mode: a paused work
+ * profile, or a locked private space. [hiddenWhenLocked] is private space's "Hide private
+ * space when it's locked" setting (Android 16+).
+ */
+data class ProfileInfo(
+    val user: UserHandle,
+    val kind: ProfileKind,
+    val paused: Boolean,
+    val hiddenWhenLocked: Boolean = false,
+)
 
 /** State of the work profile, as far as the drawer is concerned. */
 enum class WorkProfileState { Absent, Active, Paused }
@@ -21,6 +27,70 @@ fun workProfileState(workPaused: List<Boolean>): WorkProfileState = when {
     else -> WorkProfileState.Active
 }
 
+/** State of private space (Android 15+), as far as the drawer is concerned. */
+enum class PrivateSpaceState {
+    /** No private space, or the launcher can't see it (before Android 15, or not the default home app). */
+    Absent,
+
+    /** Locked: the drawer shows a single "Private" tile that unlocks it. */
+    Locked,
+
+    /** Locked and set to hide while locked: not in the drawer, but searching for it finds the tile. */
+    Hidden,
+
+    /** Unlocked: its apps get their own section, with a lock button. */
+    Unlocked,
+}
+
+/**
+ * Private space state from the private profile: whether it is [locked] (null when there is
+ * no private space) and whether the user chose to hide it while locked.
+ */
+fun privateSpaceState(locked: Boolean?, hiddenWhenLocked: Boolean = false): PrivateSpaceState = when (locked) {
+    null -> PrivateSpaceState.Absent
+    false -> PrivateSpaceState.Unlocked
+    true -> if (hiddenWhenLocked) PrivateSpaceState.Hidden else PrivateSpaceState.Locked
+}
+
+val PrivateSpaceState.isLocked: Boolean
+    get() = this == PrivateSpaceState.Locked || this == PrivateSpaceState.Hidden
+
+/**
+ * Whether an app may be suggested (drawer row and dock). Main profile only: usage history
+ * can't see inside other profiles, so their apps would be ranked on launcher taps alone, and
+ * private space must never surface outside its own section.
+ */
+fun maySuggest(kind: ProfileKind, isMainProfile: Boolean): Boolean = isMainProfile && kind == ProfileKind.Personal
+
+/**
+ * Whether a launch may be written to the launcher's own usage log. Never for private space:
+ * the log lives in the personal profile and would remember private apps after locking.
+ */
+fun mayRecordLaunch(kind: ProfileKind): Boolean = kind != ProfileKind.Private
+
+/** Whether an app may be placed on the home grid or dock. Not from private space, as on Pixel. */
+fun mayPlaceOnHome(kind: ProfileKind): Boolean = kind != ProfileKind.Private
+
+/**
+ * The apps search may match. Private space apps only while it is unlocked, as on Pixel: they
+ * are on screen in the drawer then anyway. While it is locked the system doesn't list them at
+ * all, so this is a second line of defence.
+ */
+fun <T> searchable(apps: List<T>, profileOf: (T) -> ProfileKind, private: PrivateSpaceState): List<T> =
+    if (private == PrivateSpaceState.Unlocked) apps else apps.filterNot { profileOf(it) == ProfileKind.Private }
+
+/**
+ * Whether search should offer the locked "Private" tile for [query]: the first three or more
+ * letters of "private space". This is how a private space hidden while locked is reached, as
+ * on Pixel.
+ */
+fun searchFindsPrivateSpace(query: String, private: PrivateSpaceState): Boolean {
+    val q = query.trim().lowercase()
+    return private.isLocked && q.length >= 3 && PRIVATE_SPACE_NAME.startsWith(q)
+}
+
+private const val PRIVATE_SPACE_NAME = "private space"
+
 /** The drawer's tabs, in display order. */
 enum class DrawerTab { Personal, Work }
 
@@ -31,6 +101,12 @@ sealed interface DrawerSection<out T> {
 
     /** The work profile is paused: a message and a switch instead of apps. */
     data object WorkPaused : DrawerSection<Nothing>
+
+    /** Private space is locked: a single "Private" tile that unlocks it. */
+    data object PrivateLocked : DrawerSection<Nothing>
+
+    /** Private space is unlocked: a header with a lock button, then its apps (already sorted). */
+    data class PrivateApps<T>(val apps: List<T>) : DrawerSection<T>
 }
 
 /** What one drawer tab lists. */
@@ -39,21 +115,31 @@ data class DrawerPage<T>(val tab: DrawerTab, val sections: List<DrawerSection<T>
 /**
  * Splits [apps] into the drawer's tabs.
  *
- * Without a work profile there is a single [DrawerTab.Personal] page holding every app, and
- * the drawer shows no tabs. With one there are Personal and Work pages; a paused work profile
- * contributes no apps (the system hides them), so its page shows [DrawerSection.WorkPaused].
+ * Without a work profile there is a single [DrawerTab.Personal] page, and the drawer shows no
+ * tabs. With one there are Personal and Work pages; a paused work profile contributes no apps
+ * (the system hides them), so its page shows [DrawerSection.WorkPaused].
  *
- * Sections are a list so more can be added per tab later (e.g. a Private space block at the
- * bottom of the Personal tab).
+ * Private space goes at the bottom of the Personal page: [DrawerSection.PrivateLocked] while
+ * locked, [DrawerSection.PrivateApps] while unlocked, and nothing when absent or hidden.
+ * Private apps appear nowhere else, and only while private space is unlocked.
  */
-fun <T> drawerPages(apps: List<T>, profileOf: (T) -> ProfileKind, work: WorkProfileState): List<DrawerPage<T>> {
-    if (work == WorkProfileState.Absent) {
-        return listOf(DrawerPage(DrawerTab.Personal, listOf(DrawerSection.Apps(apps))))
+fun <T> drawerPages(
+    apps: List<T>,
+    profileOf: (T) -> ProfileKind,
+    work: WorkProfileState,
+    private: PrivateSpaceState = PrivateSpaceState.Absent,
+): List<DrawerPage<T>> {
+    val (privateApps, others) = apps.partition { profileOf(it) == ProfileKind.Private }
+    val privateSection = when (private) {
+        PrivateSpaceState.Locked -> DrawerSection.PrivateLocked
+        PrivateSpaceState.Unlocked -> DrawerSection.PrivateApps(privateApps)
+        PrivateSpaceState.Absent, PrivateSpaceState.Hidden -> null
     }
-    val (workApps, personalApps) = apps.partition { profileOf(it) == ProfileKind.Work }
+    fun personalPage(personalApps: List<T>) =
+        DrawerPage(DrawerTab.Personal, listOfNotNull(DrawerSection.Apps(personalApps), privateSection))
+
+    if (work == WorkProfileState.Absent) return listOf(personalPage(others))
+    val (workApps, personalApps) = others.partition { profileOf(it) == ProfileKind.Work }
     val workSection = if (work == WorkProfileState.Paused) DrawerSection.WorkPaused else DrawerSection.Apps(workApps)
-    return listOf(
-        DrawerPage(DrawerTab.Personal, listOf(DrawerSection.Apps(personalApps))),
-        DrawerPage(DrawerTab.Work, listOf(workSection)),
-    )
+    return listOf(personalPage(personalApps), DrawerPage(DrawerTab.Work, listOf(workSection)))
 }
