@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import android.os.UserHandle
@@ -64,6 +65,14 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
     fun reload() {
         scope.launch(Dispatchers.IO) { _apps.value = query() }
     }
+
+    /**
+     * Whether [key]'s package is still installed for its user. Errors (e.g. a locked profile)
+     * count as installed, so placements are never dropped by mistake.
+     */
+    fun isInstalled(key: AppKey): Boolean = runCatching {
+        launcherApps.getApplicationInfo(key.packageName, 0, key.user) != null
+    }.getOrElse { it !is PackageManager.NameNotFoundException }
 
     fun userSerial(user: UserHandle): Long = userManager.getSerialNumberForUser(user)
 

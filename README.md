@@ -5,11 +5,14 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 
 ## Features
 
-- Home screen: date, a five-slot dock, and a search pill.
+- Home screen: date, a 5×5 app grid, a five-slot dock, and a search pill.
+- Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
+  place it on the home grid or dock. Dropping on an occupied cell swaps; dragging an
+  already-placed app to the top of the screen removes it.
 - Swipe up anywhere for the app drawer (search, suggested-apps row, A–Z grid). Swipe down
   on home pulls the notification shade.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
-- Long-press an app for its shortcuts, *Pin to dock* / *Remove from dock*,
+- Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
   *Don't suggest app*, *App info* and *Uninstall*.
 - Long-press the home background for wallpaper, suggestion access and default-home settings.
 - Personal and work-profile apps (work apps are badged). Private space isn't shown yet.
@@ -52,7 +55,8 @@ Phone setup: Developer options → Wireless debugging → `adb pair <ip:port>` t
 `adb connect <ip:port>`. After the first install, choose the launcher in
 Settings → Apps → Default apps → Home app.
 
-Debug builds use the `.debug` suffix, so they install alongside a release build.
+Debug builds use the `.debug` suffix and show up as **Hearth Dev** with an orange icon, so
+they install alongside the release build and are easy to tell apart.
 
 ### Release builds
 
@@ -103,7 +107,7 @@ to `main` and on pull requests.
 
 ## Roadmap ideas
 
-- Home-screen workspace grid with drag-and-drop and widgets (`AppWidgetHost`).
+- Widgets (`AppWidgetHost`), pinned shortcuts from other apps, and multiple home pages.
 - Themed (monochrome) icons and the icon-shape setting.
 - Private space section (needs `ACCESS_HIDDEN_PROFILES`).
 - A settings screen: grid size, suggestion toggles, clearing "don't suggest".

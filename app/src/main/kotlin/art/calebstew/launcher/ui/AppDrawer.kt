@@ -130,10 +130,7 @@ fun AppDrawer(
             if (query.isBlank()) {
                 if (suggestions.isNotEmpty()) {
                     items(suggestions.take(ROW_SIZE), key = { "s:" + it.key }) { app ->
-                        AppIcon(
-                            app, vm,
-                            menuActions = suggestionMenu(vm, app),
-                        )
+                        AppIcon(app, vm, menuActions = suggestionMenu(vm, app), dragSource = DragSource.New)
                     }
                 }
                 if (!hasUsageAccess) {
@@ -148,7 +145,7 @@ fun AppDrawer(
                 }
             }
             items(results, key = { "a:" + it.key }) { app ->
-                AppIcon(app, vm, menuActions = drawerMenu(vm, app))
+                AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = DragSource.New)
             }
             if (results.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
@@ -164,16 +161,14 @@ fun AppDrawer(
 }
 
 private fun suggestionMenu(vm: LauncherViewModel, app: AppEntry) = listOf(
-    IconMenuAction("Pin to dock") { vm.pin(app.key) },
+    IconMenuAction("Add to home screen") { vm.addToHome(app.key) },
+    IconMenuAction("Pin to dock") { vm.pinToDock(app.key) },
     IconMenuAction("Don't suggest app") { vm.dontSuggest(app) },
 )
 
-private fun drawerMenu(vm: LauncherViewModel, app: AppEntry): List<IconMenuAction> {
-    val pinned = app.key in vm.prefs.dock.value
-    return listOf(
-        if (pinned) IconMenuAction("Remove from dock") { vm.unpin(app.key) }
-        else IconMenuAction("Pin to dock") { vm.pin(app.key) },
-    )
+private fun drawerMenu(vm: LauncherViewModel, app: AppEntry): List<IconMenuAction> = buildList {
+    add(IconMenuAction("Add to home screen") { vm.addToHome(app.key) })
+    if (!vm.isInDock(app.key)) add(IconMenuAction("Pin to dock") { vm.pinToDock(app.key) })
 }
 
 /** Case/accent-insensitive match; prefix and word-prefix matches rank first. */

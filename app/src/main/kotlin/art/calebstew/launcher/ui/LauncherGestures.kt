@@ -26,11 +26,14 @@ private enum class Mode { Undecided, Drawer, Shade }
  * Which gestures are claimed:
  *  - drawer closed: swipe up drags the drawer; swipe down opens the notification shade;
  *  - drawer open: swipe down while the list is at the top drags the drawer closed;
- *  - drawer moving: any touch grabs it where it is.
+ *  - drawer moving: any touch grabs it where it is;
+ *  - never once an icon has been long-pressed (that becomes an icon drag).
  */
 fun Modifier.launcherGestures(
     drawer: DrawerState,
     isListAtTop: () -> Boolean,
+    /** True while an icon has been long-pressed: that gesture belongs to the icon. */
+    isIconHeld: () -> Boolean,
     shadeTriggerPx: Float,
     onDrawerDragStart: () -> Unit,
     onShade: () -> Unit,
@@ -74,6 +77,7 @@ fun Modifier.launcherGestures(
                         if (abs(total.x) > slop) break // horizontal: not ours
                         continue
                     }
+                    if (isIconHeld()) break
                     val drawerClosed = startProgress == 0f
                     mode = when {
                         drawerClosed && total.y > 0 -> Mode.Shade

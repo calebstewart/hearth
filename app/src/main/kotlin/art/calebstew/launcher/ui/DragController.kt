@@ -1,0 +1,113 @@
+package art.calebstew.launcher.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import art.calebstew.launcher.data.AppEntry
+import art.calebstew.launcher.data.Container
+import art.calebstew.launcher.data.GridSize
+import art.calebstew.launcher.data.ItemPos
+
+/** Where a dragged icon came from. */
+sealed interface DragSource {
+    /** An item already on the home grid or pinned in the dock; dropping elsewhere moves it. */
+    data class Placed(val pos: ItemPos) : DragSource
+
+    /** A new placement: from the drawer, the suggestion row, or a suggested dock icon. */
+    data object New : DragSource
+}
+
+sealed interface DropTarget {
+    data class Cell(val pos: ItemPos) : DropTarget
+    data object Remove : DropTarget
+}
+
+class DragSession(val app: AppEntry, val source: DragSource, val icon: ImageBitmap?) {
+    /** Finger position in root coordinates. */
+    var pointer by mutableStateOf(Offset.Unspecified)
+}
+
+/**
+ * Shared drag-and-drop state for the home grid, dock and drawer.
+ *
+ * Icons start and update a [DragSession]. Drop zones register their layout
+ * coordinates, so the target is just a lookup from the finger position (root coordinates).
+ */
+class DragController(private val grid: GridSize, private val onDrop: (DragSession, DropTarget?) -> Unit) {
+    var session by mutableStateOf<DragSession?>(null)
+        private set
+
+    /**
+     * True from an icon's long-press until the finger lifts. Root gestures check this so a
+     * long-press-then-move becomes an icon drag, not a drawer swipe.
+     */
+    var iconHeld by mutableStateOf(false)
+
+    // Drop zones. Bounds are read at drag time, not cached, because home content moves
+    // (drawer parallax) without re-laying out.
+    var homeArea: LayoutCoordinates? = null
+    var dockArea: LayoutCoordinates? = null
+    var removeArea: LayoutCoordinates? = null
+
+    /** Current drop target, recomputed as the finger moves. */
+    val target: DropTarget? get() = session?.let { targetAt(it.pointer, it.source) }
+
+    fun start(app: AppEntry, source: DragSource, icon: ImageBitmap?, pointer: Offset) {
+        session = DragSession(app, source, icon).also { it.pointer = pointer }
+    }
+
+    fun move(pointer: Offset) {
+        session?.pointer = pointer
+    }
+
+    fun end() {
+        val s = session ?: return
+        session = null
+        onDrop(s, targetAt(s.pointer, s.source))
+    }
+
+    fun cancel() {
+        session = null
+        iconHeld = false
+    }
+
+    /** Whether [pos] is the dragged item's original position (shown empty while dragging). */
+    fun isDragSource(pos: ItemPos): Boolean = (session?.source as? DragSource.Placed)?.pos == pos
+
+    private fun targetAt(p: Offset, source: DragSource): DropTarget? {
+        if (!p.isSpecified) return null
+        return when {
+            source is DragSource.Placed && p in removeArea.bounds -> DropTarget.Remove
+            p in homeArea.bounds -> cellIn(homeArea.bounds, p, Container.Home, grid.homeColumns, grid.homeRows)
+            p in dockArea.bounds -> cellIn(dockArea.bounds, p, Container.Dock, grid.dockSlots, 1)
+            else -> null
+        }
+    }
+
+    private fun cellIn(bounds: Rect, p: Offset, container: Container, cols: Int, rows: Int): DropTarget {
+        val x = ((p.x - bounds.left) / (bounds.width / cols)).toInt().coerceIn(0, cols - 1)
+        val y = ((p.y - bounds.top) / (bounds.height / rows)).toInt().coerceIn(0, rows - 1)
+        return DropTarget.Cell(ItemPos(container, x, y))
+    }
+
+    private val LayoutCoordinates?.bounds: Rect
+        get() = this?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero
+}
+
+val LocalDragController = staticCompositionLocalOf<DragController> { error("No DragController provided") }
+
+@Composable
+fun rememberDragController(grid: GridSize, onDrop: (DragSession, DropTarget?) -> Unit): DragController {
+    val latest by rememberUpdatedState(onDrop)
+    return remember(grid) { DragController(grid) { s, t -> latest(s, t) } }
+}

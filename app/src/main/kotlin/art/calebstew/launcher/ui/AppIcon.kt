@@ -2,9 +2,9 @@ package art.calebstew.launcher.ui
 
 import android.content.pm.ShortcutInfo
 import android.graphics.Rect
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -22,11 +22,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -46,10 +53,16 @@ val IconSize = 56.dp
 data class IconMenuAction(val label: String, val onClick: () -> Unit)
 
 /**
- * An app icon with label. Tap launches with a scale-up animation from the icon's bounds;
- * long-press shows app shortcuts plus [menuActions], App info and Uninstall.
+ * An app icon with label.
+ *
+ *  - Tap launches the app with a scale-up animation from the icon's bounds.
+ *  - Long-press shows shortcuts plus [menuActions], App info and Uninstall.
+ *  - Long-press then move (when [dragSource] is set) closes the menu and drags the icon,
+ *    as Pixel does.
+ *
+ * While this icon's own placement is being dragged, it stays composed but invisible, so the
+ * gesture that started on it keeps receiving events.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppIcon(
     app: AppEntry,
@@ -59,23 +72,48 @@ fun AppIcon(
     showLabel: Boolean = true,
     iconSize: Dp = IconSize,
     menuActions: List<IconMenuAction> = emptyList(),
+    dragSource: DragSource? = null,
+    hidden: Boolean = false,
     onLaunched: () -> Unit = {},
 ) {
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
+    val drag = LocalDragController.current
     var bounds by remember { mutableStateOf<Rect?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val currentApp by rememberUpdatedState(app)
+    val currentSource by rememberUpdatedState(dragSource)
 
     Column(
         modifier = modifier
-            .combinedClickable(
-                onClick = {
-                    vm.launch(app, view, bounds)
+            .graphicsLayer { alpha = if (hidden) 0f else 1f }
+            .onGloballyPositioned { coords[0] = it }
+            .iconGestures(
+                key = app.key,
+                draggable = dragSource != null,
+                onTap = {
+                    vm.launch(currentApp, view, bounds)
                     onLaunched()
                 },
-                onLongClick = {
+                onLongPress = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    drag.iconHeld = true
                     menuOpen = true
+                },
+                onDragStart = { local ->
+                    val source = currentSource ?: return@iconGestures
+                    menuOpen = false
+                    val root = coords[0]?.takeIf { it.isAttached }?.localToRoot(local) ?: return@iconGestures
+                    drag.start(currentApp, source, vm.icons.peek(currentApp), root)
+                },
+                onDrag = { local ->
+                    coords[0]?.takeIf { it.isAttached }?.let { drag.move(it.localToRoot(local)) }
+                },
+                onDragEnd = { drag.end() },
+                onGestureEnd = { cancelled ->
+                    drag.iconHeld = false
+                    if (cancelled) drag.cancel()
                 },
             )
             .padding(vertical = 6.dp),
@@ -104,6 +142,90 @@ fun AppIcon(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
             )
         }
+    }
+}
+
+private enum class PressResult { Tap, Cancelled, LongPress }
+
+/**
+ * Tap / long-press / long-press-drag detection in one gesture loop. Separate detectors
+ * would fight over the same events.
+ *
+ * Before the long-press timeout, moving past touch slop or losing the events to a parent
+ * cancels quietly. That's how a swipe starting on an icon still opens the drawer or
+ * scrolls the list. After a long-press, this icon owns the gesture until the finger lifts.
+ * Positions passed to callbacks are local to this node.
+ */
+private fun Modifier.iconGestures(
+    key: Any,
+    draggable: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onGestureEnd: (cancelled: Boolean) -> Unit,
+): Modifier = pointerInput(key, draggable) {
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        down.consume() // keep the home background's long-press menu out of it
+        val slop = viewConfiguration.touchSlop
+
+        val press = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            var result: PressResult? = null
+            while (result == null) {
+                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                result = when {
+                    change == null || change.isConsumed -> PressResult.Cancelled
+                    !change.pressed -> PressResult.Tap.also { change.consume() }
+                    (change.position - down.position).getDistance() > slop -> PressResult.Cancelled
+                    else -> null
+                }
+            }
+            result
+        } ?: PressResult.LongPress
+
+        when (press) {
+            PressResult.Tap -> onTap()
+            PressResult.Cancelled -> Unit
+            PressResult.LongPress -> trackAfterLongPress(down.id, down.position, slop, draggable, onLongPress, onDragStart, onDrag, onDragEnd, onGestureEnd)
+        }
+    }
+}
+
+private suspend fun AwaitPointerEventScope.trackAfterLongPress(
+    id: PointerId,
+    start: Offset,
+    slop: Float,
+    draggable: Boolean,
+    onLongPress: () -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onGestureEnd: (cancelled: Boolean) -> Unit,
+) {
+    onLongPress()
+    var dragging = false
+    var finished = false
+    try {
+        while (true) {
+            val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: break
+            change.consume()
+            if (!change.pressed) {
+                if (dragging) onDragEnd()
+                finished = true
+                break
+            }
+            if (!dragging && draggable && (change.position - start).getDistance() > slop) {
+                dragging = true
+                onDragStart(change.position)
+            }
+            if (dragging) onDrag(change.position)
+        }
+    } finally {
+        // Lifted normally -> keep the menu (if not dragging). Anything else (pointer lost,
+        // node detached, gesture cancelled) -> abandon the drag.
+        onGestureEnd(!finished)
     }
 }
 
