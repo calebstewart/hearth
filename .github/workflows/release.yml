@@ -3,6 +3,14 @@ name: Release
 # Push a tag like v0.2.0 to build a signed APK and publish it as a GitHub Release
 # (which Obtainium on the phone watches).
 #
+# Tests and lint aren't rerun here: the release requires the CI workflow to have passed for
+# the tagged commit (waiting for it if it's still running) and only builds the release APK.
+# If CI didn't run for that commit (docs-only changes are skipped) or was cancelled, the
+# checks run here instead. Run this workflow by hand on a tag with full-checks to force them.
+#
+# Run it by hand with dry-run (the default) on any branch or tag to build and verify a
+# release APK without the signing secrets and without publishing anything.
+#
 # Required repository secrets:
 #   RELEASE_KEYSTORE_BASE64   base64 of the PKCS12 (.p12) keystore
 #   RELEASE_KEYSTORE_PASSWORD
@@ -15,9 +23,20 @@ name: Release
 on:
   push:
     tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: "Dry run: debug-signed build, no secrets, nothing published"
+        type: boolean
+        default: true
+      full-checks:
+        description: Also run unit tests and lint, instead of relying on CI's result
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  actions: read # CI's result for the tagged commit
 
 concurrency:
   group: release-${{ github.ref }}
@@ -27,20 +46,58 @@ jobs:
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.ref_name }}
+      DRY_RUN: ${{ inputs.dry-run && 'true' || 'false' }}
+      FULL_CHECKS: ${{ inputs.full-checks && 'true' || 'false' }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Validate tag
         id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
         run: |
-          if [[ ! "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "::error::Tag '$TAG' is not of the form vMAJOR.MINOR.PATCH"
+          if [[ "$REF_TYPE" == tag && "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          elif [[ "$DRY_RUN" == true ]]; then
+            echo "Dry run on $REF_TYPE '$TAG': building the default 0.0.0-dev version"
+          else
+            echo "::error::'$TAG' is not a tag of the form vMAJOR.MINOR.PATCH"
             exit 1
           fi
-          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
 
+      - name: Check CI for this commit
+        id: ci
+        run: |
+          if [[ "$FULL_CHECKS" == true ]]; then
+            echo "full-checks requested: running unit tests and lint here"
+            echo "tasks=testDebugUnitTest lintDebug" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Newest first. Any successful run is enough.
+          runs=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --limit 20 \
+            --json databaseId,status,conclusion,url \
+            --jq '.[] | "\(.databaseId)|\(.status)|\(.conclusion)|\(.url)"')
+          echo "CI runs for $GITHUB_SHA:"; echo "${runs:-  (none)}"
+          if grep -q '|completed|success|' <<<"$runs"; then
+            echo "CI passed: building the release only"
+            exit 0
+          fi
+          IFS='|' read -r id status conclusion url <<<"$runs"
+          if [[ -z "$id" || "$conclusion" == cancelled || "$conclusion" == skipped ]]; then
+            echo "::notice::No finished CI run for $GITHUB_SHA (docs-only or cancelled): running unit tests and lint here"
+            echo "tasks=testDebugUnitTest lintDebug" >> "$GITHUB_OUTPUT"
+          elif [[ "$status" != completed ]]; then
+            echo "CI is still running ($url): building now, waiting for it before publishing"
+            echo "wait=$id" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::CI $conclusion for $GITHUB_SHA: $url. Fix it, or run this workflow on the tag with full-checks."
+            exit 1
+          fi
+
       - name: Write signing config
+        if: env.DRY_RUN != 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -59,14 +116,16 @@ jobs:
             echo "keyPassword=$KEY_PASSWORD"
           } > keystore.properties
 
-      - name: Test, lint and build release
+      - name: Build release
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          CHECK_TASKS: ${{ steps.ci.outputs.tasks }}
         run: |
-          nix develop --command ./gradlew \
-            testDebugUnitTest lintDebug assembleRelease \
-            -Phearth.version="$VERSION" \
-            -Phearth.requireReleaseSigning=true
+          args=()
+          [[ -n "$VERSION" ]] && args+=("-Phearth.version=$VERSION")
+          [[ "$DRY_RUN" == true ]] || args+=(-Phearth.requireReleaseSigning=true)
+          # shellcheck disable=SC2086 # CHECK_TASKS is a list of task names
+          nix develop --command ./gradlew $CHECK_TASKS assembleRelease "${args[@]}"
 
       - name: Verify signature
         id: apk
@@ -80,6 +139,10 @@ jobs:
           certs=$(nix develop --command bash -c \
             '"$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$0"' "$apk")
           echo "$certs"
+          if [[ "$DRY_RUN" == true ]]; then
+            echo "Dry run: debug-signed, skipping the certificate checks"
+            exit 0
+          fi
           if grep -q 'CN=Android Debug' <<<"$certs"; then
             echo "::error::Release APK is signed with the debug key"
             exit 1
@@ -101,7 +164,23 @@ jobs:
           cp app/build/outputs/mapping/release/mapping.txt "$mapping"
           echo "path=$mapping" >> "$GITHUB_OUTPUT"
 
+      - name: Wait for CI
+        if: steps.ci.outputs.wait
+        timeout-minutes: 30
+        env:
+          RUN_ID: ${{ steps.ci.outputs.wait }}
+        run: |
+          gh run watch "$RUN_ID" --interval 15 > /dev/null || true
+          conclusion=$(gh run view "$RUN_ID" --json conclusion --jq .conclusion)
+          if [[ "$conclusion" != success ]]; then
+            url=$(gh run view "$RUN_ID" --json url --jq .url)
+            echo "::error::CI $conclusion for $GITHUB_SHA: $url. Fix it, or run this workflow on the tag with full-checks."
+            exit 1
+          fi
+          echo "CI passed"
+
       - name: Upload R8 mapping
+        if: env.DRY_RUN != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hearth-${{ env.TAG }}-mapping
@@ -109,8 +188,8 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release
+        if: env.DRY_RUN != 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
           APK: ${{ steps.apk.outputs.path }}
           MAPPING: ${{ steps.mapping.outputs.path }}
           CERT: ${{ steps.apk.outputs.cert }}

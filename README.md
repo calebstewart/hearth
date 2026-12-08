@@ -326,8 +326,10 @@ the same key.
 git tag v0.2.0 && git push origin v0.2.0
 ```
 
-[`release.yml`](.github/workflows/release.yml) then runs tests and lint, builds a signed
-APK, and checks the signature. It refuses the debug key or any certificate other than
+[`release.yml`](.github/workflows/release.yml) then checks that CI passed for the tagged commit
+(waiting for it if it is still running), builds a signed APK, and checks the signature. If
+CI didn't run for that commit (docs-only changes skip it) or was cancelled, the release runs
+the unit tests and lint itself. It refuses the debug key or any certificate other than
 `RELEASE_CERT_SHA256`. It then publishes `hearth-v0.2.0.apk` as a GitHub Release, together
 with `hearth-v0.2.0-mapping.txt`, R8's mapping for that build (also kept as a workflow
 artifact).
@@ -354,7 +356,13 @@ Without `keystore.properties`, local release builds are signed with the debug ke
 that copy once before installing a properly signed release.
 
 [`ci.yml`](.github/workflows/ci.yml) runs unit tests, lint and a debug build on every push
-to `main` and on pull requests.
+to `main` and on pull requests, except for docs-only changes (Markdown and `docs/`).
+
+To force the full checks for a release, or to try the release build without publishing, run
+the Release workflow by hand (Actions → Release → Run workflow, or
+`gh workflow run release.yml --ref v0.2.0 -f dry-run=false -f full-checks=true`). Its
+`dry-run` input, on by default, builds and verifies a debug-signed release APK on any branch
+or tag without touching the signing secrets or publishing anything.
 
 ## Platform limits
 

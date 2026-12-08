@@ -1,5 +1,12 @@
 name: Set up build environment
-description: Install Nix, restore the Nix store and Gradle caches, and pre-build the dev shell.
+description: >-
+  Install Nix, restore the Nix store and Gradle caches, and pre-build the dev shell.
+  Pair with ./.github/actions/save-gradle-cache at the end of the job.
+
+outputs:
+  gradle-cache-key:
+    description: Key to save the Gradle cache under (pass to save-gradle-cache).
+    value: ${{ steps.gradle-key.outputs.key }}
 
 runs:
   using: composite
@@ -11,15 +18,51 @@ runs:
       with:
         primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
         restore-prefixes-first-match: nix-${{ runner.os }}-
-        gc-max-store-size-linux: 4G
+        # Before saving, drop everything the dev shell and flake inputs (rooted below) don't
+        # use, such as the SDK zips and store paths left over from an older flake.lock.
+        gc-max-store-size-linux: 0
         # Only main writes the cache; tags and PRs reuse it.
         save: ${{ github.ref == 'refs/heads/main' }}
 
-    # Basic (open-source) caching provider for ~/.gradle; writes only from main by default.
-    - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      with:
-        cache-provider: basic
-
+    # Root the shell and the flake inputs (nixpkgs' source, for evaluation) so the store GC
+    # above keeps them. Runs before the Gradle restore so path:$PWD is just the checkout.
     - name: Build dev shell
       shell: bash
-      run: nix develop --command true
+      run: |
+        roots="$RUNNER_TEMP/nix-roots"
+        mkdir -p "$roots"
+        nix develop --profile "$roots/dev-shell" --command true
+        # path: rather than git+file:, which trips over the shallow checkout's narHash.
+        inputs=$(nix flake archive --json "path:$PWD" | jq -r '.inputs | .. | .path? // empty')
+        for path in $inputs; do
+          nix-store --add-root "$roots/${path##*/}" --realise "$path" > /dev/null
+        done
+
+    - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+    # Gradle wrapper distribution, dependencies, transforms, the local build cache (so tasks
+    # come FROM-CACHE) and the configuration cache, plus Robolectric's android-all jars, which
+    # it downloads from Maven Central into ~/.m2. Main saves a new entry per commit
+    # (save-gradle-cache). Restore the newest entry for the same build files, else the newest
+    # entry at all: after a dependency change most of it still applies.
+    - name: Compute Gradle cache key
+      id: gradle-key
+      shell: bash
+      env:
+        BUILD_FILES: ${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', '**/*.gradle.kts', 'gradle.properties') }}
+      run: |
+        prefix="gradle-${RUNNER_OS}-${BUILD_FILES}-"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "key=${prefix}${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper/dists
+          ~/.m2/repository/org/robolectric
+          .gradle/configuration-cache
+        key: ${{ steps.gradle-key.outputs.key }}
+        restore-keys: |
+          ${{ steps.gradle-key.outputs.prefix }}
+          gradle-${{ runner.os }}-

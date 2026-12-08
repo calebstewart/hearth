@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 permissions:
@@ -11,7 +13,9 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Superseded PR pushes are cancelled; every main commit finishes, since releases check
+  # CI's result for the tagged commit and main saves the caches.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -19,9 +23,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
+        id: setup
 
+      # One job rather than parallel test/lint/build jobs: Gradle already runs tests and
+      # lint concurrently, and lint alone is most of the wall time either way.
       - name: Test, lint and build
         run: nix develop --command ./gradlew testDebugUnitTest lintDebug assembleDebug
+
+      - uses: ./.github/actions/save-gradle-cache
+        with:
+          key: ${{ steps.setup.outputs.gradle-cache-key }}
 
       - name: Upload reports
         if: failure()
