@@ -38,8 +38,12 @@ class DrawerState(
     var progress by mutableFloatStateOf(0f)
         private set
 
-    /** Drag distance (px) for a full open/close. Set from layout to the screen height. */
-    var travelPx: Float = 1f
+    /**
+     * Drag distance (px) for a full open/close: how far the drawer's search header moves
+     * from home's pill spot to the top, so it follows the finger 1:1. Also the drawer's
+     * translation when closed. State, as the drawer's graphics layer reads it.
+     */
+    var travelPx by mutableFloatStateOf(1f)
 
     /** Where the drawer is heading or resting. Composition reads this, not [progress]. */
     var target by mutableFloatStateOf(0f)

@@ -16,8 +16,10 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   page's edge that makes a new page. Empty pages disappear (except the first), and Home
   returns to the first page. The wallpaper scrolls with the pages if it's wider than the
   screen.
-- Swipe up anywhere for the app drawer (search, suggested-apps row, A–Z grid). Swipe down
-  on home pulls the notification shade.
+- Swipe up anywhere for the app drawer (search, suggested-apps row, A–Z grid). The search
+  pill is the drawer's search box: swiping pulls it up and uncovers the drawer under it, and
+  tapping it opens the drawer ready to type, as on Pixel. Swipe down on home pulls the
+  notification shade.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
   *Don't suggest app*, *App info* and *Uninstall*.

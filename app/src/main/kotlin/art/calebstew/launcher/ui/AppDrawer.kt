@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,9 +57,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -66,6 +74,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -85,10 +96,14 @@ import art.calebstew.launcher.data.searchable
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * All-apps drawer, laid out like Pixel Launcher: search field, a row of suggested apps,
  * a divider, then every app alphabetically.
+ *
+ * Closed, it is parked below home with only its search field showing, as home's search pill
+ * ([pill] gives the geometry); opening pulls that field up and uncovers the rest under it.
  *
  * With a work profile, Personal and Work tabs sit under the search field (tap or swipe to
  * switch). Suggestions are on the Personal tab only. Search results cover both profiles and
@@ -103,6 +118,7 @@ fun AppDrawer(
     vm: LauncherViewModel,
     drawer: DrawerState,
     content: DrawerContentState,
+    pill: PillGeometry,
     modifier: Modifier = Modifier,
 ) {
     val appsState by vm.appsState.collectAsStateWithLifecycle()
@@ -158,57 +174,145 @@ fun AppDrawer(
             }
     }
 
+    val showing by remember(drawer) { derivedStateOf { drawer.progress > 0f } }
+    val sheetColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.97f)
+
     Column(
         modifier
-            .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.97f))
+            // Parked, the layer is translated down so only the header shows, as home's
+            // search pill. The clip also limits hit-testing, so then only the pill takes touches.
+            .graphicsLayer {
+                val p = drawer.progress
+                translationY = (1f - p) * drawer.travelPx
+                clip = true
+                shape = DrawerRevealShape(p, pill)
+            }
+            .drawBehind {
+                // The sheet being uncovered: its top edge travels just above the header.
+                val p = drawer.progress
+                val top = drawerClip(p, pill, size.height).first
+                val radius = SearchPill.SheetCorner.toPx() * (1f - p)
+                drawRoundRect(
+                    sheetColor,
+                    topLeft = Offset(0f, top),
+                    size = Size(size.width, size.height - top + radius),
+                    cornerRadius = CornerRadius(radius),
+                    alpha = drawerSheetAlpha(p),
+                )
+            }
+            // A pane while showing, so TalkBack announces "Apps" as it appears.
+            .then(if (showing) Modifier.semantics { paneTitle = "Apps" } else Modifier)
             .statusBarsPadding()
             .imePadding(),
     ) {
-        SearchField(
+        SearchHeader(
+            drawer = drawer,
+            showing = showing,
             state = queryState,
             focusRequester = focusRequester,
             onSubmit = {
                 results.firstOrNull()?.let { vm.launch(it, view, null) }
             },
-            modifier = Modifier
-                .padding(horizontal = 16.dp, vertical = 12.dp),
         )
 
-        when {
-            content.searching -> DrawerGrid(content.searchGrid, columns) {
-                items(results, key = { "a:" + it.key }) { app ->
-                    AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = drawerDragSource(app))
-                }
-                if (privateTileInResults) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "private-search") {
-                        PrivateSpaceHeader(vm, locked = true)
+        // Out of the accessibility tree while parked, so only the pill is "there".
+        Column(
+            Modifier
+                .fillMaxSize()
+                .hiddenFromAccessibility(!showing)
+                .graphicsLayer { alpha = drawerBodyAlpha(drawer.progress) },
+        ) {
+            when {
+                content.searching -> DrawerGrid(content.searchGrid, columns) {
+                    items(results, key = { "a:" + it.key }) { app ->
+                        AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = drawerDragSource(app))
+                    }
+                    if (privateTileInResults) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "private-search") {
+                            PrivateSpaceHeader(vm, locked = true)
+                        }
+                    }
+                    if (results.isEmpty() && !privateTileInResults) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+                            Text(
+                                "No apps match “$query”",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(24.dp),
+                            )
+                        }
                     }
                 }
-                if (results.isEmpty() && !privateTileInResults) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
-                        Text(
-                            "No apps match “$query”",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(24.dp),
-                        )
+
+                pages.size == 1 -> DrawerPageContent(vm, pages.single(), content.grid(DrawerTab.Personal), columns, work)
+
+                else -> {
+                    DrawerTabs(tabs, content.pager, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+                    HorizontalPager(
+                        state = content.pager,
+                        key = { tabs[it] },
+                        beyondViewportPageCount = 1, // both tabs ready, so swiping never waits
+                        modifier = Modifier.fillMaxSize(),
+                    ) { index ->
+                        val page = pages[index]
+                        DrawerPageContent(vm, page, content.grid(page.tab), columns, work)
                     }
                 }
             }
+        }
+    }
+}
 
-            pages.size == 1 -> DrawerPageContent(vm, pages.single(), content.grid(DrawerTab.Personal), columns, work)
-
-            else -> {
-                DrawerTabs(tabs, content.pager, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
-                HorizontalPager(
-                    state = content.pager,
-                    key = { tabs[it] },
-                    beyondViewportPageCount = 1, // both tabs ready, so swiping never waits
-                    modifier = Modifier.fillMaxSize(),
-                ) { index ->
-                    val page = pages[index]
-                    DrawerPageContent(vm, page, content.grid(page.tab), columns, work)
-                }
+/**
+ * The drawer's search field, which doubles as home's search pill while the drawer is parked.
+ * Its side inset and colour blend from the pill's (progress 0) to the open drawer's (1),
+ * in the layout and draw phases so a drag doesn't recompose it.
+ *
+ * Parked, a tap target covers it: tapping opens the drawer (which then focuses the field),
+ * rather than focusing a field that's still sitting on home. It's also what accessibility
+ * sees then, as a "Search apps" button.
+ */
+@Composable
+private fun SearchHeader(
+    drawer: DrawerState,
+    showing: Boolean,
+    state: TextFieldState,
+    focusRequester: FocusRequester,
+    onSubmit: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val closedColor = colors.surfaceContainerHigh.copy(alpha = 0.92f)
+    val openColor = colors.surfaceContainerHighest
+    Box(
+        Modifier
+            .padding(vertical = SearchPill.OpenPadding)
+            .layout { measurable, constraints ->
+                val inset = lerp(SearchPill.ClosedInset.toPx(), SearchPill.OpenInset.toPx(), drawer.progress).roundToInt()
+                val width = (constraints.maxWidth - 2 * inset).coerceAtLeast(0)
+                val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+                layout(constraints.maxWidth, placeable.height) { placeable.place(inset, 0) }
             }
+            .height(SearchPill.Height)
+            .drawBehind {
+                drawRoundRect(
+                    lerp(closedColor, openColor, drawer.progress),
+                    cornerRadius = CornerRadius(size.height / 2),
+                )
+            },
+    ) {
+        SearchField(
+            state = state,
+            focusRequester = focusRequester,
+            onSubmit = onSubmit,
+            modifier = Modifier.hiddenFromAccessibility(!showing),
+        )
+        if (!showing) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = drawer::open)
+                    .semantics { contentDescription = "Search apps" },
+            )
         }
     }
 }
@@ -469,10 +573,7 @@ private fun SearchField(
 ) {
     Row(
         modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .fillMaxSize()
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
