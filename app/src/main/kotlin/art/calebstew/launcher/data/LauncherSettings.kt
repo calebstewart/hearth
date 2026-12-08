@@ -46,6 +46,11 @@ class LauncherSettings(context: Context) {
     private val _iconShape = MutableStateFlow(readIconShape())
     val iconShape: StateFlow<IconShape> = _iconShape.asStateFlow()
 
+    private val _allowRotation = MutableStateFlow(prefs.getBoolean(KEY_ALLOW_ROTATION, false))
+
+    /** Home follows the device's rotation. Off, it stays in portrait, as Pixel on phones. */
+    val allowRotation: StateFlow<Boolean> = _allowRotation.asStateFlow()
+
     private val _blockedSuggestions = MutableStateFlow(readBlocked())
 
     /** Packages the user asked never to be suggested. */
@@ -61,6 +66,7 @@ class LauncherSettings(context: Context) {
             KEY_BLOCKED -> _blockedSuggestions.value = readBlocked()
             KEY_THEMED_ICONS -> _themedIcons.value = prefs.getBoolean(key, false)
             KEY_ICON_SHAPE -> _iconShape.value = readIconShape()
+            KEY_ALLOW_ROTATION -> _allowRotation.value = prefs.getBoolean(key, false)
         }
     }
 
@@ -76,6 +82,7 @@ class LauncherSettings(context: Context) {
     fun setSwipeDownForNotifications(on: Boolean) = prefs.edit { putBoolean(KEY_SWIPE_DOWN, on) }
     fun setThemedIcons(on: Boolean) = prefs.edit { putBoolean(KEY_THEMED_ICONS, on) }
     fun setIconShape(shape: IconShape) = prefs.edit { putString(KEY_ICON_SHAPE, shape.name) }
+    fun setAllowRotation(on: Boolean) = prefs.edit { putBoolean(KEY_ALLOW_ROTATION, on) }
 
     fun blockSuggestion(packageName: String) = setBlocked(readBlocked() + packageName)
     fun unblockSuggestion(packageName: String) = setBlocked(readBlocked() - packageName)
@@ -116,5 +123,6 @@ class LauncherSettings(context: Context) {
         const val KEY_BLOCKED = "blocked_suggestions"
         const val KEY_THEMED_ICONS = "themed_icons"
         const val KEY_ICON_SHAPE = "icon_shape"
+        const val KEY_ALLOW_ROTATION = "allow_rotation"
     }
 }
