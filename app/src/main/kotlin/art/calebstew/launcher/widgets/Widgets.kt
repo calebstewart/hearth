@@ -17,6 +17,7 @@ import art.calebstew.launcher.data.CellSize
 import art.calebstew.launcher.data.GridCells
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.InFlightWidgets
+import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.MeasuredCell
 import art.calebstew.launcher.data.SavedWidgetAdd
 import art.calebstew.launcher.data.Span
@@ -300,6 +301,11 @@ class Widgets private constructor(context: Context) {
         state.putLong(KEY_USER, serial)
         state.putInt(KEY_SPAN_X, pending.span.x)
         state.putInt(KEY_SPAN_Y, pending.span.y)
+        pending.target?.let {
+            state.putInt(KEY_TARGET_PAGE, it.page)
+            state.putInt(KEY_TARGET_X, it.x)
+            state.putInt(KEY_TARGET_Y, it.y)
+        }
     }
 
     /** The add saved in [state] by [save], or null if there is none (or its profile is gone). */
@@ -311,10 +317,13 @@ class Widgets private constructor(context: Context) {
             userSerial = state.getLong(KEY_USER, -1L),
             spanX = state.getInt(KEY_SPAN_X),
             spanY = state.getInt(KEY_SPAN_Y),
+            targetPage = state.getInt(KEY_TARGET_PAGE, -1),
+            targetX = state.getInt(KEY_TARGET_X, -1),
+            targetY = state.getInt(KEY_TARGET_Y, -1),
         ) ?: return null
         val provider = ComponentName.unflattenFromString(saved.provider) ?: return null
         val user = runCatching { userManager.getUserForSerialNumber(saved.userSerial) }.getOrNull() ?: return null
-        return PendingWidget(saved.appWidgetId, provider, user, saved.span)
+        return PendingWidget(saved.appWidgetId, provider, user, saved.span, saved.target)
     }
 
     companion object {
@@ -332,6 +341,9 @@ class Widgets private constructor(context: Context) {
         private const val KEY_USER = "pendingWidget.user"
         private const val KEY_SPAN_X = "pendingWidget.spanX"
         private const val KEY_SPAN_Y = "pendingWidget.spanY"
+        private const val KEY_TARGET_PAGE = "pendingWidget.targetPage"
+        private const val KEY_TARGET_X = "pendingWidget.targetX"
+        private const val KEY_TARGET_Y = "pendingWidget.targetY"
 
         @Volatile private var instance: Widgets? = null
 
@@ -340,8 +352,12 @@ class Widgets private constructor(context: Context) {
     }
 }
 
-/** A widget allocated for [provider] in [user]'s profile that will be placed at [span] once bound (and configured). */
-data class PendingWidget(val appWidgetId: Int, val provider: ComponentName, val user: UserHandle, val span: Span)
+/**
+ * A widget allocated for [provider] in [user]'s profile that will be placed at [span] once
+ * bound (and configured): near [target] (its top-left home cell) if it was dragged out of
+ * the picker, otherwise in the first home area it fits.
+ */
+data class PendingWidget(val appWidgetId: Int, val provider: ComponentName, val user: UserHandle, val span: Span, val target: ItemPos? = null)
 
 /** The provider's size rules in dp. Provider sizes are in px for the current display. */
 fun AppWidgetProviderInfo.sizeSpec(density: Float): WidgetSizeSpec = WidgetSizeSpec(
