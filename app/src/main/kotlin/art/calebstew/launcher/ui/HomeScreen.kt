@@ -156,14 +156,17 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
             val navBottom = WindowInsets.navigationBars.getBottom(density)
             // Where the drawer parks so its header sits in the space home leaves for the pill.
             val pill = remember(heightPx, statusTop, navBottom, density) {
+                // Whole pixels, as layout rounds the header's padding and height: the clip
+                // then matches the header exactly and the parked pill isn't drawn at a
+                // fractional offset.
                 with(density) {
                     pillGeometry(
                         screenHeightPx = heightPx,
                         statusTopPx = statusTop.toFloat(),
                         navBottomPx = navBottom.toFloat(),
-                        heightPx = SearchPill.Height.toPx(),
-                        openPaddingPx = SearchPill.OpenPadding.toPx(),
-                        bottomMarginPx = SearchPill.BottomMargin.toPx(),
+                        heightPx = SearchPill.Height.roundToPx().toFloat(),
+                        openPaddingPx = SearchPill.OpenPadding.roundToPx().toFloat(),
+                        bottomMarginPx = SearchPill.BottomMargin.roundToPx().toFloat(),
                     )
                 }
             }
