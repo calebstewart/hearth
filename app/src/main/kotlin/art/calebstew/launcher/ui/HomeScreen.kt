@@ -52,6 +52,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -172,6 +175,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                     onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                     modifier = Modifier
                         .fillMaxSize()
+                        .hiddenFromAccessibility(drawerShowing)
                         .graphicsLayer {
                             val p = drawer.progress
                             alpha = 1f - p
@@ -192,6 +196,10 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                     content = drawerContent,
                     modifier = Modifier
                         .fillMaxSize()
+                        // A pane, so TalkBack announces "Apps" as it appears; out of the
+                        // accessibility tree entirely while parked off-screen.
+                        .then(if (drawerShowing) Modifier.semantics { paneTitle = "Apps" } else Modifier)
+                        .hiddenFromAccessibility(!drawerShowing)
                         .graphicsLayer {
                             val p = drawer.progress
                             translationY = (1f - p) * heightPx
@@ -218,6 +226,14 @@ private fun Modifier.blockTouches(): Modifier = pointerInput(Unit) {
         while (true) awaitPointerEvent()
     }
 }
+
+/**
+ * While [hidden], removes this layer and everything in it from the accessibility tree:
+ * home behind the drawer, or the drawer parked off-screen. Semantics only; pointer input
+ * (including the root [launcherGestures] and drag-and-drop) is unaffected.
+ */
+private fun Modifier.hiddenFromAccessibility(hidden: Boolean): Modifier =
+    if (hidden) clearAndSetSemantics {} else this
 
 /** How far home content drifts up as the drawer opens (fraction of screen height). */
 private const val HOME_PARALLAX = 0.06f
