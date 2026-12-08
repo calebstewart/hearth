@@ -112,6 +112,12 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
      */
     var widgetTouched = false
 
+    /**
+     * True while a finger is down on a list, grid or stack inside a widget. Like Launcher3,
+     * vertical swipes there scroll the widget instead of opening the drawer or the shade.
+     */
+    var scrollableWidgetTouched = false
+
     fun start(item: WorkspaceItem, source: DragSource, icon: ImageBitmap?, pointer: Offset, span: Span = Span.ONE, grab: Offset = Offset.Zero) {
         session = DragSession(item, source, icon, span, grab).also { it.pointer = pointer }
     }

@@ -6,7 +6,9 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.ContextWrapper
 import android.util.Log
+import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -164,7 +166,11 @@ fun WidgetTile(
                     drag.iconHeld = false
                     if (cancelled) drag.cancel()
                 },
-                onTouch = { touched -> drag.widgetTouched = touched },
+                onTouch = { at ->
+                    drag.widgetTouched = at != null
+                    // The widget fills this box, so its view's coordinates are the box's.
+                    drag.scrollableWidgetTouched = at != null && hostView[0]?.scrollableAt(at.x, at.y) == true
+                },
             ),
     ) {
         AndroidView(
@@ -220,11 +226,12 @@ private fun Modifier.widgetGestures(
     onDrag: (Offset) -> Unit,
     onDragEnd: () -> Unit,
     onGestureEnd: (cancelled: Boolean) -> Unit,
-    onTouch: (Boolean) -> Unit,
+    /** Where the finger went down, or null once it is lifted. */
+    onTouch: (Offset?) -> Unit,
 ): Modifier = pointerInput(key) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        onTouch(true)
+        onTouch(down.position)
         try {
             val slop = viewConfiguration.touchSlop
             val longPressed = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -244,9 +251,27 @@ private fun Modifier.widgetGestures(
                 )
             }
         } finally {
-            onTouch(false)
+            onTouch(null)
         }
     }
+}
+
+/**
+ * Whether a list, grid or stack (an `AdapterView`: what `RemoteViews` collections are) is
+ * under ([x], [y]), in this view's px. As in Launcher3, a touch there belongs to the widget's
+ * vertical scrolling, not the drawer gesture.
+ */
+private fun View.scrollableAt(x: Float, y: Float): Boolean {
+    if (this is AdapterView<*>) return true
+    val group = this as? ViewGroup ?: return false
+    for (i in group.childCount - 1 downTo 0) {
+        val child = group.getChildAt(i)
+        if (child.visibility != View.VISIBLE) continue
+        val cx = x + group.scrollX - child.left
+        val cy = y + group.scrollY - child.top
+        if (cx >= 0f && cy >= 0f && cx < child.width && cy < child.height && child.scrollableAt(cx, cy)) return true
+    }
+    return false
 }
 
 /** Where a dragged widget will land: a rounded outline of its area. */

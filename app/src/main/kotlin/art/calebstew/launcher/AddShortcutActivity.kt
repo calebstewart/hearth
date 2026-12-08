@@ -86,10 +86,12 @@ class AddShortcutActivity : ComponentActivity() {
 
     private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = pendingWidgetId
-        val request = pinRequest()
-        if (id == AppWidgetManager.INVALID_APPWIDGET_ID || request == null) return@registerForActivityResult finish()
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return@registerForActivityResult finish()
         pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-        if (result.resultCode == RESULT_OK) acceptWidget(request, id, LauncherSettings(this)) else cancelWidget(id)
+        widgets.pinning -= id
+        val request = pinRequest()
+        // A request that went stale meanwhile still had an id allocated for it: free it.
+        if (result.resultCode == RESULT_OK && request != null) acceptWidget(request, id, LauncherSettings(this)) else cancelWidget(id)
     }
 
     private fun pinRequest(): LauncherApps.PinItemRequest? =
@@ -99,6 +101,7 @@ class AddShortcutActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         pendingWidgetId = savedInstanceState?.getInt(KEY_PENDING_WIDGET) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        if (pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) widgets.pinning += pendingWidgetId
         val request = pinRequest()
         if (request?.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_APPWIDGET) {
             confirmWidget(request)
@@ -202,6 +205,7 @@ class AddShortcutActivity : ComponentActivity() {
             return
         }
         pendingWidgetId = id
+        widgets.pinning += id
         val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
@@ -209,6 +213,7 @@ class AddShortcutActivity : ComponentActivity() {
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
         runCatching { bindWidget.launch(ask) }.onFailure {
             pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+            widgets.pinning -= id
             cancelWidget(id)
         }
     }

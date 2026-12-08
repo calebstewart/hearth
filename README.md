@@ -34,7 +34,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   whether Hearth may add widgets; widgets that need setting up open their setup screen,
   and backing out adds nothing. Apps can also ask to pin a widget (e.g. from their own
   settings); Hearth confirms with the same sheet as shortcuts. Widgets respond to taps and
-  scrolling as usual; long-press one for *Resize* (drag the handles; sizes snap to cells
+  scrolling as usual (a vertical swipe on a widget's list scrolls it rather than opening
+  the drawer); long-press one for *Resize* (drag the handles; sizes snap to cells
   within the widget's own limits), *Widget settings* (if it has them) and *Remove*, or
   long-press and move to drag it to another spot or page, or to *Remove* at the top.
   Dropping an icon on a widget puts it in the nearest free cell; a widget dropped on icons
@@ -181,8 +182,7 @@ to `main` and on pull requests.
 ## Roadmap ideas
 
 - Widgets: drag one from the picker to a chosen spot; reflow icons out of a widget's way
-  instead of looking for the nearest free area (as Pixel does); live resizing; scrollable
-  widgets that scroll vertically (today a vertical swipe on a widget opens the drawer).
+  instead of looking for the nearest free area (as Pixel does); live resizing.
 - Pinned shortcuts: drag one from the confirmation sheet straight to a chosen cell, as Pixel
   does, and badge shortcut icons with their app's icon.
 - More At a Glance items: tomorrow morning's alarm, a running timer, Do Not Disturb.

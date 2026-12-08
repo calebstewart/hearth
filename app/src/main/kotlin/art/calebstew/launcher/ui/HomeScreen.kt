@@ -188,8 +188,11 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
                     .launcherGestures(
                         drawer = drawer,
                         isListAtTop = { drawerContent.isAtTop },
-                        // Also while resizing a widget: its handles take vertical drags.
-                        isIconHeld = { drag.iconHeld || drag.session != null || widgetUi.resizing != null },
+                        // Also while resizing a widget (its handles take vertical drags), and on
+                        // a widget's list, which scrolls instead.
+                        isIconHeld = {
+                            drag.iconHeld || drag.session != null || widgetUi.resizing != null || drag.scrollableWidgetTouched
+                        },
                         shadeTriggerPx = shadeTrigger,
                         onDrawerDragStart = {
                             focusManager.clearFocus()

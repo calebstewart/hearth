@@ -52,6 +52,13 @@ class Widgets private constructor(context: Context) {
      */
     @Volatile var pending: PendingWidget? = null
 
+    /**
+     * Ids allocated by the pin confirmation sheet (AddShortcutActivity) and waiting for the
+     * bind permission dialog. The home screen may start meanwhile (Home pressed while the
+     * dialog shows), and its orphan sweep must not free them.
+     */
+    val pinning: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     /** The home grid's cell size as last laid out, for that grid size. Set by the home screen. */
     @Volatile var measuredCell: Pair<GridSize, CellSize>? = null
 
@@ -95,7 +102,7 @@ class Widgets private constructor(context: Context) {
      */
     fun deleteOrphans(placed: Set<Int>) {
         val held = runCatching { host.appWidgetIds }.getOrNull() ?: return
-        val keep = placed + listOfNotNull(pending?.appWidgetId)
+        val keep = placed + listOfNotNull(pending?.appWidgetId) + pinning
         held.filterNot { it in keep }.forEach {
             Log.i(TAG, "freeing orphaned widget $it")
             delete(it)
