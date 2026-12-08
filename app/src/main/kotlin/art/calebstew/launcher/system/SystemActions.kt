@@ -2,6 +2,8 @@ package art.calebstew.launcher.system
 
 import android.annotation.SuppressLint
 import android.app.ActivityOptions
+import android.app.SearchManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -16,6 +18,8 @@ import art.calebstew.launcher.SettingsActivity
 import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.notifications.NotificationDotsService
 import art.calebstew.launcher.notifications.NotificationPreview
+import art.calebstew.launcher.search.WebSearch
+import androidx.core.net.toUri
 
 private const val TAG = "SystemActions"
 
@@ -118,6 +122,35 @@ class SystemActions(private val context: Context) {
         if (preview.autoCancel) NotificationDotsService.cancel(preview.key)
     }
 
+    /**
+     * Search the web for [query], in the Google app's own search when it's installed (not a
+     * browser tab): first its web search, then its other search entry points, then whatever
+     * handles web searches, then a Google results page in the browser. False if nothing could.
+     */
+    fun webSearch(query: String): Boolean {
+        val q = query.trim()
+        if (q.isEmpty()) return false
+        val candidates = listOf(
+            Intent(Intent.ACTION_WEB_SEARCH).setPackage(GOOGLE_APP),
+            Intent(GOOGLE_APP_SEARCH).setPackage(GOOGLE_APP),
+            Intent(SearchManager.INTENT_ACTION_GLOBAL_SEARCH).setPackage(GOOGLE_APP),
+            Intent(Intent.ACTION_WEB_SEARCH),
+        ).map { it.putExtra(SearchManager.QUERY, q) } +
+            Intent(Intent.ACTION_VIEW, WebSearch.searchUrl(q).toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+        return candidates.any { intent ->
+            try {
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            } catch (_: ActivityNotFoundException) {
+                Log.i(TAG, "no handler for ${intent.action} ${intent.`package` ?: ""}")
+                false
+            } catch (e: SecurityException) {
+                Log.w(TAG, "web search ${intent.action} refused", e)
+                false
+            }
+        }
+    }
+
     fun openWallpaperPicker() {
         val intent = Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), null)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -150,5 +183,11 @@ class SystemActions(private val context: Context) {
 
     private companion object {
         const val MAX_SHORTCUTS = 4
+
+        /** The Google app, whose search opens in place of a browser tab. */
+        const val GOOGLE_APP = "com.google.android.googlequicksearchbox"
+
+        /** The Google app's own search action (takes [SearchManager.QUERY] too). */
+        const val GOOGLE_APP_SEARCH = "com.google.android.googlequicksearchbox.GOOGLE_SEARCH"
     }
 }

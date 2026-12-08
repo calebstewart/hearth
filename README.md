@@ -20,6 +20,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   pill is the drawer's search box: swiping pulls it up and uncovers the drawer under it, and
   tapping it opens the drawer ready to type, as on Pixel. Swipe down on home pulls the
   notification shade.
+- **Unified search** (see below): the drawer's search shows matching apps, then a
+  *Search “…” on Google* row and, if turned on, Google's search suggestions.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
   *Don't suggest app*, *App info* and *Uninstall*.
@@ -56,7 +58,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
   home screen rotation, restoring hidden suggestions, Usage access, notification dots,
-  calendar access, weather location and units, wallpaper and default home app.
+  calendar access, weather location and units, web search suggestions, wallpaper and default
+  home app.
 - Home stays in portrait on phones, as Pixel does, unless *Allow home screen rotation* is on
   (Home settings). On large screens (smallest width 600 dp and up) it always follows
   auto-rotate, and the option is hidden. In landscape, At a Glance and the dock move to
@@ -101,7 +104,30 @@ The history comes from:
   *Home settings* → *Usage access*.
 - **Usage access not granted**: a private log of launches made from this launcher.
 
-None of this leaves the device. (The only network use in Hearth is the optional weather, below.)
+None of this leaves the device. (Hearth's only network use is the optional web suggestions
+and weather, below.)
+
+## Search
+
+Typing in the drawer's search box (or the home search pill) shows:
+
+1. **Apps** whose name matches, best matches first.
+2. **Search “…” on Google**: opens the Google app's own search for what you typed, not a browser
+   tab. Without the Google app it falls back to its other search entry points, then whatever
+   app handles web searches, then a Google results page in the browser.
+3. **Web suggestions** (off by default; Home settings → *Search* → *Web suggestions*):
+   Google's autocomplete suggestions for what you typed. Tap one to search for it in the
+   Google app, or its arrow to put it in the search box. There's no public API for the
+   Google app's own suggestions, so these come from Google's autocomplete service
+   (`suggestqueries.google.com`), the one browsers use. **What you type is sent to Google**
+   (with your language) once you pause typing for 200 ms; a newer query cancels the request.
+   Nothing is sent for queries under 2 characters, when the query finds private space or
+   any of its apps, or while the setting is off. Suggestions aren't stored anywhere.
+
+The keyboard's search key opens the app if it's a clear match, as on Pixel: the only app
+named exactly what you typed, or else the only one whose name starts with it, or else the
+only one with a word starting with it. Otherwise (several matches, or none) it searches
+Google. Typing to find a hidden private space never searches the web.
 
 ## At a Glance
 
@@ -120,7 +146,8 @@ Each line is optional and only appears once it is set up:
   the background. Units follow your locale (or Android 14+ regional preferences) unless you
   pick °C or °F.
 
-This is the only network access Hearth makes.
+Weather and web suggestions are the only network access Hearth makes; both are off until
+you turn them on.
 
 ## Development (NixOS)
 
