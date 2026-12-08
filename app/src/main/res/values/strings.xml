@@ -185,4 +185,25 @@
     <string name="weather_search_failed">Couldn\'t search. Check your connection and try again.</string>
     <string name="weather_search_no_results">No places found.</string>
     <string name="weather_turn_off">Turn off weather</string>
+
+    <!-- Safe mode: shown instead of home after repeated start-up crashes -->
+    <string name="safe_mode_title">Hearth safe mode</string>
+    <string name="safe_mode_explanation">Hearth crashed several times while starting, so it opened in safe mode. Your home screen isn\'t loaded here. You can open apps, try again, reset the home layout (it\'s backed up first), or switch to another home app.</string>
+    <string name="safe_mode_open_apps">Apps</string>
+    <string name="safe_mode_try_again">Try again</string>
+    <string name="safe_mode_reset_pages">Reset home pages</string>
+    <string name="safe_mode_reset_pages_confirm">Remove everything from the home pages, keeping the dock? The current layout is backed up, and “Restore previous layout” brings it back.</string>
+    <string name="safe_mode_reset_all">Reset home layout</string>
+    <string name="safe_mode_reset_all_confirm">Remove everything from the home pages and the dock? The current layout is backed up, and “Restore previous layout” brings it back.</string>
+    <string name="safe_mode_reset">Reset</string>
+    <string name="safe_mode_reset_done">Layout reset. Tap Try again to start home.</string>
+    <string name="safe_mode_restore">Restore previous layout</string>
+    <string name="safe_mode_restored">Previous layout restored</string>
+    <string name="safe_mode_choose_home">Choose another home app</string>
+    <string name="safe_mode_share_crash">Share crash details</string>
+    <string name="safe_mode_crash_subject">Hearth crash details</string>
+    <string name="safe_mode_no_crash">No crash details saved</string>
+    <string name="safe_mode_failed">Something went wrong</string>
+    <!-- An app of another profile (work or private space) in safe mode's app list. -->
+    <string name="safe_mode_app_other_profile">%1$s (work or private)</string>
 </resources>

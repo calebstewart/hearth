@@ -158,6 +158,42 @@ Each line is optional and only appears once it is set up:
 Weather and web suggestions are the only network access Hearth makes; both are off until
 you turn them on.
 
+## Safe mode
+
+If home crashes 3 times while starting, the next start opens **safe mode** instead: a plain
+screen that loads none of home (no layout, widgets, At a Glance or notification dots). From
+there you can:
+
+- open **Apps**: a plain list of every launchable app (work and private ones are marked);
+- **Try again**: start home normally once (another start-up crash comes straight back here);
+- **Reset home pages** (keeps the dock) or **Reset home layout** (pages and dock), after a
+  confirmation. The old layout is backed up first, and **Restore previous layout** puts it
+  back (restoring swaps the two, so it can be undone too);
+- **Choose another home app**;
+- **Share crash details**: the last start-up crash's stack trace, as text (release traces
+  need retracing, see below).
+
+A start-up crash is an uncaught exception on any thread within 60 s of home starting in the
+same process. Crashes in a process where home never started (the pin-shortcut sheet or the
+notification-dots service running on their own) don't count, since they don't leave the
+phone without a home screen. A normal start that runs for 30 s without crashing clears the
+count and leaves safe mode. The crash recorder (`safemode/CrashGuard.kt`, installed from
+`HearthApplication`) writes to its own small prefs file with `commit()` before passing the
+crash on to the system.
+
+To try it on a debug build, start home with a crash requested three times, then normally:
+
+```sh
+for i in 1 2 3; do
+  adb shell am start -S -W -n art.calebstew.launcher.debug/art.calebstew.launcher.MainActivity \
+    --ez art.calebstew.launcher.DEBUG_CRASH_ON_START true
+  sleep 2
+done
+adb shell am start -S -n art.calebstew.launcher.debug/art.calebstew.launcher.MainActivity
+```
+
+The extra is ignored by release builds.
+
 ## Development (NixOS)
 
 ```sh

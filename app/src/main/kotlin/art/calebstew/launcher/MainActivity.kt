@@ -20,6 +20,8 @@ import art.calebstew.launcher.ui.HomeEvent
 import art.calebstew.launcher.ui.HomeScreen
 import art.calebstew.launcher.ui.LauncherTheme
 import art.calebstew.launcher.data.pendingOnCreate
+import art.calebstew.launcher.safemode.CrashGuard
+import art.calebstew.launcher.safemode.SafeModeScreen
 import art.calebstew.launcher.widgets.PendingWidget
 import art.calebstew.launcher.widgets.Widgets
 import art.calebstew.launcher.widgets.needsConfiguration
@@ -32,6 +34,9 @@ class MainActivity : ComponentActivity() {
     private val vm: LauncherViewModel by viewModels()
     private val events = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
+    /** Showing [SafeModeScreen] instead of home ([CrashGuard]). */
+    private var safeMode = false
+
     /** The system's "Allow Hearth to create widgets and access their data?" dialog. */
     private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val pending = vm.widgets.pending ?: return@registerForActivityResult
@@ -39,12 +44,21 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // After repeated start-up crashes: a minimal screen that loads nothing of home
+        // (no view model, layout or widgets). Every override below then does nothing.
+        // Otherwise, crashes from here on count as start-up crashes.
+        safeMode = CrashGuard.startHome(this)
         // Light system-bar icons: home content sits on the wallpaper, drawer on a dark/tinted scrim.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        if (safeMode) {
+            setContent { SafeModeScreen(this) }
+            return
+        }
+        CrashGuard.debugCrashIfAsked(this, intent)
         // Before anything touches the view model: its start-up sweep must see a restored add.
         resumePendingWidget(savedInstanceState)
         setContent {
@@ -59,6 +73,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (safeMode) return
         // Folding or unfolding changes the smallest width, which decides whether home rotates.
         applyOrientation()
     }
@@ -87,28 +102,33 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        if (safeMode) return
         Widgets.get(this).let { it.save(it.pending, outState) }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (safeMode) return
         // Finished (not recreated) with an add still waiting: its result will never arrive.
         if (isFinishing) vm.widgets.pending?.let(vm::cancelAddWidget)
     }
 
     override fun onStart() {
         super.onStart()
+        if (safeMode) return
         // Widgets update only while home can be seen, as in Launcher3.
         vm.widgets.startListening()
     }
 
     override fun onResume() {
         super.onResume()
+        if (safeMode) return
         vm.onHomeVisible()
     }
 
     override fun onStop() {
         super.onStop()
+        if (safeMode) return
         vm.widgets.stopListening()
         // Coming back from an app should land on the home screen, not the drawer.
         events.tryEmit(HomeEvent.Hidden)
@@ -116,6 +136,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (safeMode) return
         // Home pressed while already visible (activities are paused, not stopped, before
         // onNewIntent): animate back to the home screen. From another app we were stopped,
         // and onStop already reset the drawer.
@@ -186,7 +207,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_CONFIGURE_WIDGET) return
+        if (safeMode || requestCode != REQUEST_CONFIGURE_WIDGET) return
         val pending = vm.widgets.pending ?: return
         if (resultCode == RESULT_OK) place(pending) else vm.cancelAddWidget(pending)
     }

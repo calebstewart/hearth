@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.UserHandle
 import android.os.UserManager
 import androidx.core.content.edit
+import art.calebstew.launcher.safemode.SafeModeLayout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,8 +70,8 @@ class LauncherPrefs private constructor(context: Context) {
 
     /**
      * Ids of every widget [ws] refers to, including entries that can't be resolved or read
-     * right now and stored lines without a position: none of those may be freed as orphans,
-     * or the widget would be gone when the entry comes back.
+     * right now, stored lines without a position, and safe mode's layout backup: none of
+     * those may be freed as orphans, or the widget would be gone when the entry comes back.
      */
     fun referencedWidgetIds(ws: Workspace<WorkspaceItem> = _workspace.value): Set<Int> {
         val ids = HashSet<Int>()
@@ -86,6 +87,10 @@ class LauncherPrefs private constructor(context: Context) {
             }
         }
         unplaced.forEach { line -> WorkspaceFormat.widgetIdIn(line)?.let(ids::add) }
+        // Safe mode's copy of the layout from before a reset: its widgets can be restored.
+        prefs.getString(SafeModeLayout.KEY_BACKUP, null)?.lineSequence()?.forEach { line ->
+            WorkspaceFormat.widgetIdIn(line)?.let(ids::add)
+        }
         return ids
     }
 
@@ -177,7 +182,10 @@ class LauncherPrefs private constructor(context: Context) {
     }
 
     companion object {
-        /** Each format version has its own key: "workspace_v1", "workspace_v2", ... */
+        /**
+         * Each format version has its own key: "workspace_v1", "workspace_v2", ...
+         * (SafeModeLayout writes the current one directly.)
+         */
         private fun workspaceKey(version: Int) = "workspace_v$version"
         private const val KEY_LEGACY_DOCK = "dock"
 
