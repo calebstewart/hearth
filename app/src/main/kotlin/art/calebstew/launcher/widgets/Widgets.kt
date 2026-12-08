@@ -14,9 +14,11 @@ import android.util.SizeF
 import androidx.core.content.edit
 import androidx.core.os.BundleCompat
 import art.calebstew.launcher.data.CellSize
+import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.GridCells
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.InFlightWidgets
+import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.MeasuredCell
 import art.calebstew.launcher.data.SavedWidgetAdd
 import art.calebstew.launcher.data.Span
@@ -237,6 +239,11 @@ class Widgets private constructor(context: Context) {
     /** The provider a widget is bound to, or null if it isn't bound (or its app is gone). */
     fun info(appWidgetId: Int): AppWidgetProviderInfo? = runCatching { manager.getAppWidgetInfo(appWidgetId) }.getOrNull()
 
+    /** [provider] as installed in [user]'s profile, or null if it isn't (its app isn't installed there). */
+    fun providerInfo(provider: ComponentName, user: UserHandle): AppWidgetProviderInfo? = runCatching {
+        manager.getInstalledProvidersForPackage(provider.packageName, user).firstOrNull { it.provider == provider }
+    }.getOrNull()
+
     /** Widget providers installed in [user]'s profile. */
     fun providers(user: UserHandle): List<AppWidgetProviderInfo> =
         runCatching { manager.getInstalledProvidersForProfile(user) }.getOrDefault(emptyList())
@@ -300,6 +307,11 @@ class Widgets private constructor(context: Context) {
         state.putLong(KEY_USER, serial)
         state.putInt(KEY_SPAN_X, pending.span.x)
         state.putInt(KEY_SPAN_Y, pending.span.y)
+        pending.replaces?.let { pos ->
+            state.putInt(KEY_REPLACES_PAGE, pos.page)
+            state.putInt(KEY_REPLACES_X, pos.x)
+            state.putInt(KEY_REPLACES_Y, pos.y)
+        }
     }
 
     /** The add saved in [state] by [save], or null if there is none (or its profile is gone). */
@@ -314,7 +326,12 @@ class Widgets private constructor(context: Context) {
         ) ?: return null
         val provider = ComponentName.unflattenFromString(saved.provider) ?: return null
         val user = runCatching { userManager.getUserForSerialNumber(saved.userSerial) }.getOrNull() ?: return null
-        return PendingWidget(saved.appWidgetId, provider, user, saved.span)
+        val replaces = if (state.containsKey(KEY_REPLACES_X)) {
+            ItemPos(Container.Home, state.getInt(KEY_REPLACES_X), state.getInt(KEY_REPLACES_Y), state.getInt(KEY_REPLACES_PAGE))
+        } else {
+            null
+        }
+        return PendingWidget(saved.appWidgetId, provider, user, saved.span, replaces)
     }
 
     companion object {
@@ -332,6 +349,9 @@ class Widgets private constructor(context: Context) {
         private const val KEY_USER = "pendingWidget.user"
         private const val KEY_SPAN_X = "pendingWidget.spanX"
         private const val KEY_SPAN_Y = "pendingWidget.spanY"
+        private const val KEY_REPLACES_PAGE = "pendingWidget.replacesPage"
+        private const val KEY_REPLACES_X = "pendingWidget.replacesX"
+        private const val KEY_REPLACES_Y = "pendingWidget.replacesY"
 
         @Volatile private var instance: Widgets? = null
 
@@ -340,8 +360,12 @@ class Widgets private constructor(context: Context) {
     }
 }
 
-/** A widget allocated for [provider] in [user]'s profile that will be placed at [span] once bound (and configured). */
-data class PendingWidget(val appWidgetId: Int, val provider: ComponentName, val user: UserHandle, val span: Span)
+/**
+ * A widget allocated for [provider] in [user]'s profile that will be placed at [span] once
+ * bound (and configured). [replaces] is the home position of the *Re-add widget*
+ * placeholder it takes the place of, if it is one being added again.
+ */
+data class PendingWidget(val appWidgetId: Int, val provider: ComponentName, val user: UserHandle, val span: Span, val replaces: ItemPos? = null)
 
 /** The provider's size rules in dp. Provider sizes are in px for the current display. */
 fun AppWidgetProviderInfo.sizeSpec(density: Float): WidgetSizeSpec = WidgetSizeSpec(

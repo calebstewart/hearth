@@ -141,6 +141,8 @@ private fun explanation(tile: Tile.Unavailable): Int = when (tile.reason) {
         if (tile.item is WorkspaceItem.Shortcut) R.string.unavailable_shortcut else R.string.unavailable_app
     UnavailableReason.Hidden -> R.string.unavailable_hidden
     UnavailableReason.Unreadable -> R.string.unavailable_unreadable
+    // Normally shown as a RestoredWidget instead.
+    UnavailableReason.RestoredWidget -> R.string.restored_widget_unavailable
 }
 
 /** The last known icon (only set on [tile] when it may be shown), or null. */

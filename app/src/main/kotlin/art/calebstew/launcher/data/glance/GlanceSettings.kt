@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * activity shows up on the home screen straight away.
  */
 class GlanceSettings(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("glance", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private val _location = MutableStateFlow(readLocation())
 
@@ -122,17 +122,33 @@ class GlanceSettings(context: Context) {
         )
     }
 
-    private companion object {
-        const val KEY_LOCATION_NAME = "location_name"
-        const val KEY_LOCATION_DETAIL = "location_detail"
-        const val KEY_LAT = "location_lat"
-        const val KEY_LON = "location_lon"
-        const val KEY_UNIT = "temperature_unit"
-        const val KEY_TEMP = "weather_temp_c"
-        const val KEY_CONDITION = "weather_condition"
-        const val KEY_IS_DAY = "weather_is_day"
-        const val KEY_WEATHER_AT = "weather_fetched_at"
-        const val KEY_LAST_ATTEMPT = "weather_last_attempt"
-        const val KEY_CALENDAR_ASKED = "calendar_permission_asked"
+    companion object {
+        /**
+         * Forget what was true of the device these settings came from (a restore) rather
+         * than a choice of the user's: the cached weather reading and whether calendar
+         * access was asked for. The location and unit stay.
+         */
+        fun forgetDeviceState(context: Context) =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) { DEVICE_KEYS.forEach(::remove) }
+
+        /** The prefs file: backed up (`Backup`). */
+        const val PREFS = "glance"
+
+        /** The cached weather reading (for the location it was fetched for). */
+        val CACHE_KEYS: Set<String> get() = setOf(KEY_TEMP, KEY_CONDITION, KEY_IS_DAY, KEY_WEATHER_AT, KEY_LAST_ATTEMPT)
+
+        /** Keys that describe this device rather than the user's settings ([CACHE_KEYS] too): not exported or imported. */
+        val DEVICE_KEYS: Set<String> get() = CACHE_KEYS + KEY_CALENDAR_ASKED
+        private const val KEY_LOCATION_NAME = "location_name"
+        private const val KEY_LOCATION_DETAIL = "location_detail"
+        private const val KEY_LAT = "location_lat"
+        private const val KEY_LON = "location_lon"
+        private const val KEY_UNIT = "temperature_unit"
+        private const val KEY_TEMP = "weather_temp_c"
+        private const val KEY_CONDITION = "weather_condition"
+        private const val KEY_IS_DAY = "weather_is_day"
+        private const val KEY_WEATHER_AT = "weather_fetched_at"
+        private const val KEY_LAST_ATTEMPT = "weather_last_attempt"
+        private const val KEY_CALENDAR_ASKED = "calendar_permission_asked"
     }
 }

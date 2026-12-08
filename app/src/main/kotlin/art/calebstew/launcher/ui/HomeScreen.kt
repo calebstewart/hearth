@@ -75,6 +75,7 @@ import art.calebstew.launcher.Tile
 import art.calebstew.launcher.data.CellSize
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
+import art.calebstew.launcher.data.UnavailableReason
 import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.data.ItemOrigin
 import art.calebstew.launcher.data.WorkspaceItem
@@ -99,9 +100,16 @@ sealed interface HomeEvent {
 /**
  * @param onAddWidget called with the widget the user picked in the widget picker; the
  *   activity binds, configures and places it.
+ * @param onReAddWidget called with the home position of a *Re-add widget* placeholder the
+ *   user tapped ([RestoredWidget]); the activity adds that widget again in its place.
  */
 @Composable
-fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (AppWidgetProviderInfo) -> Unit) {
+fun HomeScreen(
+    vm: LauncherViewModel,
+    events: Flow<HomeEvent>,
+    onAddWidget: (AppWidgetProviderInfo) -> Unit,
+    onReAddWidget: (ItemPos) -> Unit = {},
+) {
     val drawer = rememberDrawerState()
     val drawerContent = rememberDrawerContentState()
     val haptics = LocalHapticFeedback.current
@@ -237,6 +245,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
         LocalIconStyle provides iconStyle,
         LocalWidgetUi provides widgetUi,
         LocalFolderUi provides folderUi,
+        LocalReAddWidget provides onReAddWidget,
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val heightPx = constraints.maxHeight.toFloat()
@@ -586,13 +595,17 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                             hidden = drag.isDragSource(pos),
                             menuActions = remove,
                         )
-                        is Tile.Unavailable -> UnavailableIcon(
-                            tile = tile,
-                            vm = vm,
-                            showLabel = icon.showLabel,
-                            iconSize = icon.size,
-                            menuActions = remove,
-                        )
+                        is Tile.Unavailable -> if (tile.reason == UnavailableReason.RestoredWidget) {
+                            RestoredWidget(tile, pos, menuActions = remove, modifier = Modifier.padding(WidgetInset))
+                        } else {
+                            UnavailableIcon(
+                                tile = tile,
+                                vm = vm,
+                                showLabel = icon.showLabel,
+                                iconSize = icon.size,
+                                menuActions = remove,
+                            )
+                        }
                         is Tile.Folder -> FolderIcon(
                             tile = tile,
                             pos = pos,

@@ -25,7 +25,7 @@ enum class GridPreset(val columns: Int, val rows: Int) {
  * settings activity straight away (same process, separate instances).
  */
 class LauncherSettings(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private val _grid = MutableStateFlow(readGrid())
     val grid: StateFlow<GridPreset> = _grid.asStateFlow()
@@ -139,17 +139,29 @@ class LauncherSettings(context: Context) {
         prefs.getString(KEY_GRID, null)?.let { name -> GridPreset.entries.firstOrNull { it.name == name } }
             ?: GridPreset.G5x5
 
-    private companion object {
-        const val KEY_GRID = "grid"
-        const val KEY_DOCK_SUGGESTIONS = "dock_suggestions"
-        const val KEY_DRAWER_SUGGESTIONS = "drawer_suggestions"
-        const val KEY_SWIPE_DOWN = "swipe_down_notifications"
-        const val KEY_BLOCKED = "blocked_suggestions"
-        const val KEY_THEMED_ICONS = "themed_icons"
-        const val KEY_ICON_SHAPE = "icon_shape"
-        const val KEY_ALLOW_ROTATION = "allow_rotation"
-        const val KEY_WEB_SUGGESTIONS = "web_suggestions"
-        const val KEY_CONTACTS_SEARCH = "contacts_search"
-        const val KEY_CONTACTS_ASKED = "contacts_permission_asked"
+    companion object {
+        /**
+         * Forget what was true of the device these settings came from (a restore) rather
+         * than a choice of the user's: whether contacts access was asked for.
+         */
+        fun forgetDeviceState(context: Context) =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) { DEVICE_KEYS.forEach(::remove) }
+
+        /** The prefs file: backed up (`Backup`). */
+        const val PREFS = "settings"
+
+        /** Keys that describe this device rather than the user's settings: not exported or imported. */
+        val DEVICE_KEYS: Set<String> get() = setOf(KEY_CONTACTS_ASKED)
+        private const val KEY_GRID = "grid"
+        private const val KEY_DOCK_SUGGESTIONS = "dock_suggestions"
+        private const val KEY_DRAWER_SUGGESTIONS = "drawer_suggestions"
+        private const val KEY_SWIPE_DOWN = "swipe_down_notifications"
+        private const val KEY_BLOCKED = "blocked_suggestions"
+        private const val KEY_THEMED_ICONS = "themed_icons"
+        private const val KEY_ICON_SHAPE = "icon_shape"
+        private const val KEY_ALLOW_ROTATION = "allow_rotation"
+        private const val KEY_WEB_SUGGESTIONS = "web_suggestions"
+        private const val KEY_CONTACTS_SEARCH = "contacts_search"
+        private const val KEY_CONTACTS_ASKED = "contacts_permission_asked"
     }
 }
