@@ -189,18 +189,24 @@ class NotificationDotsService : NotificationListenerService() {
             return emptyList()
         }
         val now = System.currentTimeMillis()
+        // Per notification, so one app's odd notification can't throw out of the collector
+        // (an uncaught exception there crashes the process). getBoolean already returns false
+        // for a missing or mistyped extra.
         val timers = active.mapNotNull { sbn ->
-            val n = sbn.notification
-            val facts = TimerNotification(
-                packageName = sbn.packageName,
-                category = n.category,
-                ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
-                groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
-                showsChronometer = n.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER),
-                chronometerCountsDown = n.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN),
-                whenMillis = n.`when`,
-            )
-            TimerDetection.endsAt(facts, now)?.let { RunningTimer(sbn.key, it, sbn.packageName, n.contentIntent) }
+            runCatching {
+                val n = sbn.notification
+                val extras: android.os.Bundle? = n.extras
+                val facts = TimerNotification(
+                    packageName = sbn.packageName,
+                    category = n.category,
+                    ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
+                    groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+                    showsChronometer = extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) == true,
+                    chronometerCountsDown = extras?.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN) == true,
+                    whenMillis = n.`when`,
+                )
+                TimerDetection.endsAt(facts, now)?.let { RunningTimer(sbn.key, it, sbn.packageName, n.contentIntent) }
+            }.onFailure { Log.w(TAG, "can't read ${sbn.key}", it) }.getOrNull()
         }
         timerKeys = timers.mapTo(HashSet()) { it.key }
         return timers

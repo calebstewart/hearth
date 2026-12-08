@@ -183,8 +183,9 @@ gone):
 4. now playing.
 
 Everything refreshes only while home is visible, from the system's change broadcasts (alarm,
-Do Not Disturb), media session callbacks and the notification listener; nothing runs in the
-background. Without the permission or access an item needs, Hearth doesn't register for it at
+Do Not Disturb), media session callbacks and the notification listener. The listener itself
+(already running for notification dots) re-reads timers in the background, but only when a
+clock app's or alarm-category notification changes. Without the permission or access an item needs, Hearth doesn't register for it at
 all.
 
 Weather and web suggestions are the only network access Hearth makes; both are off until

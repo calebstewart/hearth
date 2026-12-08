@@ -93,7 +93,11 @@ object GlanceSystem {
     fun nowPlaying(context: Context): Flow<NowPlaying?> = callbackFlow {
         val component = NotificationDotsService.component(context)
         val sessions = context.getSystemService(MediaSessionManager::class.java)
-        if (sessions == null || !NotificationDotsService.hasAccess(context)) {
+        // hasAccess is a binder call; nothing thrown in this flow may reach composition.
+        val hasAccess = runCatching { NotificationDotsService.hasAccess(context) }
+            .onFailure { Log.w(TAG, "can't check notification access", it) }
+            .getOrDefault(false)
+        if (sessions == null || !hasAccess) {
             trySend(null)
             awaitClose { }
             return@callbackFlow
@@ -121,18 +125,14 @@ object GlanceSystem {
         }
 
         val listener = MediaSessionManager.OnActiveSessionsChangedListener { track(it) }
-        val registered = try {
-            sessions.addOnActiveSessionsChangedListener(listener, component, handler)
-            true
-        } catch (e: SecurityException) {
-            Log.w(TAG, "no access to media sessions", e)
-            false
-        }
+        // SecurityException without (or after revoked) access. Anything else is caught too:
+        // nothing thrown here may reach composition (#47, #54).
+        val registered = runCatching { sessions.addOnActiveSessionsChangedListener(listener, component, handler) }
+            .onFailure { Log.w(TAG, "no access to media sessions", it) }
+            .isSuccess
         if (registered) {
-            try {
-                track(sessions.getActiveSessions(component))
-            } catch (e: SecurityException) {
-                Log.w(TAG, "no access to media sessions", e)
+            runCatching { track(sessions.getActiveSessions(component)) }.onFailure {
+                Log.w(TAG, "no access to media sessions", it)
                 trySend(null)
             }
         } else {
