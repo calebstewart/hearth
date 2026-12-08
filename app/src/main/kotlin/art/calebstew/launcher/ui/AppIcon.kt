@@ -27,6 +27,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.stringResource
+import art.calebstew.launcher.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -56,7 +59,7 @@ import art.calebstew.launcher.notifications.PackageUser
 val IconSize = 56.dp
 
 /** Extra long-press menu entries that depend on where the icon is shown. */
-data class IconMenuAction(val label: String, val onClick: () -> Unit)
+data class IconMenuAction(@StringRes val label: Int, val onClick: () -> Unit)
 
 /**
  * An app icon with label.
@@ -300,10 +303,10 @@ private fun AppMenu(
         }
         if (shortcuts.isNotEmpty()) HorizontalDivider()
         extra.forEach { action ->
-            DropdownMenuItem(text = { Text(action.label) }, onClick = { onDismiss(); action.onClick() })
+            DropdownMenuItem(text = { Text(stringResource(action.label)) }, onClick = { onDismiss(); action.onClick() })
         }
-        DropdownMenuItem(text = { Text("App info") }, onClick = { onDismiss(); vm.actions.appInfo(app, bounds) })
-        DropdownMenuItem(text = { Text("Uninstall") }, onClick = { onDismiss(); vm.actions.uninstall(app) })
+        DropdownMenuItem(text = { Text(stringResource(R.string.app_info)) }, onClick = { onDismiss(); vm.actions.appInfo(app, bounds) })
+        DropdownMenuItem(text = { Text(stringResource(R.string.uninstall)) }, onClick = { onDismiss(); vm.actions.uninstall(app) })
     }
 }
 

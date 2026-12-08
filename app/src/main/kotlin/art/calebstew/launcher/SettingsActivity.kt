@@ -41,6 +41,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.annotation.StringRes
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -113,10 +115,10 @@ private fun SettingsScreen(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(
-                title = { Text("Home settings") },
+                title = { Text(stringResource(R.string.home_settings)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back")
+                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
                     }
                 },
                 scrollBehavior = scroll,
@@ -124,19 +126,19 @@ private fun SettingsScreen(
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-            section("Home screen")
+            section(R.string.settings_home_screen)
             item(key = "grid") {
                 ListItem(
                     supportingContent = {
-                        Text("Apps that no longer fit move to the nearest free spot, or are removed if the grid is full.")
+                        Text(stringResource(R.string.settings_grid_summary))
                     },
-                ) { Text("Grid") }
+                ) { Text(stringResource(R.string.settings_grid)) }
                 FlowRow(Modifier.padding(horizontal = 16.dp)) {
                     GridPreset.entries.forEach { preset ->
                         FilterChip(
                             selected = preset == grid,
                             onClick = { settings.setGrid(preset) },
-                            label = { Text(preset.label) },
+                            label = { Text(stringResource(R.string.size_in_cells, preset.columns, preset.rows)) },
                             modifier = Modifier.padding(end = 8.dp),
                         )
                     }
@@ -144,8 +146,8 @@ private fun SettingsScreen(
             }
             item(key = "swipe-down") {
                 SwitchItem(
-                    title = "Swipe down for notifications",
-                    summary = "Swipe down anywhere on the home screen to open the notification shade",
+                    title = stringResource(R.string.settings_swipe_down),
+                    summary = stringResource(R.string.settings_swipe_down_summary),
                     checked = swipeDown,
                     onChange = settings::setSwipeDownForNotifications,
                 )
@@ -154,37 +156,37 @@ private fun SettingsScreen(
                 item(key = "rotation") {
                     val allowRotation by settings.allowRotation.collectAsStateWithLifecycle()
                     SwitchItem(
-                        title = "Allow home screen rotation",
-                        summary = "When phone is rotated",
+                        title = stringResource(R.string.settings_rotation),
+                        summary = stringResource(R.string.settings_rotation_summary),
                         checked = allowRotation,
                         onChange = settings::setAllowRotation,
                     )
                 }
             }
             item(key = "wallpaper") {
-                LinkItem("Wallpaper & style", onClick = actions::openWallpaperPicker)
+                LinkItem(stringResource(R.string.wallpaper_and_style), onClick = actions::openWallpaperPicker)
             }
 
-            section("Icons")
+            section(R.string.settings_icons)
             item(key = "icon-preview") { IconPreview(settings) }
             item(key = "themed-icons") {
                 val themed by settings.themedIcons.collectAsStateWithLifecycle()
                 SwitchItem(
-                    title = "Themed icons",
-                    summary = "Tint icons to match your wallpaper colours (apps that support it)",
+                    title = stringResource(R.string.settings_themed_icons),
+                    summary = stringResource(R.string.settings_themed_icons_summary),
                     checked = themed,
                     onChange = settings::setThemedIcons,
                 )
             }
             item(key = "icon-shape") {
                 val shape by settings.iconShape.collectAsStateWithLifecycle()
-                ListItem(supportingContent = { Text("Applies to every icon, including older apps") }) { Text("Icon shape") }
+                ListItem(supportingContent = { Text(stringResource(R.string.settings_icon_shape_summary)) }) { Text(stringResource(R.string.settings_icon_shape)) }
                 FlowRow(Modifier.padding(horizontal = 16.dp)) {
                     IconShape.entries.forEach { option ->
                         FilterChip(
                             selected = option == shape,
                             onClick = { settings.setIconShape(option) },
-                            label = { Text(option.label) },
+                            label = { Text(stringResource(option.label)) },
                             modifier = Modifier.padding(end = 8.dp),
                         )
                     }
@@ -192,11 +194,11 @@ private fun SettingsScreen(
             }
             item(key = "notification-dots") {
                 LinkItem(
-                    title = "Notification dots",
+                    title = stringResource(R.string.settings_notification_dots),
                     summary = if (hasNotificationAccess) {
-                        "On: apps with notifications show a dot. Turn off by removing notification access."
+                        stringResource(R.string.settings_notification_dots_on)
                     } else {
-                        "Off: allow notification access to show a dot on apps with notifications"
+                        stringResource(R.string.settings_notification_dots_off)
                     },
                     onClick = actions::openNotificationAccessSettings,
                 )
@@ -204,45 +206,46 @@ private fun SettingsScreen(
 
             glanceSection()
 
-            section("Suggestions")
+            section(R.string.settings_suggestions)
             item(key = "dock-suggestions") {
                 SwitchItem(
-                    title = "Suggestions in the dock",
-                    summary = "Fill empty dock slots with suggested apps",
+                    title = stringResource(R.string.settings_dock_suggestions),
+                    summary = stringResource(R.string.settings_dock_suggestions_summary),
                     checked = dockSuggestions,
                     onChange = settings::setDockSuggestions,
                 )
             }
             item(key = "drawer-suggestions") {
                 SwitchItem(
-                    title = "Suggestions in the app drawer",
-                    summary = "Show a row of suggested apps above the app list",
+                    title = stringResource(R.string.settings_drawer_suggestions),
+                    summary = stringResource(R.string.settings_drawer_suggestions_summary),
                     checked = drawerSuggestions,
                     onChange = settings::setDrawerSuggestions,
                 )
             }
             item(key = "usage-access") {
                 LinkItem(
-                    title = "Usage access",
+                    title = stringResource(R.string.settings_usage_access),
                     summary = if (hasUsageAccess) {
-                        "Allowed: suggestions learn from every app you open"
+                        stringResource(R.string.settings_usage_access_allowed)
                     } else {
-                        "Not allowed: suggestions only learn from apps opened from Hearth"
+                        stringResource(R.string.settings_usage_access_not_allowed)
                     },
                     onClick = actions::openUsageAccessSettings,
                 )
             }
             hiddenSuggestions(blocked, settings)
 
-            section("System")
+            section(R.string.settings_system)
             item(key = "default-home") {
-                LinkItem("Default home app", onClick = actions::openHomeSettings)
+                LinkItem(stringResource(R.string.settings_default_home), onClick = actions::openHomeSettings)
             }
             item(key = "about") {
-                val version = remember {
-                    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "unknown"
+                val unknown = stringResource(R.string.settings_version_unknown)
+                val version = remember(unknown) {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: unknown
                 }
-                ListItem(supportingContent = { Text(version) }) { Text("Version") }
+                ListItem(supportingContent = { Text(version) }) { Text(stringResource(R.string.settings_version)) }
             }
         }
     }
@@ -252,14 +255,14 @@ private fun LazyListScope.hiddenSuggestions(blocked: Set<String>, settings: Laun
     item(key = "hidden-header") {
         ListItem(
             supportingContent = {
-                Text(if (blocked.isEmpty()) "None. Long-press a suggestion and choose “Don't suggest app” to hide it." else "These apps are never suggested.")
+                Text(stringResource(if (blocked.isEmpty()) R.string.settings_hidden_suggestions_none else R.string.settings_hidden_suggestions_summary))
             },
             trailingContent = if (blocked.size > 1) {
-                { TextButton(onClick = settings::clearBlockedSuggestions) { Text("Restore all") } }
+                { TextButton(onClick = settings::clearBlockedSuggestions) { Text(stringResource(R.string.settings_restore_all)) } }
             } else {
                 null
             },
-        ) { Text("Hidden suggestions") }
+        ) { Text(stringResource(R.string.settings_hidden_suggestions)) }
     }
     items(blocked.sorted(), key = { "hidden:$it" }) { pkg ->
         HiddenAppItem(pkg, onRestore = { settings.unblockSuggestion(pkg) })
@@ -275,7 +278,7 @@ private fun HiddenAppItem(packageName: String, onRestore: () -> Unit) {
         leadingContent = {
             Box(Modifier.size(40.dp)) { icon?.let { Image(it, contentDescription = null, Modifier.size(40.dp)) } }
         },
-        trailingContent = { TextButton(onClick = onRestore) { Text("Restore") } },
+        trailingContent = { TextButton(onClick = onRestore) { Text(stringResource(R.string.settings_restore)) } },
     ) { Text(label) }
 }
 
@@ -288,10 +291,10 @@ private fun appLabelAndIcon(context: android.content.Context, packageName: Strin
     return info.label.toString() to icon
 }
 
-internal fun LazyListScope.section(title: String) {
+internal fun LazyListScope.section(@StringRes title: Int) {
     item(key = "section:$title") {
         Text(
-            title,
+            stringResource(title),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp)),

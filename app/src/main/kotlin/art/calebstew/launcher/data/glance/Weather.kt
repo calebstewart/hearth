@@ -1,18 +1,20 @@
 package art.calebstew.launcher.data.glance
 
+import androidx.annotation.StringRes
+import art.calebstew.launcher.R
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /** Simplified sky conditions, enough to pick a glyph. */
-enum class WeatherCondition(val label: String) {
-    Clear("Clear"),
-    PartlyCloudy("Partly cloudy"),
-    Cloudy("Cloudy"),
-    Fog("Fog"),
-    Drizzle("Drizzle"),
-    Rain("Rain"),
-    Snow("Snow"),
-    Thunderstorm("Thunderstorm"),
+enum class WeatherCondition(@StringRes val label: Int) {
+    Clear(R.string.weather_clear),
+    PartlyCloudy(R.string.weather_partly_cloudy),
+    Cloudy(R.string.weather_cloudy),
+    Fog(R.string.weather_fog),
+    Drizzle(R.string.weather_drizzle),
+    Rain(R.string.weather_rain),
+    Snow(R.string.weather_snow),
+    Thunderstorm(R.string.weather_thunderstorm),
     ;
 
     companion object {
@@ -50,12 +52,20 @@ data class CurrentWeather(
     val fetchedAtMillis: Long,
 )
 
-enum class TemperatureUnit(val label: String) { Auto("Automatic"), Celsius("°C"), Fahrenheit("°F") }
+enum class TemperatureUnit(@StringRes val label: Int) {
+    Auto(R.string.temperature_unit_auto),
+    Celsius(R.string.temperature_unit_celsius),
+    Fahrenheit(R.string.temperature_unit_fahrenheit),
+}
 
-/** "12°C" or "54°F". */
-fun formatTemperature(celsius: Double, fahrenheit: Boolean): String {
+/** A temperature as shown: whole degrees in the chosen unit, with its string resource. */
+data class DisplayTemperature(val degrees: Int, @StringRes val format: Int)
+
+/** [celsius] rounded to whole degrees C or F, and the format for "12°C" or "54°F". */
+fun displayTemperature(celsius: Double, fahrenheit: Boolean): DisplayTemperature {
     val value = if (fahrenheit) celsius * 9.0 / 5.0 + 32.0 else celsius
-    return "${value.roundToInt()}°${if (fahrenheit) "F" else "C"}"
+    val format = if (fahrenheit) R.string.temperature_fahrenheit else R.string.temperature_celsius
+    return DisplayTemperature(value.roundToInt(), format)
 }
 
 /** When the cached weather should be refreshed or hidden. */

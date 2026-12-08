@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -119,7 +120,7 @@ class AddShortcutActivity : ComponentActivity() {
         // Private space apps never go on home or the dock (as on Pixel), so don't accept
         // (pin) a shortcut that would only sit invisibly in a cell.
         if (isPrivateSpace(shortcut.userHandle)) {
-            Toast.makeText(this, "Private space shortcuts can't be added to the home screen", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.private_shortcut_rejected, Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -168,7 +169,7 @@ class AddShortcutActivity : ComponentActivity() {
         }
         // As for shortcuts: private space widgets never go on home.
         if (isPrivateSpace(info.profile)) {
-            Toast.makeText(this, "Private space widgets can't be added to the home screen", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.private_widget_rejected, Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -200,7 +201,7 @@ class AddShortcutActivity : ComponentActivity() {
         val span = WidgetSizing.defaultSpan(info.sizeSpec(widgets.density), cell, grid)
         val id = runCatching { widgets.allocate() }.getOrNull()
         if (id == null) {
-            Toast.makeText(this, "Couldn't add the widget", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.add_widget_failed, Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -243,7 +244,7 @@ class AddShortcutActivity : ComponentActivity() {
 
     private fun cancelWidget(id: Int) {
         widgets.delete(id)
-        Toast.makeText(this, "Couldn't add the widget", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, R.string.add_widget_failed, Toast.LENGTH_SHORT).show()
         finish()
     }
 
@@ -253,7 +254,7 @@ class AddShortcutActivity : ComponentActivity() {
             .onFailure { Log.w(TAG, "accepting ${shortcut.id} failed", it) }
             .getOrDefault(false)
         if (!accepted) {
-            Toast.makeText(this, "Couldn't add the shortcut", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.add_shortcut_failed, Toast.LENGTH_SHORT).show()
             finish()
             return
         }
@@ -267,7 +268,7 @@ class AddShortcutActivity : ComponentActivity() {
             alreadyPlaced = prefs.isPlaced(item, ws)
             if (alreadyPlaced) null else ws.add(item, Container.Home, settings.grid.value.size)
         }
-        if (alreadyPlaced) Toast.makeText(this, "Already on the home screen", Toast.LENGTH_SHORT).show()
+        if (alreadyPlaced) Toast.makeText(this, R.string.already_on_home_screen, Toast.LENGTH_SHORT).show()
         finish()
     }
 
@@ -312,7 +313,7 @@ private fun ConfirmSheet(
                 .padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Add to home screen", style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.add_to_home_screen), style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(24.dp))
             image()
             Spacer(Modifier.height(12.dp))
@@ -335,8 +336,8 @@ private fun ConfirmSheet(
             }
             Spacer(Modifier.height(24.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                TextButton(onClick = onCancel) { Text("Cancel") }
-                Button(onClick = onAdd) { Text("Add") }
+                TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
+                Button(onClick = onAdd) { Text(stringResource(R.string.add)) }
             }
             Spacer(Modifier.height(16.dp))
         }

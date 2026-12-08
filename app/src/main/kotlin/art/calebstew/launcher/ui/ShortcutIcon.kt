@@ -19,6 +19,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import art.calebstew.launcher.R
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
@@ -85,7 +87,8 @@ fun ShortcutIcon(
                 key = shortcut.key,
                 draggable = true,
                 onTap = {
-                    vm.launch(current, view, bounds)?.let { message ->
+                    vm.launch(current, view, bounds)?.let { failure ->
+                        val message = failure.appMessage ?: view.context.getString(R.string.shortcut_unavailable)
                         Toast.makeText(view.context, message, Toast.LENGTH_SHORT).show()
                     }
                 },
@@ -136,7 +139,7 @@ fun ShortcutIcon(
             if (menuOpen) {
                 DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
                     menuActions.forEach { action ->
-                        DropdownMenuItem(text = { Text(action.label) }, onClick = { menuOpen = false; action.onClick() })
+                        DropdownMenuItem(text = { Text(stringResource(action.label)) }, onClick = { menuOpen = false; action.onClick() })
                     }
                 }
             }

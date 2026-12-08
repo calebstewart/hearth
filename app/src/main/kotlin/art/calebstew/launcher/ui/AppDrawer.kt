@@ -71,6 +71,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
@@ -132,7 +133,8 @@ fun AppDrawer(
     val view = LocalView.current
 
     val results = remember(apps, private, query) { search(searchable(apps, AppEntry::profile, private), query) }
-    val privateTileInResults = searchFindsPrivateSpace(query, private)
+    val privateSpaceName = stringResource(R.string.private_space_search_name)
+    val privateTileInResults = searchFindsPrivateSpace(query, private, privateSpaceName)
     val pages = remember(apps, work, private) { drawerPages(apps, AppEntry::profile, work, private) }
     val tabs = remember(pages) { pages.map { it.tab } }
     SideEffect { content.tabs = tabs }
@@ -174,6 +176,7 @@ fun AppDrawer(
 
     val showing by remember(drawer) { derivedStateOf { drawer.progress > 0f } }
     val sheetColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.97f)
+    val drawerTitle = stringResource(R.string.drawer_pane_title)
 
     Column(
         modifier
@@ -199,7 +202,7 @@ fun AppDrawer(
                 )
             }
             // A pane while showing, so TalkBack announces "Apps" as it appears.
-            .then(if (showing) Modifier.semantics { paneTitle = "Apps" } else Modifier)
+            .then(if (showing) Modifier.semantics { paneTitle = drawerTitle } else Modifier)
             .statusBarsPadding()
             // The same side insets as home, so the header, parked, is centred over home's
             // pill space; the sheet behind it still reaches the screen edges.
@@ -236,7 +239,7 @@ fun AppDrawer(
                     if (results.isEmpty() && !privateTileInResults) {
                         item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
                             Text(
-                                "No apps match “$query”",
+                                stringResource(R.string.no_apps_match, query),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(24.dp),
                             )
@@ -283,6 +286,7 @@ private fun SearchHeader(
     val colors = MaterialTheme.colorScheme
     val closedColor = colors.surfaceContainerHigh.copy(alpha = 0.92f)
     val openColor = colors.surfaceContainerHighest
+    val searchLabel = stringResource(R.string.search_apps)
     Box(
         Modifier
             .padding(vertical = SearchPill.OpenPadding)
@@ -312,7 +316,7 @@ private fun SearchHeader(
                     .matchParentSize()
                     .clip(CircleShape)
                     .clickable(role = Role.Button, onClick = drawer::open)
-                    .semantics { contentDescription = "Search apps" },
+                    .semantics { contentDescription = searchLabel },
             )
         }
     }
@@ -335,7 +339,7 @@ private fun DrawerPageContent(
 
     fun setWorkPaused(paused: Boolean) {
         if (!vm.setWorkPaused(paused)) {
-            Toast.makeText(context, if (paused) "Couldn't pause work apps. Is Hearth the default home app?" else "Couldn't unpause work apps. Is Hearth the default home app?", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, if (paused) R.string.pause_work_apps_failed else R.string.unpause_work_apps_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -374,7 +378,7 @@ private fun DrawerPageContent(
                     .navigationBarsPadding()
                     .padding(16.dp),
             ) {
-                Text("Pause work apps")
+                Text(stringResource(R.string.pause_work_apps))
             }
         }
     }
@@ -439,8 +443,8 @@ private fun DrawerTabs(tabs: List<DrawerTab>, pager: PagerState, modifier: Modif
             ) {
                 Text(
                     when (tab) {
-                        DrawerTab.Personal -> "Personal"
-                        DrawerTab.Work -> "Work"
+                        DrawerTab.Personal -> stringResource(R.string.tab_personal)
+                        DrawerTab.Work -> stringResource(R.string.tab_work)
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = foreground,
@@ -461,7 +465,7 @@ private fun PrivateSpaceHeader(vm: LauncherViewModel, locked: Boolean) {
     val colors = MaterialTheme.colorScheme
     fun setLocked(lock: Boolean) {
         if (!vm.setPrivateLocked(lock)) {
-            Toast.makeText(context, if (lock) "Couldn't lock private space. Is Hearth the default home app?" else "Couldn't unlock private space. Is Hearth the default home app?", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, if (lock) R.string.lock_private_space_failed else R.string.unlock_private_space_failed, Toast.LENGTH_SHORT).show()
         }
     }
     Row(
@@ -473,7 +477,7 @@ private fun PrivateSpaceHeader(vm: LauncherViewModel, locked: Boolean) {
             .background(colors.surfaceContainerHighest)
             .then(
                 if (locked) {
-                    Modifier.clickable(onClickLabel = "Unlock private space", role = Role.Button) { setLocked(false) }
+                    Modifier.clickable(onClickLabel = stringResource(R.string.unlock_private_space), role = Role.Button) { setLocked(false) }
                 } else {
                     Modifier
                 },
@@ -481,16 +485,16 @@ private fun PrivateSpaceHeader(vm: LauncherViewModel, locked: Boolean) {
             .padding(start = 24.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Private", style = MaterialTheme.typography.titleMedium, color = colors.onSurface, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.private_space), style = MaterialTheme.typography.titleMedium, color = colors.onSurface, modifier = Modifier.weight(1f))
         if (locked) {
             Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_lock), contentDescription = "Locked", tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Icon(painterResource(R.drawable.ic_lock), contentDescription = stringResource(R.string.private_space_locked), tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
             }
         } else {
             FilledTonalButton(onClick = { setLocked(true) }, contentPadding = PaddingValues(horizontal = 16.dp)) {
                 Icon(painterResource(R.drawable.ic_lock), contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
-                Text("Lock")
+                Text(stringResource(R.string.lock_private_space))
             }
         }
     }
@@ -506,26 +510,26 @@ private fun WorkPausedMessage(onUnpause: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            "Work apps are paused",
+            stringResource(R.string.work_apps_paused),
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
         Text(
-            "You won’t get notifications from your work apps",
+            stringResource(R.string.work_apps_paused_detail),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(4.dp))
-        Button(onClick = onUnpause) { Text("Unpause") }
+        Button(onClick = onUnpause) { Text(stringResource(R.string.unpause)) }
     }
 }
 
 private fun suggestionMenu(vm: LauncherViewModel, app: AppEntry) = listOf(
-    IconMenuAction("Add to home screen") { vm.addToHome(app.key) },
-    IconMenuAction("Pin to dock") { vm.pinToDock(app.key) },
-    IconMenuAction("Don't suggest app") { vm.dontSuggest(app) },
+    IconMenuAction(R.string.add_to_home_screen) { vm.addToHome(app.key) },
+    IconMenuAction(R.string.pin_to_dock) { vm.pinToDock(app.key) },
+    IconMenuAction(R.string.dont_suggest_app) { vm.dontSuggest(app) },
 )
 
 /** Private space apps can't be placed on home or the dock (as on Pixel), so they don't drag. */
@@ -533,8 +537,8 @@ private fun drawerDragSource(app: AppEntry): DragSource? = if (mayPlaceOnHome(ap
 
 private fun drawerMenu(vm: LauncherViewModel, app: AppEntry): List<IconMenuAction> = buildList {
     if (!mayPlaceOnHome(app.profile)) return@buildList
-    add(IconMenuAction("Add to home screen") { vm.addToHome(app.key) })
-    if (!vm.isInDock(app.key)) add(IconMenuAction("Pin to dock") { vm.pinToDock(app.key) })
+    add(IconMenuAction(R.string.add_to_home_screen) { vm.addToHome(app.key) })
+    if (!vm.isInDock(app.key)) add(IconMenuAction(R.string.pin_to_dock) { vm.pinToDock(app.key) })
 }
 
 /** Case/accent-insensitive match; prefix and word-prefix matches rank first. */
@@ -586,7 +590,7 @@ private fun SearchField(
             modifier = Modifier.weight(1f).focusRequester(focusRequester),
             decorator = { inner ->
                 if (state.text.isEmpty()) {
-                    Text("Search apps", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.search_apps), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                 }
                 inner()
             },
@@ -608,12 +612,12 @@ private fun UsageAccessHint(onClick: () -> Unit) {
     ) {
         Column {
             Text(
-                "Improve suggestions",
+                stringResource(R.string.improve_suggestions),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Text(
-                "Allow Usage access so suggestions learn from every app you open, not just ones opened here.",
+                stringResource(R.string.improve_suggestions_detail),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )

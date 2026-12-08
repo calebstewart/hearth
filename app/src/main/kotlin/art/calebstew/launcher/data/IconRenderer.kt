@@ -2,6 +2,8 @@ package art.calebstew.launcher.data
 
 import android.content.Context
 import android.content.res.Configuration
+import androidx.annotation.StringRes
+import art.calebstew.launcher.R
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -26,11 +28,11 @@ import kotlin.math.sign
 import kotlin.math.sin
 
 /** Icon outline. [System] uses the device's adaptive-icon mask. */
-enum class IconShape(val label: String) {
-    System("System"),
-    Circle("Circle"),
-    Squircle("Squircle"),
-    RoundedSquare("Rounded square"),
+enum class IconShape(@StringRes val label: Int) {
+    System(R.string.icon_shape_system),
+    Circle(R.string.icon_shape_circle),
+    Squircle(R.string.icon_shape_squircle),
+    RoundedSquare(R.string.icon_shape_rounded_square),
     ;
 
     /** Outline of an icon [size] px square, in pixel coordinates. */

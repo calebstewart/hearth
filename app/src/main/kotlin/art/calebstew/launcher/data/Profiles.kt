@@ -116,15 +116,13 @@ fun <T> searchable(apps: List<T>, profileOf: (T) -> ProfileKind, private: Privat
 
 /**
  * Whether search should offer the locked "Private" tile for [query]: the first three or more
- * letters of "private space". This is how a private space hidden while locked is reached, as
- * on Pixel.
+ * letters of [name] ("private space" in English). This is how a private space hidden while
+ * locked is reached, as on Pixel.
  */
-fun searchFindsPrivateSpace(query: String, private: PrivateSpaceState): Boolean {
+fun searchFindsPrivateSpace(query: String, private: PrivateSpaceState, name: String): Boolean {
     val q = query.trim().lowercase()
-    return private.isLocked && q.length >= 3 && PRIVATE_SPACE_NAME.startsWith(q)
+    return private.isLocked && q.length >= 3 && name.lowercase().startsWith(q)
 }
-
-private const val PRIVATE_SPACE_NAME = "private space"
 
 /** The drawer's tabs, in display order. */
 enum class DrawerTab { Personal, Work }

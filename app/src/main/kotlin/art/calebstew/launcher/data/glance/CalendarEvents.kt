@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.provider.CalendarContract
 import android.util.Log
 import androidx.core.content.ContextCompat
+import art.calebstew.launcher.R
 
 private const val TAG = "CalendarEvents"
 
@@ -97,6 +98,7 @@ class CalendarEvents(context: Context) {
             CalendarContract.Instances.SELF_ATTENDEE_STATUS,
             CalendarContract.Instances.STATUS,
         )
+        val noTitle = appContext.getString(R.string.event_no_title)
         val out = ArrayList<EventInstance>()
         appContext.contentResolver.query(
             uri,
@@ -108,7 +110,7 @@ class CalendarEvents(context: Context) {
             while (c.moveToNext()) {
                 out += EventInstance(
                     eventId = c.getLong(0),
-                    title = c.getString(1)?.takeIf { it.isNotBlank() } ?: "(No title)",
+                    title = c.getString(1)?.takeIf { it.isNotBlank() } ?: noTitle,
                     beginMillis = c.getLong(2),
                     endMillis = c.getLong(3),
                     allDay = c.getInt(4) != 0,

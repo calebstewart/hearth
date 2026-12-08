@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.StringRes
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import art.calebstew.launcher.ui.HomeEvent
@@ -131,7 +132,7 @@ class MainActivity : ComponentActivity() {
      * place it in the first home area it fits. Backing out of any step frees the id.
      */
     private fun addWidget(info: AppWidgetProviderInfo) {
-        val pending = vm.beginAddWidget(info) ?: return toast("Couldn't add the widget")
+        val pending = vm.beginAddWidget(info) ?: return toast(R.string.add_widget_failed)
         val options = sizeOptions(pending.span, vm.gridCells())
         val bound = runCatching {
             vm.widgets.manager.bindAppWidgetIdIfAllowed(pending.appWidgetId, info.profile, info.provider, options)
@@ -148,7 +149,7 @@ class MainActivity : ComponentActivity() {
         runCatching { bindWidget.launch(ask) }.onFailure {
             Log.w(TAG, "can't ask to bind ${info.provider}", it)
             vm.cancelAddWidget(pending)
-            toast("Couldn't add the widget")
+            toast(R.string.add_widget_failed)
         }
     }
 
@@ -159,7 +160,7 @@ class MainActivity : ComponentActivity() {
         if (info == null) {
             Log.w(TAG, "widget ${pending.appWidgetId} (${pending.provider}) isn't bound")
             vm.cancelAddWidget(pending)
-            toast("Couldn't add the widget")
+            toast(R.string.add_widget_failed)
             return
         }
         if (!info.needsConfiguration) {
@@ -171,12 +172,12 @@ class MainActivity : ComponentActivity() {
         runCatching { vm.widgets.startConfigure(this, pending.appWidgetId, REQUEST_CONFIGURE_WIDGET) }.onFailure {
             Log.w(TAG, "configuring ${pending.provider} failed", it)
             vm.cancelAddWidget(pending)
-            toast("Couldn't set up the widget")
+            toast(R.string.configure_widget_failed)
         }
     }
 
     private fun place(pending: PendingWidget) {
-        val page = vm.finishAddWidget(pending) ?: return toast("Couldn't add the widget")
+        val page = vm.finishAddWidget(pending) ?: return toast(R.string.add_widget_failed)
         events.tryEmit(HomeEvent.ShowPage(page))
     }
 
@@ -190,7 +191,7 @@ class MainActivity : ComponentActivity() {
         if (resultCode == RESULT_OK) place(pending) else vm.cancelAddWidget(pending)
     }
 
-    private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    private fun toast(@StringRes message: Int) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
     private companion object {
         const val TAG = "MainActivity"

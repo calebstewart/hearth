@@ -234,11 +234,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Launch a pinned shortcut. A disabled one doesn't launch.
      *
-     * @return null if it launched, otherwise a message to show (the app's reason if it gave one).
+     * @return null if it launched, otherwise why not (with the reason the app gave, if any).
      */
-    fun launch(shortcut: PinnedShortcut, view: android.view.View, bounds: android.graphics.Rect?): String? {
-        if (!shortcut.enabled) return shortcut.disabledMessage ?: SHORTCUT_UNAVAILABLE
-        if (!actions.launchPinned(shortcut.info, view, bounds)) return SHORTCUT_UNAVAILABLE
+    fun launch(shortcut: PinnedShortcut, view: android.view.View, bounds: android.graphics.Rect?): ShortcutUnavailable? {
+        if (!shortcut.enabled) return ShortcutUnavailable(shortcut.disabledMessage)
+        if (!actions.launchPinned(shortcut.info, view, bounds)) return ShortcutUnavailable(null)
         val kind = repo.state.value.profileOf(shortcut.key.user)?.kind ?: ProfileKind.Personal
         if (mayRecordLaunch(kind)) history.recordLaunch(shortcut.key.packageName)
         return null
@@ -492,7 +492,6 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         const val REFRESH_THROTTLE_MS = 20_000L
         // Two weeks: long enough for weekly patterns, short enough that habits can change.
         const val HISTORY_WINDOW_MS = 14L * 24 * 60 * 60 * 1000
-        const val SHORTCUT_UNAVAILABLE = "This shortcut isn't available"
     }
 }
 
@@ -553,3 +552,6 @@ data class WidgetChoice(val info: AppWidgetProviderInfo, val label: String)
 
 /** A dock slot: a pinned item, a suggestion filling an empty slot, or nothing. */
 data class DockSlot(val pos: ItemPos, val tile: Tile?, val pinned: Boolean)
+
+/** A pinned shortcut that didn't launch, with the app's own reason ([appMessage]) if it gave one. */
+data class ShortcutUnavailable(val appMessage: String?)

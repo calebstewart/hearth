@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -394,9 +395,9 @@ private fun HomeContent(
 
         Box(Modifier.align(Alignment.Center)) {
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(text = { Text("Wallpaper & style") }, onClick = { menuOpen = false; vm.actions.openWallpaperPicker() })
-                DropdownMenuItem(text = { Text("Widgets") }, onClick = { menuOpen = false; onWidgets() })
-                DropdownMenuItem(text = { Text("Home settings") }, onClick = { menuOpen = false; vm.actions.openLauncherSettings() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.wallpaper_and_style)) }, onClick = { menuOpen = false; vm.actions.openWallpaperPicker() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.widgets)) }, onClick = { menuOpen = false; onWidgets() })
+                DropdownMenuItem(text = { Text(stringResource(R.string.home_settings)) }, onClick = { menuOpen = false; vm.actions.openLauncherSettings() })
             }
         }
     }
@@ -482,7 +483,7 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                     Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW * spanX, cellH * spanY),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val remove = listOf(IconMenuAction("Remove") { vm.remove(pos) })
+                    val remove = listOf(IconMenuAction(R.string.remove) { vm.remove(pos) })
                     when (tile) {
                         is Tile.Widget -> Box(Modifier.fillMaxSize().padding(WidgetInset)) {
                             WidgetTile(tile, pos, span, vm, hidden = drag.isDragSource(pos))
@@ -569,7 +570,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
                 showLabel = false,
                 iconSize = iconSize,
                 hidden = hidden,
-                menuActions = listOf(IconMenuAction("Remove from dock") { vm.remove(slot.pos) }),
+                menuActions = listOf(IconMenuAction(R.string.remove_from_dock) { vm.remove(slot.pos) }),
             )
             return
         }
@@ -579,7 +580,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
                 vm = vm,
                 showLabel = false,
                 iconSize = iconSize,
-                menuActions = listOf(IconMenuAction("Remove from dock") { vm.remove(slot.pos) }),
+                menuActions = listOf(IconMenuAction(R.string.remove_from_dock) { vm.remove(slot.pos) }),
             )
             return
         }
@@ -595,12 +596,12 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
         dragSource = if (slot.pinned) DragSource.Placed(slot.pos) else DragSource.New,
         hidden = hidden,
         menuActions = if (slot.pinned) {
-            listOf(IconMenuAction("Remove from dock") { vm.remove(slot.pos) })
+            listOf(IconMenuAction(R.string.remove_from_dock) { vm.remove(slot.pos) })
         } else {
             listOf(
-                IconMenuAction("Pin to dock") { vm.drop(WorkspaceItem.App(app.key), null, slot.pos) },
-                IconMenuAction("Add to home screen") { vm.addToHome(app.key) },
-                IconMenuAction("Don't suggest app") { vm.dontSuggest(app) },
+                IconMenuAction(R.string.pin_to_dock) { vm.drop(WorkspaceItem.App(app.key), null, slot.pos) },
+                IconMenuAction(R.string.add_to_home_screen) { vm.addToHome(app.key) },
+                IconMenuAction(R.string.dont_suggest_app) { vm.dontSuggest(app) },
             )
         },
     )
@@ -663,7 +664,7 @@ private fun RemovePill(hovered: Boolean) {
     ) {
         Icon(painterResource(R.drawable.ic_close), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
         Spacer(Modifier.size(8.dp))
-        Text("Remove", color = content, style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.remove), color = content, style = MaterialTheme.typography.titleMedium)
     }
 }
 

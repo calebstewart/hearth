@@ -1,5 +1,6 @@
 package art.calebstew.launcher.data.glance
 
+import art.calebstew.launcher.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -102,12 +103,15 @@ class WeatherTest {
 
     @Test
     fun `formats temperature in either unit`() {
-        assertEquals("7°C", formatTemperature(7.4, fahrenheit = false))
-        assertEquals("8°C", formatTemperature(7.5, fahrenheit = false))
-        assertEquals("45°F", formatTemperature(7.4, fahrenheit = true))
-        assertEquals("-3°C", formatTemperature(-3.4, fahrenheit = false))
-        assertEquals("0°C", formatTemperature(-0.4, fahrenheit = false))
-        assertEquals("32°F", formatTemperature(0.0, fahrenheit = true))
+        val c = R.string.temperature_celsius
+        val f = R.string.temperature_fahrenheit
+        assertEquals(DisplayTemperature(7, c), displayTemperature(7.4, fahrenheit = false))
+        assertEquals(DisplayTemperature(8, c), displayTemperature(7.5, fahrenheit = false))
+        assertEquals(DisplayTemperature(45, f), displayTemperature(7.4, fahrenheit = true))
+        assertEquals(DisplayTemperature(-3, c), displayTemperature(-3.4, fahrenheit = false))
+        // Not "-0": a negative reading that rounds to zero shows as 0.
+        assertEquals(DisplayTemperature(0, c), displayTemperature(-0.4, fahrenheit = false))
+        assertEquals(DisplayTemperature(32, f), displayTemperature(0.0, fahrenheit = true))
     }
 
     private fun reading(at: Long) = CurrentWeather(10.0, WeatherCondition.Clear, true, at)
