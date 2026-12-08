@@ -1,6 +1,8 @@
 package art.calebstew.launcher.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProfilesTest {
@@ -46,6 +48,97 @@ class ProfilesTest {
         val pages = drawerPages(personalOnly, App::kind, WorkProfileState.Active)
         assertEquals(listOf(DrawerTab.Personal, DrawerTab.Work), pages.map { it.tab })
         assertEquals(listOf(DrawerSection.Apps(emptyList<App>())), pages[1].sections)
+    }
+
+    private val secret = App("Signal", ProfileKind.Private)
+    private val withPrivate = listOf(apps[0], apps[1], secret, apps[2], apps[3])
+
+    @Test
+    fun `locked private space is a single tile at the bottom of the personal page`() {
+        val pages = drawerPages(withPrivate, App::kind, WorkProfileState.Absent, PrivateSpaceState.Locked)
+        val personal = pages.single()
+        assertEquals(DrawerTab.Personal, personal.tab)
+        assertEquals(
+            listOf(DrawerSection.Apps(listOf(apps[0], apps[1], apps[2], apps[3])), DrawerSection.PrivateLocked),
+            personal.sections,
+        )
+    }
+
+    @Test
+    fun `unlocked private space lists its apps in their own section, not with personal or work`() {
+        val (personal, work) = drawerPages(withPrivate, App::kind, WorkProfileState.Active, PrivateSpaceState.Unlocked)
+        assertEquals(
+            listOf(DrawerSection.Apps(listOf(apps[0], apps[2])), DrawerSection.PrivateApps(listOf(secret))),
+            personal.sections,
+        )
+        assertEquals(listOf(DrawerSection.Apps(listOf(apps[1], apps[3]))), work.sections)
+    }
+
+    @Test
+    fun `private apps never leak into the drawer unless unlocked`() {
+        for (state in listOf(PrivateSpaceState.Absent, PrivateSpaceState.Hidden, PrivateSpaceState.Locked)) {
+            for (work in WorkProfileState.entries) {
+                val listed = drawerPages(withPrivate, App::kind, work, state)
+                    .flatMap { it.sections }
+                    .flatMap { (it as? DrawerSection.Apps)?.apps ?: (it as? DrawerSection.PrivateApps)?.apps.orEmpty() }
+                assertFalse("$state / $work", secret in listed)
+            }
+        }
+    }
+
+    @Test
+    fun `hidden or absent private space adds nothing to the drawer`() {
+        for (state in listOf(PrivateSpaceState.Absent, PrivateSpaceState.Hidden)) {
+            assertEquals(pages(WorkProfileState.Active), drawerPages(apps, App::kind, WorkProfileState.Active, state))
+        }
+    }
+
+    @Test
+    fun `unlocked private space with no apps still shows its section`() {
+        val personal = drawerPages(apps, App::kind, WorkProfileState.Active, PrivateSpaceState.Unlocked).first()
+        assertEquals(DrawerSection.PrivateApps(emptyList<App>()), personal.sections.last())
+    }
+
+    @Test
+    fun `search only covers private apps while unlocked`() {
+        assertEquals(withPrivate, searchable(withPrivate, App::kind, PrivateSpaceState.Unlocked))
+        for (state in listOf(PrivateSpaceState.Absent, PrivateSpaceState.Hidden, PrivateSpaceState.Locked)) {
+            assertEquals(apps, searchable(withPrivate, App::kind, state))
+        }
+    }
+
+    @Test
+    fun `searching for private space finds the locked tile`() {
+        assertTrue(searchFindsPrivateSpace("Pri", PrivateSpaceState.Hidden))
+        assertTrue(searchFindsPrivateSpace(" private sp", PrivateSpaceState.Locked))
+        assertFalse(searchFindsPrivateSpace("pr", PrivateSpaceState.Hidden))
+        assertFalse(searchFindsPrivateSpace("privacy", PrivateSpaceState.Hidden))
+        assertFalse(searchFindsPrivateSpace("private", PrivateSpaceState.Unlocked))
+        assertFalse(searchFindsPrivateSpace("private", PrivateSpaceState.Absent))
+    }
+
+    @Test
+    fun `private apps are never suggested, logged or placed on home`() {
+        assertTrue(maySuggest(ProfileKind.Personal, isMainProfile = true))
+        assertFalse(maySuggest(ProfileKind.Private, isMainProfile = true))
+        assertFalse(maySuggest(ProfileKind.Private, isMainProfile = false))
+        assertFalse(maySuggest(ProfileKind.Work, isMainProfile = false))
+        assertFalse(maySuggest(ProfileKind.Personal, isMainProfile = false)) // e.g. a clone profile
+        assertTrue(mayRecordLaunch(ProfileKind.Personal))
+        assertTrue(mayRecordLaunch(ProfileKind.Work))
+        assertFalse(mayRecordLaunch(ProfileKind.Private))
+        assertTrue(mayPlaceOnHome(ProfileKind.Work))
+        assertFalse(mayPlaceOnHome(ProfileKind.Private))
+    }
+
+    @Test
+    fun `private space state`() {
+        assertEquals(PrivateSpaceState.Absent, privateSpaceState(null))
+        assertEquals(PrivateSpaceState.Absent, privateSpaceState(null, hiddenWhenLocked = true))
+        assertEquals(PrivateSpaceState.Unlocked, privateSpaceState(false))
+        assertEquals(PrivateSpaceState.Unlocked, privateSpaceState(false, hiddenWhenLocked = true))
+        assertEquals(PrivateSpaceState.Locked, privateSpaceState(true))
+        assertEquals(PrivateSpaceState.Hidden, privateSpaceState(true, hiddenWhenLocked = true))
     }
 
     @Test

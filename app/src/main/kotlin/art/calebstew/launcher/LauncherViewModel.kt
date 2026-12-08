@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.AppKey
 import art.calebstew.launcher.data.AppRepository
+import art.calebstew.launcher.data.AppsState
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.IconCache
@@ -14,8 +15,8 @@ import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.data.ProfileKind
-import art.calebstew.launcher.data.WorkProfileState
-import art.calebstew.launcher.data.workProfileState
+import art.calebstew.launcher.data.mayPlaceOnHome
+import art.calebstew.launcher.data.mayRecordLaunch
 import art.calebstew.launcher.notifications.NotificationDot
 import art.calebstew.launcher.notifications.NotificationDotsService
 import art.calebstew.launcher.notifications.PackageUser
@@ -42,7 +43,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private val history = UsageHistory(app)
     private val predictor = Predictor()
 
-    val apps: StateFlow<List<AppEntry>> = repo.apps
+    /** Apps with their profiles' states, published together. Drives the drawer. */
+    val appsState: StateFlow<AppsState> = repo.state
 
     /** Notification dots per package and profile (empty without notification access). */
     val notificationDots: StateFlow<Map<PackageUser, NotificationDot>> = NotificationDotsService.dots
@@ -58,18 +60,13 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private val _hasUsageAccess = MutableStateFlow(history.hasUsageAccess())
     val hasUsageAccess: StateFlow<Boolean> = _hasUsageAccess.asStateFlow()
 
-    /** Whether there is a work profile, and whether it is paused. Drives the drawer's tabs. */
-    val workProfile: StateFlow<WorkProfileState> = repo.profiles
-        .map { profiles -> workProfileState(profiles.filter { it.kind == ProfileKind.Work }.map { it.paused }) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, WorkProfileState.Absent)
-
     /**
-     * Ranked suggestions as app entries. Main profile only: usage history can't see what
-     * happens inside the work profile, so work apps would be ranked on launcher taps alone.
+     * Ranked suggestions as app entries. Main profile only (see [AppEntry.isSuggestible]): never work or
+     * private space apps.
      */
     val suggestions: StateFlow<List<AppEntry>> =
         combine(repo.apps, ranking, settings.blockedSuggestions) { apps, ranked, blocked ->
-            val byPackage = apps.filter { it.isMainProfile }.associateBy { it.packageName }
+            val byPackage = apps.filter { it.isSuggestible }.associateBy { it.packageName }
             ranked.asSequence().filterNot { it in blocked }.mapNotNull(byPackage::get).toList()
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -128,10 +125,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun onHomeVisible() {
         _hasUsageAccess.value = history.hasUsageAccess()
         refreshSuggestions(force = false)
+        repo.refreshProfiles()
     }
 
     fun launch(app: AppEntry, view: android.view.View, bounds: android.graphics.Rect?) {
-        history.recordLaunch(app.packageName)
+        if (mayRecordLaunch(app.profile)) history.recordLaunch(app.packageName)
         actions.launch(app, view, bounds)
     }
 
@@ -142,6 +140,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      *   to show afterwards), or null if the drop was rejected.
      */
     fun drop(key: AppKey, from: ItemPos?, to: ItemPos): ItemPos? {
+        if (!mayPlace(key)) return null
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
             ws.drop(key, from, to, grid.value)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
@@ -150,8 +149,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun remove(pos: ItemPos) = prefs.updateWorkspace { it.remove(pos) }
-    fun addToHome(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Home, grid.value) }
-    fun pinToDock(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Dock, grid.value) }
+    fun addToHome(key: AppKey) = mayPlace(key) && prefs.updateWorkspace { it.add(key, Container.Home, grid.value) }
+    fun pinToDock(key: AppKey) = mayPlace(key) && prefs.updateWorkspace { it.add(key, Container.Dock, grid.value) }
     fun isInDock(key: AppKey): Boolean = prefs.workspace.value.inContainer(Container.Dock).any { it.key == key }
 
     /** The drawer is starting to open: make sure its suggestion row is current. */
@@ -162,10 +161,24 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * happens when Hearth isn't the default home app.
      */
     fun setWorkPaused(paused: Boolean): Boolean =
-        repo.profiles.value
+        repo.state.value.profiles
             .filter { it.kind == ProfileKind.Work }
             .map { repo.setPaused(it.user, paused) }
             .all { it }
+
+    /**
+     * Lock ([locked] = true) or unlock private space. Unlocking shows the system's credential
+     * prompt. Returns false if the system refused (Hearth isn't the default home app).
+     */
+    fun setPrivateLocked(locked: Boolean): Boolean =
+        repo.state.value.profiles
+            .filter { it.kind == ProfileKind.Private }
+            .map { repo.setPaused(it.user, locked) }
+            .all { it }
+
+    /** Whether [key] may go on the home grid or dock: not a private space app ([mayPlaceOnHome]). */
+    private fun mayPlace(key: AppKey): Boolean =
+        mayPlaceOnHome(repo.state.value.profileOf(key.user)?.kind ?: ProfileKind.Personal)
 
     /** Hide [app] from suggestions; it disappears from the dock and drawer immediately. */
     fun dontSuggest(app: AppEntry) {
@@ -178,7 +191,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         if (!force && now - lastRefresh < REFRESH_THROTTLE_MS) return
         lastRefresh = now
         viewModelScope.launch(Dispatchers.Default) {
-            val candidates = repo.apps.value.filter { it.isMainProfile }.mapTo(HashSet()) { it.packageName }
+            val candidates = repo.apps.value.filter { it.isSuggestible }.mapTo(HashSet()) { it.packageName }
             if (candidates.isEmpty()) return@launch
             val nowMillis = System.currentTimeMillis()
             val events = history.events(nowMillis - HISTORY_WINDOW_MS, nowMillis)

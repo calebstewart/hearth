@@ -29,7 +29,13 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   circle, squircle, rounded square). Older non-adaptive icons sit on a matching shape.
 - Work profile: the drawer gets **Personal** and **Work** tabs (tap or swipe), with a
   *Pause work apps* button and a paused state that can unpause them. Search covers both
-  profiles (work apps are badged); suggestions are personal only. Private space isn't shown yet.
+  profiles (work apps are badged); suggestions are personal only.
+- **Private space** (Android 15+, while Hearth is the default home app): a *Private* bar at
+  the bottom of the Personal apps. Tap it to unlock (the system asks you to authenticate);
+  its apps then get their own section with a *Lock* button. If private space is set to hide
+  while locked, search for "private" to find the bar. Private apps are only searchable while
+  unlocked, are never suggested or logged for suggestions, and can't be placed on home or
+  the dock (as on Pixel).
 - **Notification dots** on home, dock and drawer icons, tinted from each icon's main colour
   as on Pixel. The long-press menu shows the app's latest notification; tap it to open it.
   Needs notification access: Home settings → *Notification dots*. Apps or channels with
@@ -148,5 +154,4 @@ to `main` and on pull requests.
 ## Roadmap ideas
 
 - Widgets (`AppWidgetHost`) and pinned shortcuts from other apps.
-- Private space section (needs `ACCESS_HIDDEN_PROFILES`).
 - More At a Glance items: tomorrow morning's alarm, a running timer, Do Not Disturb.
