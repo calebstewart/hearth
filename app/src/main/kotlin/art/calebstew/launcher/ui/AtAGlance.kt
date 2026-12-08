@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.database.ContentObserver
 import android.provider.CalendarContract
 import android.text.format.DateFormat
+import android.util.Log
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -102,7 +103,7 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            merge(minuteTicks(), calendarChanges(context.contentResolver))
+            merge(minuteTicks(), calendarChanges(context.contentResolver, calendar))
                 .onStart { emit(Unit) }
                 .conflate()
                 .collect {
@@ -194,14 +195,22 @@ private fun minuteTicks(): Flow<Unit> = flow {
     }
 }
 
-/** Emits whenever the calendar provider's data changes (events added, moved, synced...). */
-private fun calendarChanges(resolver: ContentResolver): Flow<Unit> = callbackFlow {
+/**
+ * Emits whenever the calendar provider's data changes (events added, moved, synced...).
+ *
+ * Observing the calendar provider needs READ_CALENDAR (registering without it throws a
+ * SecurityException on current Android), so without the permission this emits nothing.
+ * The caller re-subscribes every time home is started, which picks up a permission granted
+ * meanwhile.
+ */
+private fun calendarChanges(resolver: ContentResolver, calendar: CalendarEvents): Flow<Unit> = callbackFlow {
     val observer = object : ContentObserver(null) {
         override fun onChange(selfChange: Boolean) {
             trySend(Unit)
         }
     }
-    // Registering needs no permission; without READ_CALENDAR there's just nothing to read.
-    resolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer)
-    awaitClose { resolver.unregisterContentObserver(observer) }
+    val registered = calendar.hasPermission() && runCatching {
+        resolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer)
+    }.onFailure { Log.w("AtAGlance", "can't observe the calendar", it) }.isSuccess
+    awaitClose { if (registered) resolver.unregisterContentObserver(observer) }
 }
