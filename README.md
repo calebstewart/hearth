@@ -12,6 +12,18 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   place it on the home grid or dock. Dropping on an occupied cell swaps; dragging an
   already-placed app to the top of the screen removes it. An app dragged from the drawer
   into the dock when it is already there is not pinned a second time.
+- **Folders** on home and in the dock (one slot there), as on Pixel. Hold an app or
+  shortcut over another for a moment (the target grows a folder shape behind it), then let
+  go: the two become a folder. Dropping one on a folder adds it. The folder icon shows its
+  first four items on a tinted shape that matches the icon-shape setting, and one dot
+  summing its apps' notifications. Tap it to open the folder over a dimmed home. There you
+  can edit its name (unnamed folders show "Folder"), tap an item to launch it, long-press
+  for its menu, and drag to reorder. Dragging an item out of the panel closes it, so you
+  can drop the item on home, the dock, another folder or *Remove*. A folder left with one
+  item turns back into that item. Folders are one level deep, and the dock's no-duplicates
+  rule counts what's in dock folders. With a screen reader, a folder announces its name,
+  item count and notifications, and has an *Open folder* action. Older versions of Hearth
+  keep a folder as an unreadable placeholder rather than losing it.
 - Multiple home pages: swipe sideways between them (page dots show while swiping or
   dragging). Hold a dragged icon at the left or right edge to turn the page; at the last
   page's edge that makes a new page. Empty pages disappear (except the first), and Home
@@ -252,3 +264,6 @@ to `main` and on pull requests.
 - Pinned shortcuts: drag one from the confirmation sheet straight to a chosen cell, as Pixel
   does, and badge shortcut icons with their app's icon.
 - More At a Glance items: tomorrow morning's alarm, a running timer, Do Not Disturb.
+- Folders: open the panel next to its icon with an expand animation, page through large
+  folders instead of scrolling, suggest a name from the apps' categories, and give screen
+  readers a way to make folders and move items without dragging.

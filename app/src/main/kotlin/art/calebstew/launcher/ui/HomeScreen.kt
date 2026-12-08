@@ -64,8 +64,10 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.DockSlot
+import art.calebstew.launcher.FolderDrop
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.PlacedTile
 import art.calebstew.launcher.R
@@ -74,11 +76,14 @@ import art.calebstew.launcher.data.CellSize
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.WidgetSizing
+import art.calebstew.launcher.data.ItemOrigin
 import art.calebstew.launcher.data.WorkspaceItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -106,22 +111,35 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
     val grid by vm.grid.collectAsStateWithLifecycle()
     val pages = rememberHomePages(vm)
     val drag = rememberDragController(grid) { session, target ->
-        val placed = session.source as? DragSource.Placed
+        val source = session.source
+        fun landed(pos: ItemPos?): Boolean {
+            if (pos?.container == Container.Home) pages.showAfterDrop(pos.page)
+            return pos != null
+        }
         val dropped = when (target) {
-            is DropTarget.Cell -> {
-                val landed = vm.drop(session.item, placed?.pos, target.pos)
-                if (landed?.container == Container.Home) pages.showAfterDrop(landed.page)
-                landed != null
+            is DropTarget.Cell -> landed(vm.drop(session.item, source.origin, target.pos))
+            is DropTarget.IntoFolder -> landed(vm.drop(session.item, source.origin, target.pos, intoFolder = true))
+            is DropTarget.FolderSlot ->
+                (source as? DragSource.InFolder)?.let { vm.moveInFolder(it.folderPos, it.index, target.index, session.item) } ?: false
+            DropTarget.Remove -> when (source) {
+                is DragSource.Placed -> vm.remove(source.pos)
+                is DragSource.InFolder -> vm.removeFromFolder(source.folderPos, source.index, session.item)
+                DragSource.New -> false
             }
-            DropTarget.Remove -> placed?.let { vm.remove(it.pos) } ?: false
             null -> false
         }
         if (dropped) haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
     }
     pages.isDragging = { drag.session != null }
     drag.homePage = { pages.pager.currentPage }
-    drag.edgeWidthPx = with(LocalDensity.current) { PAGE_EDGE_WIDTH.toPx() }
-    drag.widgetInsetPx = with(LocalDensity.current) { WidgetInset.toPx() }
+    with(LocalDensity.current) {
+        drag.edgeWidthPx = PAGE_EDGE_WIDTH.toPx()
+        drag.widgetInsetPx = WidgetInset.toPx()
+        drag.iconRadiusPx = FOLDER_HOVER_RADIUS.toPx()
+        // An icon sits above its cell's centre by half its label (6 dp gap + a 12 sp line).
+        drag.iconOffsetYPx = -(6.dp.toPx() + 16.sp.toPx()) / 2
+    }
+    val folderUi = remember { FolderUi() }
 
     val widgetUi = remember { WidgetUi(vm.widgets) }
     DisposableEffect(widgetUi) { onDispose { widgetUi.clear() } }
@@ -137,6 +155,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
         events.collect {
             drag.cancel()
             widgetUi.deselect()
+            folderUi.close()
             pickerOpen = false
             when (it) {
                 // Pixel: Home closes the drawer, or if home is already showing, goes to page 0.
@@ -170,11 +189,33 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
         }
     }
 
+    // The drawer starting to open closes an open folder.
+    LaunchedEffect(folderUi) {
+        snapshotFlow { drawer.progress > 0f }.distinctUntilChanged().filter { it }.collect { folderUi.close() }
+    }
+
+    // An icon held over another (in its middle) for a moment goes into a folder with it when
+    // dropped, as on Pixel; over a folder, straight away. The target shows a folder preview.
+    LaunchedEffect(drag) {
+        snapshotFlow { drag.session?.let { it to drag.hover } }.distinctUntilChanged().collectLatest { held ->
+            val hover = held?.second
+            if (drag.folderArmed != null && drag.folderArmed != hover?.pos) drag.folderArmed = null
+            val session = held?.first ?: return@collectLatest
+            if (hover == null || !hover.overIcon || drag.folderArmed == hover.pos) return@collectLatest
+            val kind = vm.folderDrop(session.item, session.source.origin, hover.pos) ?: return@collectLatest
+            if (kind == FolderDrop.Create) delay(FOLDER_HOVER_MS)
+            drag.folderArmed = hover.pos
+            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        }
+    }
+
     // Only flips at the ends of a drag, so it doesn't recompose on every frame.
     val drawerShowing by remember { derivedStateOf { drawer.progress > 0f } }
 
     // Back deselects a selected widget (the drawer's handler below takes over while it shows).
     BackHandler(enabled = widgetUi.selection is WidgetSelection.Selected) { widgetUi.deselect() }
+    // Back closes an open folder.
+    BackHandler(enabled = folderUi.openId != null) { folderUi.close() }
 
     // Predictive back: the drawer sinks slightly with the back gesture, then closes or
     // springs back if the gesture is cancelled.
@@ -191,7 +232,12 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
 
     val iconStyle = rememberIconStyle(vm.settings)
 
-    CompositionLocalProvider(LocalDragController provides drag, LocalIconStyle provides iconStyle, LocalWidgetUi provides widgetUi) {
+    CompositionLocalProvider(
+        LocalDragController provides drag,
+        LocalIconStyle provides iconStyle,
+        LocalWidgetUi provides widgetUi,
+        LocalFolderUi provides folderUi,
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val heightPx = constraints.maxHeight.toFloat()
             val landscape = constraints.maxWidth > constraints.maxHeight
@@ -227,11 +273,12 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
                         drawer = drawer,
                         isListAtTop = { drawerContent.isAtTop },
                         // Also while a widget is selected (its handles take vertical drags; a
-                        // touch elsewhere deselects it first, below), and on a widget's list,
-                        // which scrolls instead.
+                        // touch elsewhere deselects it first, below), on a widget's list,
+                        // which scrolls instead, and while a folder is open (it scrolls too).
                         isIconHeld = {
                             drag.iconHeld || drag.session != null ||
-                                widgetUi.selection != WidgetSelection.None || drag.scrollableWidgetTouched
+                                widgetUi.selection != WidgetSelection.None || drag.scrollableWidgetTouched ||
+                                folderUi.openId != null
                         },
                         shadeTriggerPx = shadeTrigger,
                         onDrawerDragStart = {
@@ -251,7 +298,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
                     onWidgets = { pickerOpen = true },
                     modifier = Modifier
                         .fillMaxSize()
-                        .hiddenFromAccessibility(drawerShowing)
+                        .hiddenFromAccessibility(drawerShowing || folderUi.isShowing)
                         .graphicsLayer {
                             val p = drawer.progress
                             alpha = 1f - p
@@ -274,6 +321,8 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
                     pill = pill,
                     modifier = Modifier.fillMaxSize(),
                 )
+
+                FolderPanel(vm, folderUi)
 
                 DragOverlay(drag)
 
@@ -325,6 +374,12 @@ private val PAGE_INDICATOR_HEIGHT = 12.dp
 
 /** Scale of the icon under the finger while dragging. */
 private const val DRAG_SCALE = 1.15f
+
+/** How long an icon must be held over another before dropping it there makes a folder. */
+private const val FOLDER_HOVER_MS = 250L
+
+/** How close to an icon's centre the finger must be to count as over it (for folders). */
+private val FOLDER_HOVER_RADIUS = 28.dp
 
 @Composable
 private fun HomeContent(
@@ -462,7 +517,9 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
     val grid by vm.grid.collectAsStateWithLifecycle()
     val drag = LocalDragController.current
     val target by remember(drag) { derivedStateOf { (drag.target as? DropTarget.Cell)?.pos } }
+    val intoFolder by remember(drag) { derivedStateOf { (drag.target as? DropTarget.IntoFolder)?.pos } }
     val widgetUi = LocalWidgetUi.current
+    val folderUi = LocalFolderUi.current
 
     BoxWithConstraints(modifier) {
         val cellW = maxWidth / grid.homeColumns
@@ -485,6 +542,12 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                 Box(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH), contentAlignment = Alignment.Center) {
                     DropOutline(showLabel = icon.showLabel, iconSize = icon.size)
                 }
+            }
+        }
+        // Behind the icon it's held over.
+        intoFolder?.takeIf { it.container == Container.Home && it.page == page }?.let { pos ->
+            Box(Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH), contentAlignment = Alignment.Center) {
+                FolderDropPreview(showLabel = icon.showLabel, iconSize = icon.size)
             }
         }
 
@@ -514,7 +577,7 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                         )
                         is Tile.Shortcut -> ShortcutIcon(
                             shortcut = tile.shortcut,
-                            pos = pos,
+                            dragSource = DragSource.Placed(pos),
                             vm = vm,
                             showLabel = icon.showLabel,
                             iconSize = icon.size,
@@ -526,6 +589,16 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                             vm = vm,
                             showLabel = icon.showLabel,
                             iconSize = icon.size,
+                            menuActions = remove,
+                        )
+                        is Tile.Folder -> FolderIcon(
+                            tile = tile,
+                            pos = pos,
+                            vm = vm,
+                            onOpen = { folderUi.open(tile.folder.id) },
+                            showLabel = icon.showLabel,
+                            iconSize = icon.size,
+                            hidden = drag.isDragSource(pos),
                             menuActions = remove,
                         )
                     }
@@ -555,16 +628,19 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
     }
 }
 
-/** The dock: pinned apps in their slots, empty slots filled with suggestions. */
+/** The dock: pinned items (apps, shortcuts, folders) in their slots, empty slots filled with suggestions. */
 @Composable
 private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier, iconSize: Dp = IconSize) {
     val slots by vm.dock.collectAsStateWithLifecycle()
     val drag = LocalDragController.current
     val target by remember(drag) { derivedStateOf { (drag.target as? DropTarget.Cell)?.pos } }
+    val intoFolder by remember(drag) { derivedStateOf { (drag.target as? DropTarget.IntoFolder)?.pos } }
 
     Row(modifier) {
         slots.forEach { slot ->
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                // Behind the icon it's held over.
+                if (intoFolder == slot.pos) FolderDropPreview(showLabel = false, iconSize = iconSize)
                 DockIcon(vm, slot, iconSize, hidden = drag.isDragSource(slot.pos))
                 if (target == slot.pos) DropOutline(showLabel = false, iconSize = iconSize)
             }
@@ -583,7 +659,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
         is Tile.Shortcut -> {
             ShortcutIcon(
                 shortcut = tile.shortcut,
-                pos = slot.pos,
+                dragSource = DragSource.Placed(slot.pos),
                 vm = vm,
                 showLabel = false,
                 iconSize = iconSize,
@@ -598,6 +674,20 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
                 vm = vm,
                 showLabel = false,
                 iconSize = iconSize,
+                menuActions = listOf(IconMenuAction(R.string.remove_from_dock) { vm.remove(slot.pos) }),
+            )
+            return
+        }
+        is Tile.Folder -> {
+            val folderUi = LocalFolderUi.current
+            FolderIcon(
+                tile = tile,
+                pos = slot.pos,
+                vm = vm,
+                onOpen = { folderUi.open(tile.folder.id) },
+                showLabel = false,
+                iconSize = iconSize,
+                hidden = hidden,
                 menuActions = listOf(IconMenuAction(R.string.remove_from_dock) { vm.remove(slot.pos) }),
             )
             return
@@ -617,7 +707,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
             listOf(IconMenuAction(R.string.remove_from_dock) { vm.remove(slot.pos) })
         } else {
             listOf(
-                IconMenuAction(R.string.pin_to_dock) { vm.drop(WorkspaceItem.App(app.key), null, slot.pos) },
+                IconMenuAction(R.string.pin_to_dock) { vm.drop(WorkspaceItem.App(app.key), ItemOrigin.New, slot.pos) },
                 IconMenuAction(R.string.add_to_home_screen) { vm.addToHome(app.key) },
                 IconMenuAction(R.string.dont_suggest_app) { vm.dontSuggest(app) },
             )
@@ -627,14 +717,14 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
 
 /**
  * Top of the home screen: At a Glance normally; long-pressing its text opens the home menu
- * ([onLongPress]), like the background. While an already-placed app is being
- * dragged, the date fades out and a Remove target takes its place, as on Pixel.
+ * ([onLongPress]), like the background. While an already-placed item (or one from a folder)
+ * is being dragged, the date fades out and a Remove target takes its place, as on Pixel.
  */
 @Composable
 private fun TopArea(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     val drag = LocalDragController.current
     val haptics = LocalHapticFeedback.current
-    val removing by remember(drag) { derivedStateOf { drag.session?.source is DragSource.Placed } }
+    val removing by remember(drag) { derivedStateOf { drag.session.let { it != null && it.source !is DragSource.New } } }
     val hovered by remember(drag) { derivedStateOf { drag.target == DropTarget.Remove } }
     val removeAlpha by animateFloatAsState(if (removing) 1f else 0f, tween(150), label = "removeAlpha")
 
@@ -690,8 +780,9 @@ private fun RemovePill(hovered: Boolean) {
 @Composable
 private fun DragOverlay(drag: DragController) {
     val session = drag.session ?: return
-    val icon = session.icon ?: return
-    if (session.isWidget) {
+    val icon = session.icon
+    if (icon == null && session.content == null) return
+    if (session.isWidget && icon != null) {
         // The widget's snapshot at full size, held where it was grabbed.
         Image(
             icon,
@@ -709,21 +800,23 @@ private fun DragOverlay(drag: DragController) {
         return
     }
     val half = with(LocalDensity.current) { (IconSize / 2).roundToPx() }
-    Image(
-        icon,
-        contentDescription = null,
-        modifier = Modifier
-            .offset {
-                val p = session.pointer
-                if (p.isSpecified) IntOffset(p.x.roundToInt() - half, p.y.roundToInt() - half) else IntOffset.Zero
-            }
-            .size(IconSize)
-            .graphicsLayer {
-                scaleX = DRAG_SCALE
-                scaleY = DRAG_SCALE
-                shadowElevation = 12.dp.toPx()
-                shape = CircleShape
-                clip = false
-            },
-    )
+    val iconModifier = Modifier
+        .offset {
+            val p = session.pointer
+            if (p.isSpecified) IntOffset(p.x.roundToInt() - half, p.y.roundToInt() - half) else IntOffset.Zero
+        }
+        .size(IconSize)
+        .graphicsLayer {
+            scaleX = DRAG_SCALE
+            scaleY = DRAG_SCALE
+            shadowElevation = 12.dp.toPx()
+            shape = CircleShape
+            clip = false
+        }
+    if (icon != null) {
+        Image(icon, contentDescription = null, modifier = iconModifier)
+    } else {
+        // A folder: its preview, drawn live.
+        session.content?.let { Box(iconModifier) { it() } }
+    }
 }

@@ -27,6 +27,28 @@
     <string name="app_info">App info</string>
     <string name="uninstall">Uninstall</string>
 
+    <!-- Folders -->
+    <!-- Label of a folder the user hasn't named. -->
+    <string name="folder_default_name">Folder</string>
+    <!-- Accessibility label of the name field at the top of an open folder. -->
+    <string name="folder_name">Folder name</string>
+    <!-- What a screen reader says for a folder icon: its name and how many items it holds. -->
+    <plurals name="folder_description">
+        <item quantity="one">Folder: %1$s, %2$d item</item>
+        <item quantity="other">Folder: %1$s, %2$d items</item>
+    </plurals>
+    <!-- Notifications on a folder's apps, after its description. -->
+    <plurals name="notification_count">
+        <item quantity="one">%d notification</item>
+        <item quantity="other">%d notifications</item>
+    </plurals>
+    <!-- An icon's description followed by its notification count. -->
+    <string name="description_with_notifications">%1$s, %2$s</string>
+    <!-- Accessibility action on a folder icon. -->
+    <string name="open_folder">Open folder</string>
+    <!-- Accessibility action on the dimmed home screen behind an open folder. -->
+    <string name="close_folder">Close folder</string>
+
     <!-- App drawer -->
     <!-- Accessibility pane title announced when the app drawer opens. -->
     <string name="drawer_pane_title">Apps</string>
