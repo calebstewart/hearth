@@ -16,6 +16,11 @@
     <!-- At a Glance: weather from Open-Meteo, only once a location is set in Home settings. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Android 15+: lets LauncherApps list private space. A normal (install-time) permission,
+         but the system only honours it for the current default home app; other apps holding
+         it still can't see the private profile. -->
+    <uses-permission android:name="android.permission.ACCESS_HIDDEN_PROFILES" />
+
     <!-- Package visibility: every app with a launcher entry. -->
     <queries>
         <intent>

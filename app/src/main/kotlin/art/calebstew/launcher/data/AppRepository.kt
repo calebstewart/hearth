@@ -7,18 +7,23 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
+import android.content.pm.LauncherUserInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.Collator
 
@@ -35,23 +40,44 @@ data class AppEntry(
 ) {
     val packageName: String get() = key.packageName
     val isMainProfile: Boolean get() = key.user == Process.myUserHandle()
+
+    /** May appear in suggestions and feed the predictor's candidates ([maySuggest]). */
+    val isSuggestible: Boolean get() = maySuggest(profile, isMainProfile)
 }
 
 /**
- * Live list of every launchable activity across the user's visible profiles (personal and
- * work), plus the profiles themselves. Apps of a paused (quiet mode) profile are not listed.
- * Private space is deliberately excluded for now; it needs its own locked section.
+ * Apps and the profiles they came from, published together so the drawer never pairs one
+ * reload's apps with another's profile states (e.g. an empty Work tab for a frame after
+ * pausing, or a private section before its apps arrive).
+ */
+data class AppsState(val apps: List<AppEntry> = emptyList(), val profiles: List<ProfileInfo> = emptyList()) {
+    val work: WorkProfileState
+        get() = workProfileState(profiles.filter { it.kind == ProfileKind.Work }.map { it.paused })
+
+    val privateSpace: PrivateSpaceState
+        get() = profiles.firstOrNull { it.kind == ProfileKind.Private }
+            .let { privateSpaceState(it?.paused, it?.hiddenWhenLocked ?: false) }
+
+    fun profileOf(user: UserHandle): ProfileInfo? = profiles.firstOrNull { it.user == user }
+}
+
+/**
+ * Live list of every launchable activity across the user's visible profiles (personal, work
+ * and, on Android 15+ while Hearth is the default home app, private space), plus the profiles
+ * themselves. Apps of a paused work profile or locked private space (quiet mode) are not listed.
  */
 class AppRepository(context: Context, private val scope: CoroutineScope) {
     private val appContext = context.applicationContext
     private val launcherApps = appContext.getSystemService(LauncherApps::class.java)
     private val userManager = appContext.getSystemService(UserManager::class.java)
 
-    private val _apps = MutableStateFlow<List<AppEntry>>(emptyList())
-    val apps: StateFlow<List<AppEntry>> = _apps.asStateFlow()
+    private val _state = MutableStateFlow(AppsState())
+    val state: StateFlow<AppsState> = _state.asStateFlow()
 
-    private val _profiles = MutableStateFlow<List<ProfileInfo>>(emptyList())
-    val profiles: StateFlow<List<ProfileInfo>> = _profiles.asStateFlow()
+    /** Just the apps, for callers that don't care about profiles. */
+    val apps: StateFlow<List<AppEntry>> = _state
+        .map { it.apps }
+        .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** Reloads run one at a time, in order, so a stale result never overwrites a newer one. */
     private val reloadDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -80,6 +106,9 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
             addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
             addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                // Any profile type, including private space being locked and unlocked.
+                addAction(Intent.ACTION_PROFILE_ADDED)
+                addAction(Intent.ACTION_PROFILE_REMOVED)
                 addAction(Intent.ACTION_PROFILE_AVAILABLE)
                 addAction(Intent.ACTION_PROFILE_UNAVAILABLE)
             }
@@ -97,15 +126,27 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
     fun reload() {
         scope.launch(reloadDispatcher) {
             val profiles = queryProfiles()
-            _apps.value = query(profiles)
-            _profiles.value = profiles
+            _state.value = AppsState(query(profiles), profiles)
         }
     }
 
     /**
-     * Pause ([paused] = true) or unpause [user]'s apps. Unpausing may first show the system's
-     * confirmation or credential prompt. Only the default home app may do this, so it returns
-     * false if the request is refused. The profile broadcasts trigger the reload.
+     * Reload if the profiles changed without a broadcast: private space appears once Hearth
+     * becomes the default home app (and disappears when it stops being it), and its "hide
+     * when locked" setting has no broadcast. Cheap: a few binder calls, no app lists.
+     */
+    fun refreshProfiles() {
+        scope.launch(reloadDispatcher) {
+            val profiles = queryProfiles()
+            if (profiles != _state.value.profiles) _state.value = AppsState(query(profiles), profiles)
+        }
+    }
+
+    /**
+     * Pause ([paused] = true) or unpause [user]'s apps: a work profile, or locking and
+     * unlocking private space. Unpausing may first show the system's confirmation or
+     * credential prompt. Only the foreground default home app may do this, so it returns false
+     * if the request is refused. The profile broadcasts trigger the reload.
      */
     fun setPaused(user: UserHandle, paused: Boolean): Boolean = try {
         userManager.requestQuietModeEnabled(paused, user)
@@ -134,38 +175,63 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
 
     private fun queryProfiles(): List<ProfileInfo> {
         val me = Process.myUserHandle()
-        return launcherApps.profiles.mapNotNull { user ->
-            val kind = if (user == me) ProfileKind.Personal else profileKind(user) ?: return@mapNotNull null
-            ProfileInfo(user, kind, paused = userManager.isQuietModeEnabled(user))
+        return launcherApps.profiles.map { user ->
+            val paused = userManager.isQuietModeEnabled(user)
+            when {
+                user == me -> ProfileInfo(user, ProfileKind.Personal, paused)
+                // Before Android 15 the profile type isn't available to launchers.
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM -> ProfileInfo(user, ProfileKind.Work, paused)
+                else -> {
+                    val info = runCatching { launcherApps.getLauncherUserInfo(user) }.getOrNull()
+                    val kind = profileKind(info?.userType)
+                    val hidden = kind == ProfileKind.Private && info != null && isEntryPointHidden(info)
+                    ProfileInfo(user, kind, paused, hiddenWhenLocked = hidden)
+                }
+            }
         }
     }
+
+    /**
+     * [user]'s launchable activities. A profile can become inaccessible between listing it and
+     * asking for its apps (e.g. private space once Hearth stops being the default home app);
+     * that profile then contributes nothing rather than crashing the reload.
+     */
+    private fun activities(user: UserHandle): List<LauncherActivityInfo> = try {
+        launcherApps.getActivityList(null, user)
+    } catch (e: SecurityException) {
+        Log.w(TAG, "Can't list apps for $user", e)
+        emptyList()
+    }
+
+    /** Private space's "Hide private space when it's locked" setting (Android 16+). */
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private fun isEntryPointHidden(info: LauncherUserInfo): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+            info.userConfig.getBoolean(LauncherUserInfo.PRIVATE_SPACE_ENTRYPOINT_HIDDEN, false)
 
     private fun query(profiles: List<ProfileInfo>): List<AppEntry> {
         val collator = Collator.getInstance().apply { strength = Collator.PRIMARY }
         return profiles
             .filterNot { it.paused }
-            .flatMap { profile -> launcherApps.getActivityList(null, profile.user).map { it to profile.kind } }
+            .flatMap { profile -> activities(profile.user).map { it to profile.kind } }
             .filterNot { (info, _) -> info.componentName.packageName == appContext.packageName }
             .map { (info, kind) -> AppEntry(AppKey(info.componentName, info.user), info.label.toString().trim(), info, kind) }
             .sortedWith(compareBy(collator) { it.label })
     }
 
     /**
-     * Kind of a profile other than our own, or null to leave it out. Before Android 15 the
-     * profile type isn't available to launchers, so every other profile counts as work, as in
-     * Launcher3. From 15, managed profiles are work, private space is left out, and any other
-     * type (e.g. a clone profile) is listed with the personal apps.
+     * Kind of a profile other than our own, from its [type] (null before Android 15, where
+     * launchers can't see it, or if the lookup failed). Unknown profiles count as work, as in
+     * Launcher3. From 15, managed profiles are work, the private profile is private space, and
+     * any other type (e.g. a clone profile) is listed with the personal apps.
+     *
+     * The private profile is only listed at all while Hearth is the default home app, thanks to
+     * the ACCESS_HIDDEN_PROFILES permission (see the manifest).
      */
-    private fun profileKind(user: UserHandle): ProfileKind? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return ProfileKind.Work
-        // Without ACCESS_HIDDEN_PROFILES the private profile is not listed at all, but be
-        // defensive in case a future grant (or OEM build) exposes it.
-        val type = runCatching { launcherApps.getLauncherUserInfo(user)?.userType }.getOrNull()
-        return when (type) {
-            UserManager.USER_TYPE_PROFILE_PRIVATE -> null
-            UserManager.USER_TYPE_PROFILE_MANAGED, null -> ProfileKind.Work
-            else -> ProfileKind.Personal
-        }
+    private fun profileKind(type: String?): ProfileKind = when (type) {
+        UserManager.USER_TYPE_PROFILE_PRIVATE -> ProfileKind.Private
+        UserManager.USER_TYPE_PROFILE_MANAGED, null -> ProfileKind.Work
+        else -> ProfileKind.Personal
     }
 
     private companion object {

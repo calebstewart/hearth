@@ -36,7 +36,13 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   circle, squircle, rounded square). Older non-adaptive icons sit on a matching shape.
 - Work profile: the drawer gets **Personal** and **Work** tabs (tap or swipe), with a
   *Pause work apps* button and a paused state that can unpause them. Search covers both
-  profiles (work apps are badged); suggestions are personal only. Private space isn't shown yet.
+  profiles (work apps are badged); suggestions are personal only.
+- **Private space** (Android 15+, while Hearth is the default home app): a *Private* bar at
+  the bottom of the Personal apps. Tap it to unlock (the system asks you to authenticate);
+  its apps then get their own section with a *Lock* button. If private space is set to hide
+  while locked, search for "private" to find the bar. Private apps are only searchable while
+  unlocked, are never suggested or logged for suggestions, and can't be placed on home or
+  the dock (as on Pixel).
 - **Notification dots** on home, dock and drawer icons, tinted from each icon's main colour
   as on Pixel. The long-press menu shows the app's latest notification; tap it to open it.
   Needs notification access: Home settings → *Notification dots*. Apps or channels with
@@ -61,7 +67,7 @@ The history comes from:
 
 - **Usage access granted** (recommended): the system's foreground events, so apps opened
   from notifications, links, recents and so on all count. Long-press home, then
-  *Suggestion access*.
+  *Home settings* → *Usage access*.
 - **Usage access not granted**: a private log of launches made from this launcher.
 
 None of this leaves the device. (The only network use in Hearth is the optional weather, below.)
@@ -157,5 +163,4 @@ to `main` and on pull requests.
 - Widgets (`AppWidgetHost`), including widgets other apps ask to pin.
 - Pinned shortcuts: drag one from the confirmation sheet straight to a chosen cell, as Pixel
   does, and badge shortcut icons with their app's icon.
-- Private space section (needs `ACCESS_HIDDEN_PROFILES`).
 - More At a Glance items: tomorrow morning's alarm, a running timer, Do Not Disturb.

@@ -2,11 +2,13 @@ package art.calebstew.launcher
 
 import android.app.Application
 import android.os.SystemClock
+import android.os.UserHandle
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.AppKey
 import art.calebstew.launcher.data.AppRepository
+import art.calebstew.launcher.data.AppsState
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.IconCache
@@ -19,8 +21,8 @@ import art.calebstew.launcher.data.ShortcutKey
 import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.data.unpinAfterChange
 import art.calebstew.launcher.data.ProfileKind
-import art.calebstew.launcher.data.WorkProfileState
-import art.calebstew.launcher.data.workProfileState
+import art.calebstew.launcher.data.mayPlaceOnHome
+import art.calebstew.launcher.data.mayRecordLaunch
 import art.calebstew.launcher.notifications.NotificationDot
 import art.calebstew.launcher.notifications.NotificationDotsService
 import art.calebstew.launcher.notifications.PackageUser
@@ -48,7 +50,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private val history = UsageHistory(app)
     private val predictor = Predictor()
 
-    val apps: StateFlow<List<AppEntry>> = repo.apps
+    /** Apps with their profiles' states, published together. Drives the drawer. */
+    val appsState: StateFlow<AppsState> = repo.state
 
     /** Notification dots per package and profile (empty without notification access). */
     val notificationDots: StateFlow<Map<PackageUser, NotificationDot>> = NotificationDotsService.dots
@@ -64,32 +67,29 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private val _hasUsageAccess = MutableStateFlow(history.hasUsageAccess())
     val hasUsageAccess: StateFlow<Boolean> = _hasUsageAccess.asStateFlow()
 
-    /** Whether there is a work profile, and whether it is paused. Drives the drawer's tabs. */
-    val workProfile: StateFlow<WorkProfileState> = repo.profiles
-        .map { profiles -> workProfileState(profiles.filter { it.kind == ProfileKind.Work }.map { it.paused }) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, WorkProfileState.Absent)
-
     /**
-     * Ranked suggestions as app entries. Main profile only: usage history can't see what
-     * happens inside the work profile, so work apps would be ranked on launcher taps alone.
+     * Ranked suggestions as app entries. Main profile only (see [AppEntry.isSuggestible]): never work or
+     * private space apps.
      */
     val suggestions: StateFlow<List<AppEntry>> =
         combine(repo.apps, ranking, settings.blockedSuggestions) { apps, ranked, blocked ->
-            val byPackage = apps.filter { it.isMainProfile }.associateBy { it.packageName }
+            val byPackage = apps.filter { it.isSuggestible }.associateBy { it.packageName }
             ranked.asSequence().filterNot { it in blocked }.mapNotNull(byPackage::get).toList()
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /**
      * Every placed item (home and dock) that can be shown: apps currently installed and
-     * available, and pinned shortcuts whose state is known.
+     * available, and pinned shortcuts whose state is known. A stale entry for a private space
+     * app or shortcut never resolves ([placeable], [mayPlace]).
      */
     private val placedTiles: StateFlow<List<PlacedTile>> =
         combine(repo.apps, prefs.workspace, pinned.shortcuts) { apps, ws, shortcuts ->
-            val byKey = apps.associateBy { it.key }
+            val byKey = placeable(apps)
             ws.items.mapNotNull { placed ->
                 val tile = when (val item = placed.key) {
                     is WorkspaceItem.App -> byKey[item.key]?.let(Tile::App)
-                    is WorkspaceItem.Shortcut -> shortcuts[item.key]?.let(Tile::Shortcut)
+                    is WorkspaceItem.Shortcut ->
+                        shortcuts[item.key]?.takeIf { mayPlace(item.user) }?.let(Tile::Shortcut)
                 }
                 tile?.let { PlacedTile(it, placed.pos) }
             }
@@ -168,10 +168,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun onHomeVisible() {
         _hasUsageAccess.value = history.hasUsageAccess()
         refreshSuggestions(force = false)
+        repo.refreshProfiles()
     }
 
     fun launch(app: AppEntry, view: android.view.View, bounds: android.graphics.Rect?) {
-        history.recordLaunch(app.packageName)
+        if (mayRecordLaunch(app.profile)) history.recordLaunch(app.packageName)
         actions.launch(app, view, bounds)
     }
 
@@ -194,6 +195,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      *   to show afterwards), or null if the drop was rejected.
      */
     fun drop(item: WorkspaceItem, from: ItemPos?, to: ItemPos): ItemPos? {
+        if (!mayPlace(item.user)) return null
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
             ws.drop(item, from, to, grid.value)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
@@ -203,8 +205,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Take the item at [pos] off the workspace (a shortcut is also unpinned). */
     fun remove(pos: ItemPos) = prefs.updateWorkspace { it.remove(pos) }
-    fun addToHome(key: AppKey) = prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Home, grid.value) }
-    fun pinToDock(key: AppKey) = prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Dock, grid.value) }
+    fun addToHome(key: AppKey) =
+        mayPlace(key.user) && prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Home, grid.value) }
+    fun pinToDock(key: AppKey) =
+        mayPlace(key.user) && prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Dock, grid.value) }
     fun isInDock(key: AppKey): Boolean =
         prefs.workspace.value.inContainer(Container.Dock).any { it.key == WorkspaceItem.App(key) }
 
@@ -216,10 +220,28 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * happens when Hearth isn't the default home app.
      */
     fun setWorkPaused(paused: Boolean): Boolean =
-        repo.profiles.value
+        repo.state.value.profiles
             .filter { it.kind == ProfileKind.Work }
             .map { repo.setPaused(it.user, paused) }
             .all { it }
+
+    /**
+     * Lock ([locked] = true) or unlock private space. Unlocking shows the system's credential
+     * prompt. Returns false if the system refused (Hearth isn't the default home app).
+     */
+    fun setPrivateLocked(locked: Boolean): Boolean =
+        repo.state.value.profiles
+            .filter { it.kind == ProfileKind.Private }
+            .map { repo.setPaused(it.user, locked) }
+            .all { it }
+
+    /** [apps] that may be shown on the home grid or dock, by key ([mayPlaceOnHome]). */
+    private fun placeable(apps: List<AppEntry>): Map<AppKey, AppEntry> =
+        apps.filter { mayPlaceOnHome(it.profile) }.associateBy { it.key }
+
+    /** Whether an item of [user] may go on the home grid or dock: not private space ([mayPlaceOnHome]). */
+    private fun mayPlace(user: UserHandle): Boolean =
+        mayPlaceOnHome(repo.state.value.profileOf(user)?.kind ?: ProfileKind.Personal)
 
     /** Hide [app] from suggestions; it disappears from the dock and drawer immediately. */
     fun dontSuggest(app: AppEntry) {
@@ -232,7 +254,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         if (!force && now - lastRefresh < REFRESH_THROTTLE_MS) return
         lastRefresh = now
         viewModelScope.launch(Dispatchers.Default) {
-            val candidates = repo.apps.value.filter { it.isMainProfile }.mapTo(HashSet()) { it.packageName }
+            val candidates = repo.apps.value.filter { it.isSuggestible }.mapTo(HashSet()) { it.packageName }
             if (candidates.isEmpty()) return@launch
             val nowMillis = System.currentTimeMillis()
             val events = history.events(nowMillis - HISTORY_WINDOW_MS, nowMillis)

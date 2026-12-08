@@ -52,6 +52,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -174,12 +177,18 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                     onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                     modifier = Modifier
                         .fillMaxSize()
+                        .hiddenFromAccessibility(drawerShowing)
                         .graphicsLayer {
                             val p = drawer.progress
                             alpha = 1f - p
                             translationY = -p * HOME_PARALLAX * heightPx
                         },
                 )
+
+                // While the drawer shows at all (open, animating, or following a finger), home
+                // takes no touches: this layer is hit wherever the drawer isn't, so nothing
+                // beneath it is. The root handler above still sees every event.
+                if (drawerShowing) Box(Modifier.fillMaxSize().blockTouches())
 
                 // Always composed (just parked off-screen) so the first swipe doesn't wait for
                 // the app grid to build. With the drawer at the bottom, nothing on screen is hit.
@@ -189,6 +198,10 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                     content = drawerContent,
                     modifier = Modifier
                         .fillMaxSize()
+                        // A pane, so TalkBack announces "Apps" as it appears; out of the
+                        // accessibility tree entirely while parked off-screen.
+                        .then(if (drawerShowing) Modifier.semantics { paneTitle = "Apps" } else Modifier)
+                        .hiddenFromAccessibility(!drawerShowing)
                         .graphicsLayer {
                             val p = drawer.progress
                             translationY = (1f - p) * heightPx
@@ -201,6 +214,28 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
         }
     }
 }
+
+/**
+ * A hit target over its whole bounds that handles nothing. In Compose, once a layout's
+ * pointer input is hit, the siblings drawn beneath it aren't hit-tested at all, so this is
+ * enough to shield them; ancestors (the root [launcherGestures]) still get every event.
+ *
+ * It doesn't consume: with nothing beneath hit, there's no one to hide events from. (The
+ * root handler reads the Initial pass, before this layer, so it couldn't be starved anyway.)
+ */
+private fun Modifier.blockTouches(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent()
+    }
+}
+
+/**
+ * While [hidden], removes this layer and everything in it from the accessibility tree:
+ * home behind the drawer, or the drawer parked off-screen. Semantics only; pointer input
+ * (including the root [launcherGestures] and drag-and-drop) is unaffected.
+ */
+private fun Modifier.hiddenFromAccessibility(hidden: Boolean): Modifier =
+    if (hidden) clearAndSetSemantics {} else this
 
 /** How far home content drifts up as the drawer opens (fraction of screen height). */
 private const val HOME_PARALLAX = 0.06f
@@ -225,17 +260,18 @@ private fun HomeContent(
 ) {
     val drag = LocalDragController.current
     var menuOpen by remember { mutableStateOf(false) }
+    val openMenu = {
+        onLongPressBackground()
+        menuOpen = true
+    }
 
     Box(
         modifier.pointerInput(Unit) {
-            detectTapGestures(onLongPress = {
-                onLongPressBackground()
-                menuOpen = true
-            })
+            detectTapGestures(onLongPress = { openMenu() })
         },
     ) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            TopArea(Modifier.fillMaxWidth())
+            TopArea(onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
 
             HomePager(
                 vm,
@@ -413,11 +449,12 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
 }
 
 /**
- * Top of the home screen: At a Glance normally. While an already-placed app is being
+ * Top of the home screen: At a Glance normally; long-pressing its text opens the home menu
+ * ([onLongPress]), like the background. While an already-placed app is being
  * dragged, the date fades out and a Remove target takes its place, as on Pixel.
  */
 @Composable
-private fun TopArea(modifier: Modifier = Modifier) {
+private fun TopArea(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     val drag = LocalDragController.current
     val haptics = LocalHapticFeedback.current
     val removing by remember(drag) { derivedStateOf { drag.session?.source is DragSource.Placed } }
@@ -430,7 +467,8 @@ private fun TopArea(modifier: Modifier = Modifier) {
 
     Box(modifier) {
         AtAGlance(
-            Modifier
+            onLongPress = onLongPress,
+            modifier = Modifier
                 .padding(horizontal = 24.dp, vertical = 24.dp)
                 .graphicsLayer { alpha = 1f - removeAlpha },
         )

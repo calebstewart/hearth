@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -78,6 +79,9 @@ import art.calebstew.launcher.data.DrawerSection
 import art.calebstew.launcher.data.DrawerTab
 import art.calebstew.launcher.data.WorkProfileState
 import art.calebstew.launcher.data.drawerPages
+import art.calebstew.launcher.data.mayPlaceOnHome
+import art.calebstew.launcher.data.searchFindsPrivateSpace
+import art.calebstew.launcher.data.searchable
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -89,6 +93,10 @@ import kotlinx.coroutines.launch
  * With a work profile, Personal and Work tabs sit under the search field (tap or swipe to
  * switch). Suggestions are on the Personal tab only. Search results cover both profiles and
  * replace the tabs while a query is typed.
+ *
+ * Private space (Android 15+) sits at the bottom of the Personal tab: a "Private" bar while
+ * locked, its own section with a Lock button while unlocked. Its apps are searchable only
+ * while unlocked, are never suggested, and can't be placed on home or the dock.
  */
 @Composable
 fun AppDrawer(
@@ -97,8 +105,10 @@ fun AppDrawer(
     content: DrawerContentState,
     modifier: Modifier = Modifier,
 ) {
-    val apps by vm.apps.collectAsStateWithLifecycle()
-    val work by vm.workProfile.collectAsStateWithLifecycle()
+    val appsState by vm.appsState.collectAsStateWithLifecycle()
+    val apps = appsState.apps
+    val work = appsState.work
+    val private = appsState.privateSpace
     val columns = vm.grid.collectAsStateWithLifecycle().value.homeColumns
     val queryState = content.query
     val query = queryState.text.toString()
@@ -107,8 +117,9 @@ fun AppDrawer(
     val keyboard = LocalSoftwareKeyboardController.current
     val view = LocalView.current
 
-    val results = remember(apps, query) { search(apps, query) }
-    val pages = remember(apps, work) { drawerPages(apps, AppEntry::profile, work) }
+    val results = remember(apps, private, query) { search(searchable(apps, AppEntry::profile, private), query) }
+    val privateTileInResults = searchFindsPrivateSpace(query, private)
+    val pages = remember(apps, work, private) { drawerPages(apps, AppEntry::profile, work, private) }
     val tabs = remember(pages) { pages.map { it.tab } }
     SideEffect { content.tabs = tabs }
 
@@ -166,9 +177,14 @@ fun AppDrawer(
         when {
             content.searching -> DrawerGrid(content.searchGrid, columns) {
                 items(results, key = { "a:" + it.key }) { app ->
-                    AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = DragSource.New)
+                    AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = drawerDragSource(app))
                 }
-                if (results.isEmpty()) {
+                if (privateTileInResults) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "private-search") {
+                        PrivateSpaceHeader(vm, locked = true)
+                    }
+                }
+                if (results.isEmpty() && !privateTileInResults) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
                         Text(
                             "No apps match “$query”",
@@ -226,10 +242,21 @@ private fun DrawerPageContent(
             for (section in page.sections) {
                 when (section) {
                     is DrawerSection.Apps -> items(section.apps, key = { "a:" + it.key }) { app ->
-                        AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = DragSource.New)
+                        AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = drawerDragSource(app))
                     }
                     DrawerSection.WorkPaused -> item(span = { GridItemSpan(maxLineSpan) }, key = "work-paused") {
                         WorkPausedMessage(onUnpause = { setWorkPaused(false) })
+                    }
+                    DrawerSection.PrivateLocked -> item(span = { GridItemSpan(maxLineSpan) }, key = "private") {
+                        PrivateSpaceHeader(vm, locked = true)
+                    }
+                    is DrawerSection.PrivateApps -> {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "private") {
+                            PrivateSpaceHeader(vm, locked = false)
+                        }
+                        items(section.apps, key = { "a:" + it.key }) { app ->
+                            AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = drawerDragSource(app))
+                        }
                     }
                 }
             }
@@ -322,6 +349,52 @@ private fun DrawerTabs(tabs: List<DrawerTab>, pager: PagerState, modifier: Modif
     }
 }
 
+/**
+ * Private space's bar, as on Pixel. Locked: the whole bar unlocks it (the system asks for the
+ * lock screen credential), standing in for its apps. Unlocked: it heads the private apps,
+ * with a button to lock again.
+ */
+@Composable
+private fun PrivateSpaceHeader(vm: LauncherViewModel, locked: Boolean) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    fun setLocked(lock: Boolean) {
+        if (!vm.setPrivateLocked(lock)) {
+            Toast.makeText(context, if (lock) "Couldn't lock private space. Is Hearth the default home app?" else "Couldn't unlock private space. Is Hearth the default home app?", Toast.LENGTH_SHORT).show()
+        }
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 12.dp)
+            .height(56.dp)
+            .clip(CircleShape)
+            .background(colors.surfaceContainerHighest)
+            .then(
+                if (locked) {
+                    Modifier.clickable(onClickLabel = "Unlock private space", role = Role.Button) { setLocked(false) }
+                } else {
+                    Modifier
+                },
+            )
+            .padding(start = 24.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Private", style = MaterialTheme.typography.titleMedium, color = colors.onSurface, modifier = Modifier.weight(1f))
+        if (locked) {
+            Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_lock), contentDescription = "Locked", tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+            }
+        } else {
+            FilledTonalButton(onClick = { setLocked(true) }, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                Icon(painterResource(R.drawable.ic_lock), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text("Lock")
+            }
+        }
+    }
+}
+
 @Composable
 private fun WorkPausedMessage(onUnpause: () -> Unit) {
     Column(
@@ -354,7 +427,11 @@ private fun suggestionMenu(vm: LauncherViewModel, app: AppEntry) = listOf(
     IconMenuAction("Don't suggest app") { vm.dontSuggest(app) },
 )
 
+/** Private space apps can't be placed on home or the dock (as on Pixel), so they don't drag. */
+private fun drawerDragSource(app: AppEntry): DragSource? = if (mayPlaceOnHome(app.profile)) DragSource.New else null
+
 private fun drawerMenu(vm: LauncherViewModel, app: AppEntry): List<IconMenuAction> = buildList {
+    if (!mayPlaceOnHome(app.profile)) return@buildList
     add(IconMenuAction("Add to home screen") { vm.addToHome(app.key) })
     if (!vm.isInDock(app.key)) add(IconMenuAction("Pin to dock") { vm.pinToDock(app.key) })
 }
