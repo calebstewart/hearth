@@ -12,21 +12,33 @@ data class CellSize(val widthDp: Float, val heightDp: Float)
  */
 data class GridCells(val portrait: CellSize, val landscape: CellSize)
 
-/** The home grid's cell as laid out for [grid] in one orientation. */
-data class MeasuredCell(val grid: GridSize, val cell: CellSize) {
-    /** As stored: `columns,rows,dock,width,height`. */
-    fun encode(): String = "${grid.homeColumns},${grid.homeRows},${grid.dockSlots},${cell.widthDp},${cell.heightDp}"
+/**
+ * The home grid's cell as laid out for [grid] in one orientation, on a display whose sides
+ * were [displayLongDp] and [displayShortDp]. A display size or density change (or another
+ * display) makes it stale: the other orientation's cell, not laid out again yet, would be in
+ * the old dp.
+ */
+data class MeasuredCell(val grid: GridSize, val cell: CellSize, val displayLongDp: Int, val displayShortDp: Int) {
+    /** As stored: `columns,rows,dock,width,height,long,short`. */
+    fun encode(): String =
+        "${grid.homeColumns},${grid.homeRows},${grid.dockSlots},${cell.widthDp},${cell.heightDp},$displayLongDp,$displayShortDp"
+
+    /** Whether this is the cell for [grid] on a display whose sides are [longDp] and [shortDp]. */
+    fun matches(grid: GridSize, longDp: Int, shortDp: Int): Boolean =
+        this.grid == grid && displayLongDp == longDp && displayShortDp == shortDp
 
     companion object {
         /** A cell stored by [encode], or null if [text] is missing or not one. */
         fun decode(text: String?): MeasuredCell? {
-            val parts = text?.split(',')?.takeIf { it.size == 5 } ?: return null
+            val parts = text?.split(',')?.takeIf { it.size == 7 } ?: return null
             val c = parts[0].toIntOrNull() ?: return null
             val r = parts[1].toIntOrNull() ?: return null
             val d = parts[2].toIntOrNull() ?: return null
             val w = parts[3].toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: return null
             val h = parts[4].toFloatOrNull()?.takeIf { it.isFinite() && it > 0f } ?: return null
-            return MeasuredCell(GridSize(c, r, d), CellSize(w, h))
+            val long = parts[5].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            val short = parts[6].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            return MeasuredCell(GridSize(c, r, d), CellSize(w, h), long, short)
         }
     }
 }

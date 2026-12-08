@@ -1,6 +1,7 @@
 package art.calebstew.launcher.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -148,13 +149,23 @@ class WidgetSizingTest {
 
     @Test
     fun `measured cells round-trip through storage, bad entries are dropped`() {
-        val m = MeasuredCell(GridSize(5, 6, 4), CellSize(82.28571f, 117.5f))
+        val m = MeasuredCell(GridSize(5, 6, 4), CellSize(82.28571f, 117.5f), 915, 412)
         assertEquals(m, MeasuredCell.decode(m.encode()))
         assertNull(MeasuredCell.decode(null))
         assertNull(MeasuredCell.decode(""))
         assertNull(MeasuredCell.decode("5,6,4,82.2"))
-        assertNull(MeasuredCell.decode("5,6,4,x,1"))
-        assertNull(MeasuredCell.decode("5,6,4,NaN,1"))
-        assertNull(MeasuredCell.decode("5,6,4,0,1"))
+        assertNull(MeasuredCell.decode("5,6,4,82.2,117.5")) // without the display size
+        assertNull(MeasuredCell.decode("5,6,4,x,1,915,412"))
+        assertNull(MeasuredCell.decode("5,6,4,NaN,1,915,412"))
+        assertNull(MeasuredCell.decode("5,6,4,0,1,915,412"))
+        assertNull(MeasuredCell.decode("5,6,4,1,1,0,412"))
+    }
+
+    @Test
+    fun `a measured cell is for its grid and display size only`() {
+        val m = MeasuredCell(GridSize(5, 6, 4), CellSize(80f, 110f), 915, 412)
+        assertTrue(m.matches(GridSize(5, 6, 4), 915, 412))
+        assertFalse(m.matches(GridSize(4, 6, 4), 915, 412))
+        assertFalse(m.matches(GridSize(5, 6, 4), 841, 380)) // display size or density changed
     }
 }

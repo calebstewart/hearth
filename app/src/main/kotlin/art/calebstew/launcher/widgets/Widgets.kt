@@ -24,9 +24,11 @@ import art.calebstew.launcher.data.WidgetIds
 import art.calebstew.launcher.data.WidgetSizeSpec
 import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.ui.LANDSCAPE_SIDE_FRACTION
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Hearth's app widget host: allocates, binds and frees widget ids, and creates the views
@@ -87,7 +89,8 @@ class Widgets private constructor(context: Context) {
 
     /** The home grid was laid out with cells of [cell] for [grid], in landscape or not. Set by the home screen. */
     fun onCellMeasured(grid: GridSize, cell: CellSize, landscape: Boolean) {
-        val next = MeasuredCell(grid, cell)
+        val (long, short) = displaySidesDp()
+        val next = MeasuredCell(grid, cell, long, short)
         val current = _measured.value
         if ((if (landscape) current.landscape else current.portrait) == next) return
         _measured.value = if (landscape) current.copy(landscape = next) else current.copy(portrait = next)
@@ -97,19 +100,25 @@ class Widgets private constructor(context: Context) {
     /**
      * The home grid's cells for [grid] in both orientations: as last laid out in each, or
      * estimated from the display size for an orientation home hasn't been laid out in with
-     * that grid size (landscape, when home never rotates).
+     * that grid size and display size (landscape, when home never rotates; the other
+     * orientation after a display size or density change).
      */
     fun gridCells(grid: GridSize, measured: MeasuredCells = this.measured.value): GridCells {
-        val config = appContext.resources.configuration
-        // The whole display (this app targets Android 15+, so it includes the system bars),
-        // so the estimate is the same whichever way the device is held.
-        val long = maxOf(config.screenWidthDp, config.screenHeightDp).toFloat()
-        val short = minOf(config.screenWidthDp, config.screenHeightDp).toFloat()
-        val estimate = WidgetSizing.estimateCells(long, short, grid, landscapeGridFraction = 1f - LANDSCAPE_SIDE_FRACTION)
+        val (long, short) = displaySidesDp()
+        val estimate = WidgetSizing.estimateCells(long.toFloat(), short.toFloat(), grid, landscapeGridFraction = 1f - LANDSCAPE_SIDE_FRACTION)
         return GridCells(
-            portrait = measured.portrait?.takeIf { it.grid == grid }?.cell ?: estimate.portrait,
-            landscape = measured.landscape?.takeIf { it.grid == grid }?.cell ?: estimate.landscape,
+            portrait = measured.portrait?.takeIf { it.matches(grid, long, short) }?.cell ?: estimate.portrait,
+            landscape = measured.landscape?.takeIf { it.matches(grid, long, short) }?.cell ?: estimate.landscape,
         )
+    }
+
+    /**
+     * The display's long and short sides in dp: the whole display (this app targets Android
+     * 15+, so it includes the system bars), the same whichever way the device is held.
+     */
+    private fun displaySidesDp(): Pair<Int, Int> {
+        val config = appContext.resources.configuration
+        return maxOf(config.screenWidthDp, config.screenHeightDp) to minOf(config.screenWidthDp, config.screenHeightDp)
     }
 
     /**
@@ -123,19 +132,25 @@ class Widgets private constructor(context: Context) {
      * Tell [appWidgetId], shown at [span], its size in portrait and landscape ([sizeOptions]),
      * unless it already has those sizes: as in Launcher3, the options are sent only when
      * they change (a resize, another grid size, a new display size), not on every rotation
-     * or recomposition. Blocks on the system server: call off the main thread.
+     * or recomposition. Runs on [sizeDispatcher], one at a time and in the order called, so
+     * an older report can't overwrite a newer one (as Launcher3's single helper thread).
      */
-    fun reportSize(appWidgetId: Int, span: Span, cells: GridCells) {
+    suspend fun reportSize(appWidgetId: Int, span: Span, cells: GridCells) {
         val options = sizeOptions(span, cells)
-        runCatching {
-            val current = manager.getAppWidgetOptions(appWidgetId)
-            if (sameSizes(current, options)) return
-            manager.updateAppWidgetOptions(appWidgetId, options)
-        }.onFailure {
-            // The system server can refuse (e.g. the widget was just deleted); nothing to do.
-            Log.w(TAG, "updating the size of widget $appWidgetId failed", it)
+        withContext(sizeDispatcher) {
+            runCatching {
+                if (!sameSizes(manager.getAppWidgetOptions(appWidgetId), options)) {
+                    manager.updateAppWidgetOptions(appWidgetId, options)
+                }
+            }.onFailure {
+                // The system server can refuse (e.g. the widget was just deleted); nothing to do.
+                Log.w(TAG, "updating the size of widget $appWidgetId failed", it)
+            }
         }
     }
+
+    /** Where [reportSize] talks to the system server: off the main thread, one at a time. */
+    private val sizeDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     private fun sameSizes(a: Bundle?, b: Bundle): Boolean {
         a ?: return false

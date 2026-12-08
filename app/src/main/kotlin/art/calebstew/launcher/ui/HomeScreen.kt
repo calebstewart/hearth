@@ -460,7 +460,10 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
         // both. New widgets' spans are worked out from the portrait cells (and when the grid
         // shrinks), so a widget added in landscape, whose cells are wide and short, gets the
         // same span as in portrait.
-        LaunchedEffect(grid, cellW, cellH, compact) { vm.onCellSize(grid, CellSize(cellW.value, cellH.value), landscape = compact) }
+        val configuration = LocalConfiguration.current // the cell is recorded with the display size
+        LaunchedEffect(grid, cellW, cellH, compact, configuration) {
+            vm.onCellSize(grid, CellSize(cellW.value, cellH.value), landscape = compact)
+        }
 
         target?.takeIf { it.container == Container.Home && it.page == page }?.let { pos ->
             val widgetSpan = drag.session?.takeIf { it.isWidget }?.span

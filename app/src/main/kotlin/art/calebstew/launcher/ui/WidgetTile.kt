@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -68,8 +69,6 @@ import art.calebstew.launcher.data.WidgetSizeSpec
 import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.widgets.Widgets
 import art.calebstew.launcher.widgets.isReconfigurable
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** Gap kept around a widget inside its cells, on each side. */
@@ -198,8 +197,9 @@ fun WidgetTile(
     // size or the display size, not when home rotates (once both orientations are measured).
     val grid by vm.grid.collectAsStateWithLifecycle()
     val measured by vm.widgets.measured.collectAsStateWithLifecycle()
-    val cells = remember(grid, measured) { vm.widgets.gridCells(grid, measured) }
-    LaunchedEffect(id, span, cells) { withContext(Dispatchers.IO) { vm.widgets.reportSize(id, span, cells) } }
+    val configuration = LocalConfiguration.current // gridCells reads the display size
+    val cells = remember(grid, measured, configuration) { vm.widgets.gridCells(grid, measured) }
+    LaunchedEffect(id, span, cells) { vm.widgets.reportSize(id, span, cells) }
 
     Box(
         Modifier
@@ -233,7 +233,7 @@ fun WidgetTile(
                 },
             ),
     ) {
-        // A new view when the views are remade for a new theme or density (WidgetUi.refresh).
+        // A new view when the views are remade for a new theme or density (WidgetUi.onAppearance).
         key(ui.generation) {
             AndroidView(
                 factory = { ctx -> ui.view(ctx, id, info).also { hostView[0] = it } },
