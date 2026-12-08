@@ -4,7 +4,7 @@ import android.content.ContentResolver
 import android.database.ContentObserver
 import android.provider.CalendarContract
 import android.text.format.DateFormat
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,12 +66,14 @@ import java.util.Date
  * At a Glance: the next calendar event (if any, and calendar access is granted), then the
  * date and the weather (if a location is set in settings).
  *
- * Tapping the date opens the calendar app; tapping the event opens it. Everything refreshes
+ * Tapping the date opens the calendar app; tapping the event opens it. Long-pressing either
+ * calls [onLongPress] (the home menu): as tap targets they'd otherwise swallow the
+ * background's long-press. Everything refreshes
  * while home is visible: a once-a-minute tick (date, event countdown), calendar changes, and
  * the weather whenever its cache goes stale.
  */
 @Composable
-fun AtAGlance(modifier: Modifier = Modifier) {
+fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val glance = remember(context) { GlanceSettings(context) }
@@ -110,7 +112,7 @@ fun AtAGlance(modifier: Modifier = Modifier) {
     // Pull left by the tap targets' padding so the text lines up as before.
     Column(modifier.offset(x = -TAP_PADDING)) {
         event?.let { e ->
-            EventLine(e, now, onClick = { CalendarIntents.openEvent(context, e) })
+            EventLine(e, now, onClick = { CalendarIntents.openEvent(context, e) }, onLongPress = onLongPress)
             Spacer(Modifier.size(2.dp))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -123,7 +125,7 @@ fun AtAGlance(modifier: Modifier = Modifier) {
             Text(
                 text = date.format(formatter),
                 style = style.onWallpaper(),
-                modifier = Modifier.tappable("Open calendar") { CalendarIntents.openCalendar(context) },
+                modifier = Modifier.tappable("Open calendar", onLongPress) { CalendarIntents.openCalendar(context) },
             )
             weather?.takeIf { location != null && WeatherCachePolicy.isDisplayable(it, now) }?.let { w ->
                 Spacer(Modifier.size(12.dp))
@@ -134,7 +136,7 @@ fun AtAGlance(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun EventLine(event: EventInstance, now: Long, onClick: () -> Unit) {
+private fun EventLine(event: EventInstance, now: Long, onClick: () -> Unit, onLongPress: () -> Unit) {
     val context = LocalContext.current
     val style = MaterialTheme.typography.titleLarge.onWallpaper()
     val time = when (val w = EventSelection.describe(event, now)) {
@@ -143,7 +145,7 @@ private fun EventLine(event: EventInstance, now: Long, onClick: () -> Unit) {
         is EventSelection.When.At -> "at " + DateFormat.getTimeFormat(context).format(Date(w.beginMillis))
     }
     // The title gives way (ellipsis) before the time does.
-    Row(Modifier.tappable("Open event", onClick)) {
+    Row(Modifier.tappable("Open event", onLongPress, onClick)) {
         Text(event.title, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Text(" $time", style = style, maxLines = 1)
     }
@@ -162,10 +164,20 @@ private fun WeatherChip(weather: CurrentWeather, fahrenheit: Boolean, style: Tex
     }
 }
 
-/** A tap target with a small rounded ripple around text. */
-private fun Modifier.tappable(label: String, onClick: () -> Unit): Modifier =
+/**
+ * A tap target with a small rounded ripple around text. Long-press goes to [onLongPress],
+ * which gives its own haptic (as the background long-press does), so ours is off.
+ */
+private fun Modifier.tappable(label: String, onLongPress: () -> Unit, onClick: () -> Unit): Modifier =
     clip(RoundedCornerShape(8.dp))
-        .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+        .combinedClickable(
+            onClickLabel = label,
+            role = Role.Button,
+            onLongClickLabel = "Home options",
+            onLongClick = onLongPress,
+            hapticFeedbackEnabled = false,
+            onClick = onClick,
+        )
         .padding(horizontal = TAP_PADDING, vertical = 2.dp)
 
 private val TAP_PADDING = 4.dp

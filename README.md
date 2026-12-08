@@ -60,7 +60,7 @@ The history comes from:
 
 - **Usage access granted** (recommended): the system's foreground events, so apps opened
   from notifications, links, recents and so on all count. Long-press home, then
-  *Suggestion access*.
+  *Home settings* → *Usage access*.
 - **Usage access not granted**: a private log of launches made from this launcher.
 
 None of this leaves the device. (The only network use in Hearth is the optional weather, below.)
