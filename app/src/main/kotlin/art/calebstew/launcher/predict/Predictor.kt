@@ -8,6 +8,7 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /** One time an app was brought to the foreground. */
 data class UsageEvent(val packageName: String, val timeMillis: Long)
@@ -23,16 +24,21 @@ data class UsageEvent(val packageName: String, val timeMillis: Long)
  *  - **time of day**: launches near the current minute-of-day count most (Gaussian kernel,
  *    wrapping around midnight);
  *  - **day type**: weekday vs weekend launches are matched, mismatches are discounted;
- *  - **recency**: each launch decays with a configurable half-life;
+ *  - **recency**: each launch decays with a half-life of a few days, and the habit total
+ *    is square-root compressed so long-term heavy use can't drown out recent changes;
+ *  - **right now**: apps used in the last few hours get a direct boost;
  *  - **sequence**: apps that usually follow the app you just left get a boost.
  */
 class Predictor(
-    private val halfLifeDays: Double = 7.0,
+    private val halfLifeDays: Double = 3.0,
     private val timeSigmaMinutes: Double = 75.0,
     /** Floor so frequently used apps still rank at "unusual" times. */
     private val baseTimeWeight: Double = 0.15,
     private val dayMismatchWeight: Double = 0.6,
     private val sequenceWeight: Double = 0.5,
+    /** Boost for very recent use: each launch adds 0.5^(hours ago / half-life), capped at 1. */
+    private val recentWeight: Double = 1.0,
+    private val recentHalfLifeHours: Double = 3.0,
     /** How soon after the previous app a launch must be to count as "followed it". */
     private val sequenceWindowMillis: Long = 10 * 60_000L,
 ) {
@@ -57,6 +63,7 @@ class Predictor(
 
         val contextScore = HashMap<String, Double>()
         val sequenceScore = HashMap<String, Double>()
+        val recentScore = HashMap<String, Double>()
 
         // Only candidate apps take part in sequences, so "A -> home -> recents -> B" still
         // counts as B following A.
@@ -70,6 +77,7 @@ class Predictor(
                 val timeWeight = baseTimeWeight + (1 - baseTimeWeight) * timeKernel(nowMinute, minuteOfDay(at))
                 val dayWeight = if (at.dayOfWeek.isWeekend() == nowWeekend) 1.0 else dayMismatchWeight
                 contextScore.merge(pkg, decay * timeWeight * dayWeight, Double::plus)
+                recentScore.merge(pkg, recentBoost(nowMillis - event.timeMillis), Double::plus)
 
                 if (previousApp != null && prev?.packageName == previousApp &&
                     event.timeMillis - prev.timeMillis <= sequenceWindowMillis
@@ -85,9 +93,11 @@ class Predictor(
 
         return contextScore.keys
             .associateWith { pkg ->
-                val c = contextScore.getValue(pkg) / maxContext
+                val c = sqrt(contextScore.getValue(pkg) / maxContext)
                 val s = if (maxSequence > 0) (sequenceScore[pkg] ?: 0.0) / maxSequence else 0.0
-                c + sequenceWeight * s
+                // Not normalised: "used an hour ago" should mean the same whatever else ran.
+                val r = min(1.0, recentScore[pkg] ?: 0.0)
+                c + sequenceWeight * s + recentWeight * r
             }
             .entries
             .sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key })
@@ -97,6 +107,11 @@ class Predictor(
     private fun recencyDecay(ageMillis: Long): Double {
         val ageDays = ageMillis / 86_400_000.0
         return 0.5.pow(ageDays / halfLifeDays)
+    }
+
+    private fun recentBoost(ageMillis: Long): Double {
+        val ageHours = ageMillis / 3_600_000.0
+        return if (ageHours > RECENT_HORIZON_HOURS) 0.0 else 0.5.pow(ageHours / recentHalfLifeHours)
     }
 
     private fun timeKernel(a: Int, b: Int): Double {
@@ -110,6 +125,7 @@ class Predictor(
 
     companion object {
         private const val MINUTES_PER_DAY = 24 * 60
+        private const val RECENT_HORIZON_HOURS = 24.0
 
         fun now(zone: ZoneId = ZoneId.systemDefault()): ZonedDateTime = ZonedDateTime.now(zone)
     }

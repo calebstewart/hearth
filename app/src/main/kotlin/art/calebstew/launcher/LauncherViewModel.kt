@@ -123,7 +123,14 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun pinToDock(key: AppKey) = prefs.updateWorkspace { it.add(key, Container.Dock, grid.value) }
     fun isInDock(key: AppKey): Boolean = prefs.workspace.value.inContainer(Container.Dock).any { it.key == key }
 
-    fun dontSuggest(app: AppEntry) = settings.blockSuggestion(app.packageName)
+    /** The drawer is starting to open: make sure its suggestion row is current. */
+    fun onDrawerOpening() = refreshSuggestions(force = false)
+
+    /** Hide [app] from suggestions; it disappears from the dock and drawer immediately. */
+    fun dontSuggest(app: AppEntry) {
+        settings.blockSuggestion(app.packageName)
+        refreshSuggestions(force = true)
+    }
 
     private fun refreshSuggestions(force: Boolean) {
         val now = SystemClock.elapsedRealtime()
@@ -145,7 +152,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val REFRESH_THROTTLE_MS = 20_000L
-        const val HISTORY_WINDOW_MS = 28L * 24 * 60 * 60 * 1000
+        // Two weeks: long enough for weekly patterns, short enough that habits can change.
+        const val HISTORY_WINDOW_MS = 14L * 24 * 60 * 60 * 1000
     }
 }
 

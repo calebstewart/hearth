@@ -88,7 +88,7 @@ fun AppDrawer(
     // leaves the list part-way down. Done both when closing and when starting to open.
     LaunchedEffect(drawer) {
         snapshotFlow { drawer.progress > 0f }.distinctUntilChanged().collect { showing ->
-            if (!showing) queryState.clearText()
+            if (showing) vm.onDrawerOpening() else queryState.clearText()
             gridState.requestScrollToItem(0)
         }
     }

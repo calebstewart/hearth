@@ -28,7 +28,8 @@ small, on-device model instead (`predict/Predictor.kt`, unit-tested). It scores 
 
 - how close past launches were to the current time of day;
 - weekday versus weekend use;
-- recency (7-day half-life);
+- recency: launches fade with a 3-day half-life over a 14-day window, and apps used in the
+  last few hours get an extra boost;
 - which app usually follows the one you just left.
 
 The history comes from:
