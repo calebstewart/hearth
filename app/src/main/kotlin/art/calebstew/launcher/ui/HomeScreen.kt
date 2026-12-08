@@ -6,21 +6,23 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.shape.CircleShape
@@ -32,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -53,8 +56,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -150,8 +151,24 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
     CompositionLocalProvider(LocalDragController provides drag, LocalIconStyle provides iconStyle) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val heightPx = constraints.maxHeight.toFloat()
-            drawer.travelPx = heightPx
-            val shadeTrigger = with(LocalDensity.current) { 16.dp.toPx() }
+            val density = LocalDensity.current
+            val statusTop = WindowInsets.statusBars.getTop(density)
+            val navBottom = WindowInsets.navigationBars.getBottom(density)
+            // Where the drawer parks so its header sits in the space home leaves for the pill.
+            val pill = remember(heightPx, statusTop, navBottom, density) {
+                with(density) {
+                    pillGeometry(
+                        screenHeightPx = heightPx,
+                        statusTopPx = statusTop.toFloat(),
+                        navBottomPx = navBottom.toFloat(),
+                        heightPx = SearchPill.Height.toPx(),
+                        openPaddingPx = SearchPill.OpenPadding.toPx(),
+                        bottomMarginPx = SearchPill.BottomMargin.toPx(),
+                    )
+                }
+            }
+            SideEffect { drawer.travelPx = pill.travelPx }
+            val shadeTrigger = with(density) { 16.dp.toPx() }
 
             Box(
                 Modifier
@@ -173,7 +190,6 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                     vm = vm,
                     pages = pages,
                     pagerEnabled = !drawerShowing,
-                    onSearch = drawer::open, // opening focuses search anyway
                     onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                     modifier = Modifier
                         .fillMaxSize()
@@ -190,23 +206,15 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                 // beneath it is. The root handler above still sees every event.
                 if (drawerShowing) Box(Modifier.fillMaxSize().blockTouches())
 
-                // Always composed (just parked off-screen) so the first swipe doesn't wait for
-                // the app grid to build. With the drawer at the bottom, nothing on screen is hit.
+                // Always composed, so the first swipe doesn't wait for the app grid to build.
+                // Closed, it's parked with only its search header on screen, as home's search
+                // pill: that's all of it that's drawn, hit-tested or seen by accessibility.
                 AppDrawer(
                     vm = vm,
                     drawer = drawer,
                     content = drawerContent,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        // A pane, so TalkBack announces "Apps" as it appears; out of the
-                        // accessibility tree entirely while parked off-screen.
-                        .then(if (drawerShowing) Modifier.semantics { paneTitle = "Apps" } else Modifier)
-                        .hiddenFromAccessibility(!drawerShowing)
-                        .graphicsLayer {
-                            val p = drawer.progress
-                            translationY = (1f - p) * heightPx
-                            alpha = (p * 3f).coerceAtMost(1f)
-                        },
+                    pill = pill,
+                    modifier = Modifier.fillMaxSize(),
                 )
 
                 DragOverlay(drag)
@@ -231,10 +239,10 @@ private fun Modifier.blockTouches(): Modifier = pointerInput(Unit) {
 
 /**
  * While [hidden], removes this layer and everything in it from the accessibility tree:
- * home behind the drawer, or the drawer parked off-screen. Semantics only; pointer input
+ * home behind the drawer, or the drawer's body while it's parked. Semantics only; pointer input
  * (including the root [launcherGestures] and drag-and-drop) is unaffected.
  */
-private fun Modifier.hiddenFromAccessibility(hidden: Boolean): Modifier =
+internal fun Modifier.hiddenFromAccessibility(hidden: Boolean): Modifier =
     if (hidden) clearAndSetSemantics {} else this
 
 /** How far home content drifts up as the drawer opens (fraction of screen height). */
@@ -254,7 +262,6 @@ private fun HomeContent(
     vm: LauncherViewModel,
     pages: HomePages,
     pagerEnabled: Boolean,
-    onSearch: () -> Unit,
     onLongPressBackground: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -296,9 +303,8 @@ private fun HomeContent(
                     .onGloballyPositioned { drag.dockArea = it },
             )
 
-            Spacer(Modifier.height(12.dp))
-            SearchPill(onClick = onSearch, modifier = Modifier.padding(horizontal = 20.dp))
-            Spacer(Modifier.height(16.dp))
+            // The search pill is the drawer's header, parked over this space (see AppDrawer).
+            Spacer(Modifier.height(SearchPill.HomeReserve))
         }
 
         Box(Modifier.align(Alignment.Center)) {
@@ -532,22 +538,4 @@ private fun DragOverlay(drag: DragController) {
                 clip = false
             },
     )
-}
-
-@Composable
-private fun SearchPill(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.size(12.dp))
-        Text("Search apps", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
-    }
 }
