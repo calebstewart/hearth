@@ -170,10 +170,11 @@ fun FolderPanel(vm: LauncherViewModel, ui: FolderUi) {
 
     // Live reordering: the dragged item takes the slot it's held over, the others close up.
     val dragged = (drag.session?.source as? DragSource.InFolder)?.takeIf { it.folderId == id }?.index
-    val slot by remember(drag) { derivedStateOf { (drag.target as? DropTarget.FolderSlot)?.index } }
+    val slotState = remember(drag) { derivedStateOf { (drag.target as? DropTarget.FolderSlot)?.index } }
+    val slot = slotState.value
     val order = remember(count, dragged, slot) {
         val indices = (0 until count).toMutableList()
-        if (dragged != null && dragged < count && slot != null) indices.add(slot!!.coerceIn(0, count - 1), indices.removeAt(dragged))
+        if (dragged != null && dragged < count && slot != null) indices.add(slot.coerceIn(0, count - 1), indices.removeAt(dragged))
         indices
     }
     // Stable keys for the items however they're ordered (an item could be in the folder twice).

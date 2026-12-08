@@ -314,12 +314,14 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>, onAddWidget: (App
                 // Always composed, so the first swipe doesn't wait for the app grid to build.
                 // Closed, it's parked with only its search header on screen, as home's search
                 // pill: that's all of it that's drawn, hit-tested or seen by accessibility.
+                // An open folder hides the pill from screen readers too, like the rest of home
+                // (the drawer starting to open closes the folder).
                 AppDrawer(
                     vm = vm,
                     drawer = drawer,
                     content = drawerContent,
                     pill = pill,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().hiddenFromAccessibility(folderUi.isShowing),
                 )
 
                 FolderPanel(vm, folderUi)
