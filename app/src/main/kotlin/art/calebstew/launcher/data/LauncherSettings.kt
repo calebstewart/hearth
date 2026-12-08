@@ -55,6 +55,22 @@ class LauncherSettings(context: Context) {
     /** Drawer search shows Google's query suggestions. Off by default: queries are sent to Google. */
     val webSuggestions: StateFlow<Boolean> = _webSuggestions.asStateFlow()
 
+    private val _contactsSearch = MutableStateFlow(prefs.getBoolean(KEY_CONTACTS_SEARCH, false))
+
+    /**
+     * Drawer search shows matching contacts. Off by default; it is only turned on once
+     * READ_CONTACTS is granted, and contacts are only read while that is still granted.
+     */
+    val contactsSearch: StateFlow<Boolean> = _contactsSearch.asStateFlow()
+
+    /**
+     * Whether contacts access was ever requested. shouldShowRequestPermissionRationale is false
+     * both before the first request and after a permanent denial; this tells the two apart.
+     */
+    var contactsPermissionAsked: Boolean
+        get() = prefs.getBoolean(KEY_CONTACTS_ASKED, false)
+        set(value) = prefs.edit { putBoolean(KEY_CONTACTS_ASKED, value) }
+
     private val _blockedSuggestions = MutableStateFlow(readBlocked())
 
     /** Packages the user asked never to be suggested. */
@@ -72,6 +88,7 @@ class LauncherSettings(context: Context) {
             KEY_ICON_SHAPE -> _iconShape.value = readIconShape()
             KEY_ALLOW_ROTATION -> _allowRotation.value = prefs.getBoolean(key, false)
             KEY_WEB_SUGGESTIONS -> _webSuggestions.value = prefs.getBoolean(key, false)
+            KEY_CONTACTS_SEARCH -> _contactsSearch.value = prefs.getBoolean(key, false)
         }
     }
 
@@ -89,6 +106,7 @@ class LauncherSettings(context: Context) {
     fun setIconShape(shape: IconShape) = prefs.edit { putString(KEY_ICON_SHAPE, shape.name) }
     fun setAllowRotation(on: Boolean) = prefs.edit { putBoolean(KEY_ALLOW_ROTATION, on) }
     fun setWebSuggestions(on: Boolean) = prefs.edit { putBoolean(KEY_WEB_SUGGESTIONS, on) }
+    fun setContactsSearch(on: Boolean) = prefs.edit { putBoolean(KEY_CONTACTS_SEARCH, on) }
 
     fun blockSuggestion(packageName: String) = setBlocked(readBlocked() + packageName)
     fun unblockSuggestion(packageName: String) = setBlocked(readBlocked() - packageName)
@@ -131,5 +149,7 @@ class LauncherSettings(context: Context) {
         const val KEY_ICON_SHAPE = "icon_shape"
         const val KEY_ALLOW_ROTATION = "allow_rotation"
         const val KEY_WEB_SUGGESTIONS = "web_suggestions"
+        const val KEY_CONTACTS_SEARCH = "contacts_search"
+        const val KEY_CONTACTS_ASKED = "contacts_permission_asked"
     }
 }

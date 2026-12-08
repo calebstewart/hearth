@@ -14,6 +14,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import art.calebstew.launcher.data.SearchShortcut
 import art.calebstew.launcher.search.Calculator
+import art.calebstew.launcher.search.ContactResult
+import art.calebstew.launcher.search.ContactSearch
+import art.calebstew.launcher.search.Contacts
 import art.calebstew.launcher.search.ShortcutSearch
 import art.calebstew.launcher.search.personalCopyOfSameApp
 import androidx.compose.animation.animateColorAsState
@@ -193,6 +196,24 @@ fun AppDrawer(
         value = suggestClient.suggestions(query, language)
     }
     val context = LocalContext.current
+
+    // Contacts (opt-in, needs READ_CONTACTS; Contacts checks it before every query): read
+    // once typing pauses, off the main thread; a newer query cancels the older one. Work
+    // contacts only while the work profile is running. Contacts aren't private-space data,
+    // so they don't change whether web suggestions may be fetched.
+    val contactsOn by vm.settings.contactsSearch.collectAsStateWithLifecycle()
+    val contacts = remember(context) { Contacts(context) }
+    val includeWorkContacts = work == WorkProfileState.Active
+    val contactResults by produceState(emptyList<ContactResult>(), query, contactsOn, drawer.isOpen, includeWorkContacts) {
+        if (!contactsOn || !drawer.isOpen || !ContactSearch.maySearch(query)) {
+            value = emptyList()
+            return@produceState
+        }
+        delay(CONTACTS_DEBOUNCE_MS)
+        value = contacts.search(query, includeWorkContacts)
+    }
+    LaunchedEffect(drawer.isOpen) { if (!drawer.isOpen) contacts.clearPhotos() }
+
     fun webSearch(text: String) {
         if (!vm.actions.webSearch(text)) Toast.makeText(context, R.string.web_search_failed, Toast.LENGTH_SHORT).show()
     }
@@ -318,10 +339,12 @@ fun AppDrawer(
                     }
                     val appsAbove = results.isNotEmpty() || privateTileInResults
                     shortcutRows(vm, shortcutResults, divider = appsAbove)
+                    // As on Pixel: apps, then shortcuts, then people, then the web.
+                    contactRows(contacts, contactResults, divider = appsAbove || shortcutResults.isNotEmpty())
                     // No "No apps match" line: as on Pixel, the Google row is then the first result.
                     webResults(
                         query = query.trim(),
-                        divider = appsAbove || shortcutResults.isNotEmpty() || calculation != null,
+                        divider = appsAbove || shortcutResults.isNotEmpty() || contactResults.isNotEmpty() || calculation != null,
                         suggestions = webSuggestions,
                         onSearch = ::webSearch,
                         onFill = { queryState.setTextAndPlaceCursorAtEnd(it) },
@@ -906,3 +929,6 @@ private fun UsageAccessHint(onClick: () -> Unit) {
 
 /** How long typing must pause before web suggestions are fetched. */
 private const val SUGGEST_DEBOUNCE_MS = 200L
+
+/** How long typing must pause before contacts are searched. */
+private const val CONTACTS_DEBOUNCE_MS = 150L

@@ -35,8 +35,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   tapping it opens the drawer ready to type, as on Pixel. Swipe down on home pulls the
   notification shade.
 - **Unified search** (see below): "Search your phone and more" shows a calculator result,
-  matching apps and app shortcuts, then a *Search “…” on Google* row and, if turned on,
-  Google's search suggestions. The pill has mic (voice search) and Google Lens buttons.
+  matching apps and app shortcuts, matching contacts (if turned on), then a *Search “…” on
+  Google* row and, if turned on, Google's search suggestions. The pill has mic (voice
+  search) and Google Lens buttons.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
   *Don't suggest app*, *App info* and *Uninstall*.
@@ -78,8 +79,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
   home screen rotation, restoring hidden suggestions, Usage access, notification dots,
-  calendar access, weather location and units, web search suggestions, wallpaper and default
-  home app.
+  calendar access, weather location and units, web search suggestions, contacts in search,
+  wallpaper and default home app.
 - Home stays in portrait on phones, as Pixel does, unless *Allow home screen rotation* is on
   (Home settings). On large screens (smallest width 600 dp and up) it always follows
   auto-rotate, and the option is hidden. In landscape, At a Glance and the dock move to
@@ -144,10 +145,26 @@ shows:
    shortcuts change, so typing never waits on the system. Shortcuts need Hearth to be the
    default home app. A paused work profile's shortcuts aren't shown, and private space's
    follow its apps: only while it is unlocked.
-4. **Search “…” on Google**: opens the Google app's own search for what you typed, not a browser
+4. **Contacts** (off by default; Home settings → *Search* → *Contacts*, which asks for
+   contacts access): up to 3 contacts matching what you typed (from 2 letters), with their
+   photo or initial. Names starting with it come first, then names with a word starting with
+   it, then other matches the contacts app finds (nicknames, numbers), starred contacts first.
+   Tap one to open it in your contacts app; if it has a phone number, its message and call
+   buttons open a new text or the dialer with the number filled in (Hearth never places a
+   call itself). Work contacts are included while work apps are on, unless your work
+   profile's admin blocks contact search from the personal side; they're labelled *Work*.
+   **Contacts are read on the device from the system contacts provider and never leave it**:
+   they aren't sent anywhere, stored or logged, and photos are only kept in memory while the
+   drawer is open. They're looked up once you pause typing for 150 ms, off the main thread,
+   and a newer query cancels the older one; Hearth doesn't watch contacts for changes.
+   Without contacts access nothing reads contacts, even with the setting on;
+   to stop, turn the setting off (or remove the permission in Hearth's App info). Contact
+   results don't hold back web suggestions: what you type is still sent to Google if those
+   are on.
+5. **Search “…” on Google**: opens the Google app's own search for what you typed, not a browser
    tab. Without the Google app it falls back to its other search entry points, then whatever
    app handles web searches, then a Google results page in the browser.
-5. **Web suggestions** (off by default; Home settings → *Search* → *Web suggestions*):
+6. **Web suggestions** (off by default; Home settings → *Search* → *Web suggestions*):
    Google's autocomplete suggestions for what you typed. Tap one to search for it in the
    Google app, or its arrow to put it in the search box. There's no public API for the
    Google app's own suggestions, so these come from Google's autocomplete service
