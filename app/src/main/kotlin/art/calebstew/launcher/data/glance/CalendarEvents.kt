@@ -69,6 +69,34 @@ object EventSelection {
     fun nextUpdateDelay(nowMillis: Long): Long = 60_000L - nowMillis % 60_000L
 }
 
+/**
+ * The event line ("Standup in 5 min") is one translatable format string, so a translation can
+ * put the time before the title. The title is laid out on its own, though, so that it alone
+ * gives way (ellipsis) when the line is too long. To find where it goes, the string is formatted
+ * with [TITLE_MARKER] in place of the title and then split around it.
+ */
+object EventLineText {
+    /** Stands in for the title when formatting: a private-use character no translation contains. */
+    const val TITLE_MARKER = "\uE000"
+
+    /** The text before and after the title. */
+    data class Parts(val before: String, val after: String)
+
+    /**
+     * Splits [formatted] (formatted with [TITLE_MARKER] as the title) around the title. Null if
+     * the marker is missing, i.e. a translation dropped the title. Should a translation repeat
+     * it, the later copies are filled in with [title] as plain text.
+     */
+    fun split(formatted: String, title: String): Parts? {
+        val at = formatted.indexOf(TITLE_MARKER)
+        if (at < 0) return null
+        return Parts(
+            before = formatted.substring(0, at),
+            after = formatted.substring(at + TITLE_MARKER.length).replace(TITLE_MARKER, title),
+        )
+    }
+}
+
 /** Reads upcoming events from the system calendar provider (needs READ_CALENDAR). */
 class CalendarEvents(context: Context) {
     private val appContext = context.applicationContext

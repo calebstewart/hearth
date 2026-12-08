@@ -205,7 +205,7 @@ class AddShortcutActivity : ComponentActivity() {
             finish()
             return
         }
-        val options = sizeOptions(span, cell)
+        val options = sizeOptions(span, widgets.gridCells(grid))
         val bound = runCatching { widgets.manager.bindAppWidgetIdIfAllowed(id, info.profile, info.provider, options) }
             .onFailure { Log.w(TAG, "binding ${info.provider} failed", it) }
             .getOrDefault(false)

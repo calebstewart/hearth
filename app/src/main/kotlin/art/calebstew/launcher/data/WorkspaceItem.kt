@@ -150,3 +150,17 @@ fun <K> Workspace<K>.holds(
     (container == null || placed.pos.container == container) &&
         (placed.key == key || unresolved(placed.key)?.isSameItem(stored) == true)
 }
+
+/**
+ * Whether dropping [key] at [to] would put a second copy of it in the dock: a new item
+ * ([from] is null: dragged from the drawer or a suggestion) dropped into the dock while it
+ * is already there, resolved or as an unresolved entry ([holds]). Moves of placed items
+ * (within the dock, or from home to the dock) are never refused here.
+ */
+fun <K> Workspace<K>.wouldDuplicateInDock(
+    key: K,
+    stored: StoredItem,
+    from: ItemPos?,
+    to: ItemPos,
+    unresolved: (K) -> StoredItem?,
+): Boolean = from == null && to.container == Container.Dock && holds(key, stored, Container.Dock, unresolved)
