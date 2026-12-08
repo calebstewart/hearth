@@ -179,28 +179,32 @@ class Widgets private constructor(context: Context) {
         host.createView(context, appWidgetId, info).also { synchronized(hostViews) { hostViews[appWidgetId] = it } }
 
     /**
-     * [view] is no longer shown and won't be again (its widget left the home screen, or the
-     * activity showing it is going away). If the host still holds it, let it go so it
-     * doesn't keep the activity alive: when no other view is held, the host's views are
-     * all cleared; otherwise the host is given a stand-in for that id, made with the
-     * application context, which the next real view of it replaces.
+     * [views] are no longer shown and won't be again (their widgets left the home screen, or
+     * the activity showing them is going away). Those the host still holds are let go, so
+     * they don't keep the activity alive: when no other view is held, the host's views are
+     * all cleared; otherwise the host is given a stand-in for each of those ids, made with
+     * the application context, which the next real view of it replaces.
      */
-    fun releaseView(view: AppWidgetHostView) {
-        val id = view.appWidgetId
-        synchronized(hostViews) {
-            if (hostViews[id] !== view) return
-            hostViews.remove(id)
+    fun releaseViews(views: Collection<AppWidgetHostView>) {
+        val released = synchronized(hostViews) {
+            val ids = views.mapNotNull { view -> view.appWidgetId.takeIf { hostViews[it] === view } }
+            if (ids.isEmpty()) return
+            ids.forEach(hostViews::remove)
             if (hostViews.isEmpty()) {
-                // Also drops any stand-ins.
+                // Also drops any stand-ins. Released together, so a whole home screen going
+                // (activity recreated) doesn't first inflate a stand-in for all but one widget.
                 runCatching { host.forgetViews() }.onFailure { Log.w(TAG, "clearing views failed", it) }
                 return
             }
+            ids
         }
         // Only for ids still allocated: a deleted id is already gone from the host.
-        val held = runCatching { host.appWidgetIds }.getOrNull() ?: return
-        if (id !in held) return
-        // Not recorded in hostViews: a stand-in has nothing to release.
-        runCatching { host.createView(appContext, id, info(id)) }.onFailure { Log.w(TAG, "parking widget $id failed", it) }
+        val held = runCatching { host.appWidgetIds }.getOrNull()?.toSet() ?: return
+        for (id in released) {
+            if (id !in held) continue
+            // Not recorded in hostViews: a stand-in has nothing to release.
+            runCatching { host.createView(appContext, id, info(id)) }.onFailure { Log.w(TAG, "parking widget $id failed", it) }
+        }
     }
 
     /** Where the configure / reconfigure activity is started from (it may live in another profile). */

@@ -80,7 +80,7 @@ const val REQUEST_RECONFIGURE_WIDGET = 0x4ea8
  *
  * Views are cached by widget id so a widget keeps its view (and its scroll position, and
  * doesn't flash) when it moves to another cell or page, which recreates its composable.
- * A view is released ([Widgets.releaseView]) once its widget is no longer shown ([retain])
+ * A view is released ([Widgets.releaseViews]) once its widget is no longer shown ([retain])
  * and when the home screen goes ([clear]), so neither this cache nor the widget host keeps
  * views, and through them the activity, that won't be shown again.
  */
@@ -99,7 +99,7 @@ class WidgetUi(private val widgets: Widgets) {
         views[appWidgetId]?.takeIf { it.first !== context }?.let { (_, stale) ->
             views.remove(appWidgetId)
             stale.detach()
-            widgets.releaseView(stale)
+            widgets.releaseViews(listOf(stale))
         }
         val view = views.getOrPut(appWidgetId) { context to widgets.createView(context, appWidgetId, info) }.second
         // A moved widget's old composable may not have released the view yet.
@@ -111,7 +111,7 @@ class WidgetUi(private val widgets: Widgets) {
     fun retain(ids: Set<Int>) {
         val gone = views.filterKeys { it !in ids }.values.map { it.second }
         views.keys.retainAll(ids)
-        gone.forEach(widgets::releaseView)
+        widgets.releaseViews(gone)
         if (resizing !in ids) resizing = null
     }
 
@@ -119,7 +119,7 @@ class WidgetUi(private val widgets: Widgets) {
     fun clear() {
         val all = views.values.map { it.second }
         views.clear()
-        all.forEach(widgets::releaseView)
+        widgets.releaseViews(all)
     }
 
     private fun View.detach() {
