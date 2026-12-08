@@ -71,7 +71,13 @@ class LauncherSettings(context: Context) {
     fun unblockSuggestion(packageName: String) = setBlocked(readBlocked() - packageName)
     fun clearBlockedSuggestions() = setBlocked(emptySet())
 
-    private fun setBlocked(packages: Set<String>) = prefs.edit { putStringSet(KEY_BLOCKED, packages) }
+    // Update this instance immediately rather than waiting on the change listener, so the
+    // hidden app drops out of the dock and drawer on the same frame. Other instances (the
+    // settings screen) still hear about it through the listener.
+    private fun setBlocked(packages: Set<String>) {
+        _blockedSuggestions.value = packages
+        prefs.edit { putStringSet(KEY_BLOCKED, packages) }
+    }
 
     // Copy: the returned set must not be modified or kept across edits.
     private fun readBlocked(): Set<String> = prefs.getStringSet(KEY_BLOCKED, emptySet())!!.toSet()

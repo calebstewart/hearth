@@ -81,6 +81,28 @@ class PredictorTest {
     }
 
     @Test
+    fun `a few launches today beat a heavy habit from earlier in the fortnight`() {
+        // "habit": six times a day, every day from 3 to 14 days ago, exactly at this time.
+        val habit = (3L..14L).flatMap { d -> List(6) { UsageEvent("habit", at(d, 8)) } }
+        // "fresh": three times this morning, a little before now.
+        val fresh = listOf(at(0, 6), at(0, 7), at(0, 7, 30)).map { UsageEvent("fresh", it) }
+        val events = (habit + fresh).sortedBy { it.timeMillis }
+
+        assertEquals("fresh", predictor.rank(events, setOf("habit", "fresh"), now).first())
+    }
+
+    @Test
+    fun `the recent boost fades within the day`() {
+        // Used once 20 hours ago vs. a steady habit at this time of day.
+        val events = (
+            (1L..6L).map { UsageEvent("habit", at(it, 8)) } +
+                UsageEvent("once", now.minusHours(20).toInstant().toEpochMilli())
+            ).sortedBy { it.timeMillis }
+
+        assertEquals("habit", predictor.rank(events, setOf("habit", "once"), now).first())
+    }
+
+    @Test
     fun `recent habits outweigh old ones`() {
         val events = listOf(
             UsageEvent("old", at(60, 8)), UsageEvent("old", at(61, 8)), UsageEvent("old", at(62, 8)),
