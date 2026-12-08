@@ -70,10 +70,13 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             ranked.asSequence().filterNot { it in blocked }.mapNotNull(byPackage::get).toList()
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** Apps placed on the home grid, resolved against what is currently installed. */
+    /**
+     * Apps placed on the home grid, resolved against what is currently installed. A stale
+     * entry for a private space app never resolves ([placeable]).
+     */
     val homeItems: StateFlow<List<PlacedApp>> =
         combine(repo.apps, prefs.workspace) { apps, ws ->
-            val byKey = apps.associateBy { it.key }
+            val byKey = placeable(apps)
             ws.inContainer(Container.Home).mapNotNull { item -> byKey[item.key]?.let { PlacedApp(it, item.pos) } }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -88,7 +91,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      */
     val dock: StateFlow<List<DockSlot>> =
         combine(repo.apps, prefs.workspace, suggestions, grid, settings.dockSuggestions) { apps, ws, suggested, size, suggest ->
-            val byKey = apps.associateBy { it.key }
+            val byKey = placeable(apps)
             val pinned = ws.inContainer(Container.Dock).associateBy { it.pos }
             val pinnedPackages = pinned.values.mapTo(HashSet()) { it.key.packageName }
             val fill = (if (suggest) suggested else emptyList())
@@ -175,6 +178,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             .filter { it.kind == ProfileKind.Private }
             .map { repo.setPaused(it.user, locked) }
             .all { it }
+
+    /** [apps] that may be shown on the home grid or dock, by key ([mayPlaceOnHome]). */
+    private fun placeable(apps: List<AppEntry>): Map<AppKey, AppEntry> =
+        apps.filter { mayPlaceOnHome(it.profile) }.associateBy { it.key }
 
     /** Whether [key] may go on the home grid or dock: not a private space app ([mayPlaceOnHome]). */
     private fun mayPlace(key: AppKey): Boolean =
