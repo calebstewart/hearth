@@ -231,5 +231,16 @@ object WidgetSizing {
         return to.takeIf { it.x >= 0 && it.y >= 0 && it.x + span.x <= grid.homeColumns && it.y + span.y <= grid.homeRows }
     }
 
+    /**
+     * The cells an item at [pos] covering [span] is drawn on: its span, cut to the grid's
+     * right and bottom edges (an item can outgrow a grid that was made smaller), and at
+     * least one cell. The home grid lays tiles out on this, and a selected widget's frame
+     * must use the same, so it lines up with the widget.
+     */
+    fun shownSpan(pos: ItemPos, span: Span, grid: GridSize): Span = Span(
+        span.x.coerceIn(1, maxOf(1, grid.homeColumns - pos.x)),
+        span.y.coerceIn(1, maxOf(1, grid.homeRows - pos.y)),
+    )
+
     private fun smallest(resize: Float, min: Float) = if (resize > 0f) minOf(resize, min) else min
 }

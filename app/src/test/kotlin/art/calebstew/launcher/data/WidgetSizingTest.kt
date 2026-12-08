@@ -213,4 +213,14 @@ class WidgetSizingTest {
         assertEquals(home(0, 2), WidgetSizing.moved(home(0, 1), Span(2, 2), 0, 1, grid))
         assertNull(WidgetSizing.moved(home(0, 2), Span(2, 2), 0, 1, grid))
     }
+
+    @Test
+    fun `shown span is the span, cut to the grid's right and bottom edges`() {
+        // Full width, and the last column: all of it.
+        assertEquals(Span(4, 2), WidgetSizing.shownSpan(home(0, 0), Span(4, 2), grid))
+        assertEquals(Span(1, 1), WidgetSizing.shownSpan(home(3, 3), Span(1, 1), grid))
+        // Outgrew a grid made smaller: cut to it, never less than a cell.
+        assertEquals(Span(2, 1), WidgetSizing.shownSpan(home(2, 3), Span(4, 3), grid))
+        assertEquals(Span(1, 1), WidgetSizing.shownSpan(home(5, 5), Span(2, 2), grid))
+    }
 }
