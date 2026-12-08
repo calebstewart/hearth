@@ -7,11 +7,13 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.util.Log
 import android.view.View
 import art.calebstew.launcher.SettingsActivity
@@ -54,10 +56,11 @@ class SystemActions(private val context: Context) {
         emptyList()
     }
 
-    fun launchShortcut(shortcut: ShortcutInfo, bounds: Rect?) {
+    /** Start a deep shortcut (long-press menu or search). False if it failed. */
+    fun launchShortcut(shortcut: ShortcutInfo, bounds: Rect?): Boolean =
         runCatching { launcherApps.startShortcut(shortcut, bounds, null) }
             .onFailure { Log.w(TAG, "shortcut ${shortcut.id} failed", it) }
-    }
+            .isSuccess
 
     /** Launch a pinned shortcut from home, scaling up from its icon. False if it failed. */
     fun launchPinned(shortcut: ShortcutInfo, view: View, bounds: Rect?): Boolean {
@@ -151,6 +154,48 @@ class SystemActions(private val context: Context) {
         }
     }
 
+    /**
+     * The search pill's buttons: voice search and Google Lens, each only if something on the
+     * phone handles it. Resolving asks the package manager, so call this off the main thread.
+     */
+    fun searchEntryPoints(): SearchEntryPoints = SearchEntryPoints(
+        voice = firstResolving(voiceSearchIntents()),
+        lens = firstResolving(lensIntents())
+            ?: runCatching { context.packageManager.getLaunchIntentForPackage(LENS_APP) }.getOrNull(),
+    )
+
+    /**
+     * Voice search, preferring the Google app's (it then shows the results itself): its
+     * voice web search, then its voice command entry, then any other app's voice web search.
+     */
+    private fun voiceSearchIntents(): List<Intent> = listOf(
+        Intent(RecognizerIntent.ACTION_WEB_SEARCH).setPackage(GOOGLE_APP),
+        Intent(Intent.ACTION_VOICE_COMMAND).setPackage(GOOGLE_APP),
+        Intent(RecognizerIntent.ACTION_WEB_SEARCH),
+    ).map { it.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH) }
+
+    /** Google Lens: in the Google app (its `google://lens` link), or the standalone Lens app. */
+    private fun lensIntents(): List<Intent> = listOf(
+        Intent(Intent.ACTION_VIEW, LENS_URI.toUri()).setPackage(GOOGLE_APP),
+    )
+
+    private fun firstResolving(candidates: List<Intent>): Intent? = candidates.firstOrNull { intent ->
+        runCatching { context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) != null }
+            .getOrDefault(false)
+    }
+
+    /** Start a search pill button's [intent]. False if it couldn't be started. */
+    fun startSearchEntryPoint(intent: Intent): Boolean = try {
+        context.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (e: ActivityNotFoundException) {
+        Log.i(TAG, "no handler for ${intent.action} ${intent.`package` ?: ""}", e)
+        false
+    } catch (e: SecurityException) {
+        Log.w(TAG, "${intent.action} refused", e)
+        false
+    }
+
     fun openWallpaperPicker() {
         val intent = Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), null)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -189,5 +234,14 @@ class SystemActions(private val context: Context) {
 
         /** The Google app's own search action (takes [SearchManager.QUERY] too). */
         const val GOOGLE_APP_SEARCH = "com.google.android.googlequicksearchbox.GOOGLE_SEARCH"
+
+        /** The Google app's Lens entry point (its camera view). */
+        const val LENS_URI = "google://lens"
+
+        /** The standalone Google Lens app, on phones that have it. */
+        const val LENS_APP = "com.google.ar.lens"
     }
 }
+
+/** What the search pill's mic and Lens buttons start; null hides the button. */
+data class SearchEntryPoints(val voice: Intent? = null, val lens: Intent? = null)
