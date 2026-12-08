@@ -10,9 +10,15 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   the next few hours (tap to open it), the current weather, a running timer, the next alarm,
   Do Not Disturb, and what's playing.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
-  place it on the home grid or dock. Dropping on an occupied cell swaps; dragging an
-  already-placed app to the top of the screen removes it. An app dragged from the drawer
-  into the dock when it is already there is not pinned a second time.
+  place it on the home grid or dock. Dropping on an occupied cell swaps. An app dragged from
+  the drawer into the dock when it is already there is not pinned a second time.
+- Drop targets at the top while dragging, as on Pixel: *Remove* takes an already-placed
+  item off home (*Cancel* instead for something new from the drawer, a suggestion or an
+  app's menu). Apps also get *App info* and, unless they're system apps or the profile's
+  admin forbids it, *Uninstall* (in the app's own profile, work included). After *App info*
+  or *Uninstall* the icon goes back to its place, and an uninstalled app's icons disappear
+  once it's gone. Shortcuts, widgets and folders only get *Remove*. The target under the
+  finger is highlighted, with a tick.
 - **Folders** on home and in the dock (one slot there), as on Pixel. Hold an app or
   shortcut over another for a moment (the target grows a folder shape behind it), then let
   go: the two become a folder. Dropping one on a folder adds it. The folder icon shows its
@@ -40,7 +46,11 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   search) and Google Lens buttons.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
-  *Don't suggest app*, *App info* and *Uninstall*.
+  *Don't suggest app*, *App info* and *Uninstall*. Drag a shortcut out of the menu (press
+  and move, or hold and move) to pin it on home, in the dock or in a folder: the menu fades
+  as the drag starts, and the shortcut is only pinned if it's dropped somewhere it fits
+  (letting go on *Cancel* or elsewhere places nothing). It's pinned alongside the app's
+  other pinned shortcuts. Work apps' shortcuts can be dragged; private space's can't.
 - **Pinned shortcuts** from other apps, such as Chrome's *Add to home screen* or a contact's
   *Add to home*: Hearth shows a confirmation sheet, then puts the shortcut in the first free
   home cell (on a later page if the first is full). Shortcuts can be moved like apps (home

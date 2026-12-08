@@ -262,7 +262,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 // unpinned, so the app knows they're no longer on the home screen.
                 before?.let { old ->
                     unpinAfterChange(old, after, { PackageUser(it.packageName, it.user) }, { it.id })
-                        .forEach { (owner, remaining) -> pinned.keepPinned(owner, remaining) }
+                        .keys.forEach(pinned::keepPinned)
                 }
                 before = after
             }
@@ -306,10 +306,28 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun drop(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean = false): ItemPos? {
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
-            dropResult(ws, item, origin, to, intoFolder)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
+            dropResult(ws, item, origin, to, intoFolder)
+                // A shortcut dragged out of an app's menu is pinned now that it has somewhere
+                // to go; if it can't be, it isn't placed (it would only be dropped again as
+                // no longer pinned).
+                ?.takeIf { item !is WorkspaceItem.Shortcut || origin !is ItemOrigin.New || pinned.pin(item.key) }
+                ?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
         }
         return if (ok) landed else null
     }
+
+    /** Open the details of the app [item] in system settings (dropped on *App info*). False if they didn't open. */
+    fun appInfo(item: WorkspaceItem.App): Boolean = actions.appInfo(item.key, null)
+
+    /**
+     * Start the system's uninstall of the app [item], in its own profile (dropped on
+     * *Uninstall*). Once it's gone, its icons go with it ([LauncherPrefs.pruneUninstalled]).
+     * Never for private space, whose apps don't go on home. False if it didn't start.
+     */
+    fun uninstall(item: WorkspaceItem.App): Boolean = mayPlace(item.user) && actions.uninstall(item.packageName, item.user)
+
+    /** Whether the app [item] may be uninstalled by the user ([SystemActions.canUninstall]). Blocking: call off the main thread. */
+    fun canUninstall(item: WorkspaceItem.App): Boolean = mayPlace(item.user) && actions.canUninstall(item.packageName, item.user)
 
     /**
      * What dropping [item] into a folder at [to] would do: add it to the folder there, make a

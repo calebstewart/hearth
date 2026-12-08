@@ -53,7 +53,14 @@ sealed interface DropTarget {
     /** Position [index] in the open folder's panel (reordering). */
     data class FolderSlot(val index: Int) : DropTarget
 
+    /** The first target at the top: *Remove*, or *Cancel* for a new placement (see [topTargets]). */
     data object Remove : DropTarget
+
+    /** *App info*, for a dragged app. */
+    data object AppInfo : DropTarget
+
+    /** *Uninstall*, for a dragged app that can be uninstalled. */
+    data object Uninstall : DropTarget
 }
 
 /**
@@ -110,6 +117,8 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
     var homeArea: LayoutCoordinates? = null
     var dockArea: LayoutCoordinates? = null
     var removeArea: LayoutCoordinates? = null
+    var appInfoArea: LayoutCoordinates? = null
+    var uninstallArea: LayoutCoordinates? = null
 
     /** The open folder's panel, while it shows; drops on it reorder the folder. */
     var folderZone by mutableStateOf<FolderDropZone?>(null)
@@ -234,7 +243,10 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
         if (!p.isSpecified) return null
         val zone = folderZone
         return when {
-            s.source !is DragSource.New && p in removeArea.bounds -> DropTarget.Remove
+            // The top targets only count while shown: detached coordinates have no bounds.
+            p in removeArea.bounds -> DropTarget.Remove
+            s.item is WorkspaceItem.App && p in appInfoArea.bounds -> DropTarget.AppInfo
+            s.item is WorkspaceItem.App && p in uninstallArea.bounds -> DropTarget.Uninstall
             zone != null && p in zone.coords().bounds -> zone.slotAt(p)?.let(DropTarget::FolderSlot)
             p in homeArea.bounds && s.isWidget ->
                 widgetCellIn(homeArea.bounds, p - s.grab - Offset(widgetInsetPx, widgetInsetPx), s.span)

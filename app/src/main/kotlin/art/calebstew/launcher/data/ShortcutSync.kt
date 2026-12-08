@@ -87,3 +87,12 @@ fun <K, O> unpinAfterChange(
         if (ids.all { it in remaining }) null else owner to remaining
     }.toMap()
 }
+
+/**
+ * The ids to pin for an app when one of its shortcuts, [id], is added to the workspace. A
+ * launcher's pins are set per app as a whole, so this keeps what is pinned already: the ids
+ * the system reports pinned by Hearth ([pinnedNow], null if they couldn't be read) and the
+ * app's shortcuts still on the workspace ([placed]).
+ */
+fun idsToPin(pinnedNow: Set<String>?, placed: Set<String>, id: String): Set<String> =
+    pinnedNow.orEmpty() + placed + id

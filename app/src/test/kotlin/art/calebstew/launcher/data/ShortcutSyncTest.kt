@@ -106,4 +106,22 @@ class ShortcutSyncTest {
         assertTrue(unpinAfterChange(listOf(chromeA), listOf(chromeA, chromeB, contact), owner, id).isEmpty())
         assertTrue(unpinAfterChange(listOf(chromeA, contact), listOf(contact, chromeA), owner, id).isEmpty())
     }
+
+    @Test
+    fun `pinning a shortcut from an app's menu keeps the app's other pins`() {
+        assertEquals(setOf("a", "b", "new"), idsToPin(pinnedNow = setOf("a"), placed = setOf("b"), id = "new"))
+        // Pinned in the system but not on the workspace: left as it is.
+        assertEquals(setOf("a", "new"), idsToPin(pinnedNow = setOf("a"), placed = emptySet(), id = "new"))
+    }
+
+    @Test
+    fun `pinning falls back to the placed ids when the pinned ones can't be read`() {
+        assertEquals(setOf("a", "new"), idsToPin(pinnedNow = null, placed = setOf("a"), id = "new"))
+        assertEquals(setOf("new"), idsToPin(pinnedNow = null, placed = emptySet(), id = "new"))
+    }
+
+    @Test
+    fun `pinning a shortcut already placed elsewhere pins it once`() {
+        assertEquals(setOf("a"), idsToPin(pinnedNow = setOf("a"), placed = setOf("a"), id = "a"))
+    }
 }
