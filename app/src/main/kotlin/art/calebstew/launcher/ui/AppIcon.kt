@@ -45,7 +45,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import art.calebstew.launcher.LauncherViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.data.AppEntry
+import art.calebstew.launcher.notifications.NotificationPreview
+import art.calebstew.launcher.notifications.PackageUser
 
 val IconSize = 56.dp
 
@@ -86,6 +89,8 @@ fun AppIcon(
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val currentApp by rememberUpdatedState(app)
     val currentSource by rememberUpdatedState(dragSource)
+    val dots by vm.notificationDots.collectAsStateWithLifecycle()
+    val dot = dots[PackageUser(app.packageName, app.key.user)]
 
     Column(
         modifier = modifier
@@ -124,13 +129,14 @@ fun AppIcon(
         Box {
             IconImage(
                 app, vm, iconSize,
-                Modifier.onGloballyPositioned { c ->
+                showDot = dot != null,
+                modifier = Modifier.onGloballyPositioned { c ->
                     val r = c.boundsInWindow()
                     bounds = Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
                 },
             )
             if (menuOpen) {
-                AppMenu(app, vm, bounds, menuActions, onDismiss = { menuOpen = false }, onLaunched = onLaunched)
+                AppMenu(app, vm, bounds, dot?.latest, menuActions, onDismiss = { menuOpen = false }, onLaunched = onLaunched)
             }
         }
         if (showLabel) {
@@ -232,14 +238,17 @@ private suspend fun AwaitPointerEventScope.trackAfterLongPress(
 }
 
 @Composable
-private fun IconImage(app: AppEntry, vm: LauncherViewModel, size: Dp, modifier: Modifier = Modifier) {
+private fun IconImage(app: AppEntry, vm: LauncherViewModel, size: Dp, showDot: Boolean, modifier: Modifier = Modifier) {
     val px = with(LocalDensity.current) { size.roundToPx() }
     val style = LocalIconStyle.current
     val bitmap by produceState(vm.icons.peek(app, px, style), app.key, px, style) {
         value = vm.icons.icon(app, px, style)
     }
     Box(modifier.size(size)) {
-        bitmap?.let { Image(it, contentDescription = app.label, modifier = Modifier.size(size)) }
+        bitmap?.let {
+            Image(it, contentDescription = app.label, modifier = Modifier.size(size))
+            NotificationDot(showDot, it, Modifier.size(size))
+        }
     }
 }
 
@@ -248,12 +257,23 @@ private fun AppMenu(
     app: AppEntry,
     vm: LauncherViewModel,
     bounds: Rect?,
+    notification: NotificationPreview?,
     extra: List<IconMenuAction>,
     onDismiss: () -> Unit,
     onLaunched: () -> Unit,
 ) {
+    val view = LocalView.current
     val shortcuts by produceState(emptyList<ShortcutInfo>(), app.key) { value = vm.actions.shortcuts(app) }
     DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+        notification?.let { n ->
+            NotificationItem(n, fallbackTitle = app.label) {
+                onDismiss()
+                // Some notifications have no content intent; open the app instead.
+                if (n.contentIntent != null) vm.actions.openNotification(n, view, bounds) else vm.launch(app, view, bounds)
+                onLaunched()
+            }
+            HorizontalDivider()
+        }
         shortcuts.forEach { s ->
             DropdownMenuItem(
                 text = { Text(s.shortLabel?.toString() ?: s.id, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -272,6 +292,33 @@ private fun AppMenu(
         DropdownMenuItem(text = { Text("App info") }, onClick = { onDismiss(); vm.actions.appInfo(app, bounds) })
         DropdownMenuItem(text = { Text("Uninstall") }, onClick = { onDismiss(); vm.actions.uninstall(app) })
     }
+}
+
+/** The app's latest notification, at the top of its long-press menu. */
+@Composable
+private fun NotificationItem(n: NotificationPreview, fallbackTitle: String, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Column(Modifier.padding(vertical = 4.dp)) {
+                Text(
+                    n.title.ifBlank { fallbackTitle },
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (n.text.isNotBlank()) {
+                    Text(
+                        n.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        onClick = onClick,
+    )
 }
 
 @Composable

@@ -1,0 +1,77 @@
+package art.calebstew.launcher.notifications
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NotificationDotsTest {
+    private fun posted(
+        owner: String,
+        preview: String = owner,
+        ongoing: Boolean = false,
+        groupSummary: Boolean = false,
+        canShowBadge: Boolean = true,
+        hasContent: Boolean = true,
+        number: Int = 0,
+        postTime: Long = 0,
+    ) = PostedNotification(owner, ongoing, groupSummary, canShowBadge, hasContent, number, postTime, preview)
+
+    @Test
+    fun `no notifications, no dots`() {
+        assertEquals(emptyMap<String, Dot<String>>(), collectDots(emptyList<PostedNotification<String, String>>()))
+    }
+
+    @Test
+    fun `counts notifications per owner`() {
+        val dots = collectDots(listOf(posted("mail"), posted("mail"), posted("chat")))
+        assertEquals(2, dots.getValue("mail").count)
+        assertEquals(1, dots.getValue("chat").count)
+    }
+
+    @Test
+    fun `skips ongoing, group summaries, blocked channels and empty notifications`() {
+        assertFalse(posted("a", ongoing = true).showsDot())
+        assertFalse(posted("a", groupSummary = true).showsDot())
+        assertFalse(posted("a", canShowBadge = false).showsDot())
+        assertFalse(posted("a", hasContent = false).showsDot())
+        assertTrue(posted("a").showsDot())
+
+        val dots = collectDots(
+            listOf(
+                posted("music", ongoing = true),
+                posted("chat", groupSummary = true),
+                posted("chat"),
+                posted("chat"),
+                posted("ads", canShowBadge = false),
+            ),
+        )
+        assertEquals(setOf("chat"), dots.keys)
+        // The summary isn't counted on top of its children.
+        assertEquals(2, dots.getValue("chat").count)
+    }
+
+    @Test
+    fun `uses the notification number when set`() {
+        val dots = collectDots(listOf(posted("mail", number = 5), posted("mail", number = 0)))
+        assertEquals(6, dots.getValue("mail").count)
+    }
+
+    @Test
+    fun `count is capped`() {
+        assertEquals(999, collectDots(listOf(posted("a", number = 5000))).getValue("a").count)
+    }
+
+    @Test
+    fun `latest is the most recently posted qualifying notification`() {
+        val dots = collectDots(
+            listOf(
+                posted("chat", preview = "old", postTime = 1),
+                posted("chat", preview = "new", postTime = 3),
+                posted("chat", preview = "summary", postTime = 4, groupSummary = true),
+                posted("chat", preview = "middle", postTime = 2),
+            ),
+        )
+        assertEquals("new", dots.getValue("chat").latest)
+    }
+}
