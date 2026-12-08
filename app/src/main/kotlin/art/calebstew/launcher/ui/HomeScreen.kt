@@ -172,6 +172,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                 HomeContent(
                     vm = vm,
                     pages = pages,
+                    pagerEnabled = !drawerShowing,
                     onSearch = drawer::open, // opening focuses search anyway
                     onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                     modifier = Modifier
@@ -220,6 +221,7 @@ private const val DRAG_SCALE = 1.15f
 private fun HomeContent(
     vm: LauncherViewModel,
     pages: HomePages,
+    pagerEnabled: Boolean,
     onSearch: () -> Unit,
     onLongPressBackground: () -> Unit,
     modifier: Modifier = Modifier,
@@ -241,6 +243,7 @@ private fun HomeContent(
             HomePager(
                 vm,
                 pages,
+                pagerEnabled,
                 Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -279,7 +282,7 @@ private fun HomeContent(
  * [launcherGestures] handler, which lets horizontal ones through to the pager.
  */
 @Composable
-private fun HomePager(vm: LauncherViewModel, pages: HomePages, modifier: Modifier = Modifier) {
+private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean, modifier: Modifier = Modifier) {
     val items by vm.homeItems.collectAsStateWithLifecycle()
     val byPage = remember(items) { items.groupBy { it.pos.page } }
     val drag = LocalDragController.current
@@ -288,6 +291,9 @@ private fun HomePager(vm: LauncherViewModel, pages: HomePages, modifier: Modifie
         HorizontalPager(
             state = pages.pager,
             modifier = Modifier.fillMaxSize(),
+            // Off while the drawer shows: horizontal swipes through gaps in the drawer (status
+            // bar, around the search field) would otherwise page the hidden home screen.
+            userScrollEnabled = enabled,
             // Keep every page composed: a dragged icon's gesture lives in its source page, so
             // that page must not be disposed when an edge drag turns away from it.
             beyondViewportPageCount = pages.count,

@@ -101,7 +101,7 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
      * stays, even when it is empty.
      */
     fun removeEmptyPages(): Workspace<K> {
-        val used = items.filter { it.pos.container == Container.Home }.mapTo(sortedSetOf()) { it.pos.page }
+        val used = usedPages()
         if (used.all { it == pageAfterRemovingEmpty(it) }) return this
         val renumber = used.associateWith(::pageAfterRemovingEmpty)
         return Workspace(
@@ -113,7 +113,12 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
     }
 
     /** Where home page [page] ends up after [removeEmptyPages]. */
-    fun pageAfterRemovingEmpty(page: Int): Int = page - (1 until page).count(::isPageEmpty)
+    fun pageAfterRemovingEmpty(page: Int): Int = if (page <= 0) 0 else 1 + usedPages().count { it in 1 until page }
+
+    // Counts used pages rather than looping over page numbers: a stored layout can hold any
+    // page index, and looping up to a huge one would hang on load.
+    private fun usedPages(): Set<Int> =
+        items.filter { it.pos.container == Container.Home }.mapTo(sortedSetOf()) { it.pos.page }
 
     /**
      * Adapt the layout to a new grid size. Items that still fit stay put. Items now out of

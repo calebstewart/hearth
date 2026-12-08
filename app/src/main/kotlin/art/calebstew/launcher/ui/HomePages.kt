@@ -29,9 +29,11 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.withContext
 
 /** Width of the zone at each side of the home grid that turns the page during a drag. */
 val PAGE_EDGE_WIDTH = 20.dp
@@ -100,7 +102,9 @@ fun PageTurnOnEdge(drag: DragController, pager: PagerState) {
             while (true) {
                 val next = pager.currentPage + direction
                 if (next !in 0 until pager.pageCount) break
-                pager.animateScrollToPage(next)
+                // Finish the turn even if the icon leaves the edge or is dropped meanwhile:
+                // a cancelled animation would leave the pager stuck between two pages.
+                withContext(NonCancellable) { pager.animateScrollToPage(next) }
                 delay(PAGE_TURN_REPEAT_MS)
             }
         }

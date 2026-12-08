@@ -222,6 +222,12 @@ class WorkspaceTest {
     }
 
     @Test
+    fun `removeEmptyPages copes with a huge stored page index`() {
+        val corrupt = Workspace(listOf(PlacedItem("far", home(0, 0, page = Int.MAX_VALUE))))
+        assertEquals(mapOf(home(0, 0, page = 1) to "far"), corrupt.removeEmptyPages().layout())
+    }
+
+    @Test
     fun `moving the last item off a page then cleaning up removes that page`() {
         val twoPages = Workspace(listOf(PlacedItem("a", home(0, 0)), PlacedItem("b", home(0, 0, page = 1))))
         val out = twoPages.drop("b", home(0, 0, page = 1), home(1, 0), size)!!.removeEmptyPages()
