@@ -110,6 +110,16 @@ class UnresolvedItemsTest {
     }
 
     @Test
+    fun `entries that resolve are kept even if their profile isn't listed`() {
+        // E.g. private space left out of the profile lists while Hearth isn't the default home app.
+        val ws = Workspace<Key>(listOf(PlacedItem(Key.Unresolved(app("p", user = 11)), home(0, 0))))
+        assertEquals(
+            mapOf(home(0, 0) to Key.Resolved("com.example.p/.Main", 11)),
+            ws.reconcile(live = setOf(0), resolvable = setOf(0, 11)).layout(),
+        )
+    }
+
+    @Test
     fun `entries of a live profile that still don't resolve are kept as they are`() {
         val ws = Workspace<Key>(listOf(PlacedItem(Key.Unresolved(app("w", user = 10)), dock(1))))
         assertEquals(ws, ws.reconcile(live = setOf(0, 10), resolvable = setOf(0)))

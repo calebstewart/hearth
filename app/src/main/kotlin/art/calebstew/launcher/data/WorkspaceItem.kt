@@ -74,9 +74,11 @@ val StoredItem.userSerial: Long?
 /**
  * Bring a layout up to date with the user's profiles, once they are known (the app list has
  * loaded, or a profile was added or removed):
- *  - an unresolved entry whose profile now resolves becomes a normal item again;
- *  - an unresolved entry whose profile isn't among [liveSerials] is dropped: that profile
- *    was removed. Entries that don't say whose they are ([StoredItem.Opaque]) are kept;
+ *  - an unresolved entry whose profile now resolves becomes a normal item again, even if
+ *    that profile isn't among [liveSerials] (a hidden profile may be left out of the lists);
+ *  - an unresolved entry that still doesn't resolve and whose profile isn't among
+ *    [liveSerials] is dropped: that profile was removed. Entries that don't say whose they
+ *    are ([StoredItem.Opaque]) are kept;
  *  - a resolved item for which [isRemoved] is true (its profile is gone) is dropped;
  *  - everything else is unchanged.
  *
@@ -90,10 +92,9 @@ fun <K> Workspace<K>.reconcileProfiles(
     isRemoved: (K) -> Boolean,
 ): Workspace<K> = mapKeysNotNull { key ->
     val stored = unresolved(key)
-    val serial = stored?.userSerial
     when {
         stored == null -> key.takeUnless(isRemoved)
-        serial != null && serial !in liveSerials -> null
-        else -> resolve(stored) ?: key
+        // Resolve first: an entry is dropped only when its profile neither resolves nor is listed.
+        else -> resolve(stored) ?: key.takeUnless { stored.userSerial.let { it != null && it !in liveSerials } }
     }
 }
