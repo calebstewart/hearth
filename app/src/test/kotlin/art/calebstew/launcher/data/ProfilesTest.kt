@@ -128,12 +128,19 @@ class ProfilesTest {
 
     @Test
     fun `searching for private space finds the locked tile`() {
-        assertTrue(searchFindsPrivateSpace("Pri", PrivateSpaceState.Hidden))
-        assertTrue(searchFindsPrivateSpace(" private sp", PrivateSpaceState.Locked))
-        assertFalse(searchFindsPrivateSpace("pr", PrivateSpaceState.Hidden))
-        assertFalse(searchFindsPrivateSpace("privacy", PrivateSpaceState.Hidden))
-        assertFalse(searchFindsPrivateSpace("private", PrivateSpaceState.Unlocked))
-        assertFalse(searchFindsPrivateSpace("private", PrivateSpaceState.Absent))
+        val name = "private space"
+        assertTrue(searchFindsPrivateSpace("Pri", PrivateSpaceState.Hidden, name))
+        assertTrue(searchFindsPrivateSpace(" private sp", PrivateSpaceState.Locked, name))
+        assertFalse(searchFindsPrivateSpace("pr", PrivateSpaceState.Hidden, name))
+        assertFalse(searchFindsPrivateSpace("privacy", PrivateSpaceState.Hidden, name))
+        assertFalse(searchFindsPrivateSpace("private", PrivateSpaceState.Unlocked, name))
+        assertFalse(searchFindsPrivateSpace("private", PrivateSpaceState.Absent, name))
+    }
+
+    @Test
+    fun `private space search uses the localised name, whatever its case`() {
+        assertTrue(searchFindsPrivateSpace("priv", PrivateSpaceState.Locked, "Privater Bereich"))
+        assertFalse(searchFindsPrivateSpace("private sp", PrivateSpaceState.Locked, "Privater Bereich"))
     }
 
     @Test

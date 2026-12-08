@@ -16,7 +16,6 @@ enum class GridPreset(val columns: Int, val rows: Int) {
     ;
 
     val size: GridSize get() = GridSize(homeColumns = columns, homeRows = rows, dockSlots = columns)
-    val label: String get() = "$columns × $rows"
 }
 
 /**

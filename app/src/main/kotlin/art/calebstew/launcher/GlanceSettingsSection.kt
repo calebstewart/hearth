@@ -38,6 +38,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
@@ -53,7 +54,7 @@ import kotlinx.coroutines.delay
 
 /** Settings for At a Glance: calendar access, weather location and temperature units. */
 internal fun LazyListScope.glanceSection() {
-    section("At a Glance")
+    section(R.string.settings_glance)
     item(key = "calendar-access") { CalendarAccessItem() }
     item(key = "weather-location") { WeatherLocationItem() }
     item(key = "temperature-unit") { TemperatureUnitItem() }
@@ -81,11 +82,11 @@ private fun CalendarAccessItem() {
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
 
     LinkItem(
-        title = "Calendar",
+        title = stringResource(R.string.settings_calendar),
         summary = if (granted) {
-            "Allowed: your next event in the next few hours appears on the home screen"
+            stringResource(R.string.settings_calendar_allowed)
         } else {
-            "Not allowed: tap to show your next event on the home screen"
+            stringResource(R.string.settings_calendar_not_allowed)
         },
         onClick = {
             when {
@@ -116,8 +117,8 @@ private fun WeatherLocationItem() {
     var dialogOpen by remember { mutableStateOf(false) }
 
     LinkItem(
-        title = "Weather location",
-        summary = location?.detail ?: "Off. Set a location to show the weather on the home screen",
+        title = stringResource(R.string.settings_weather_location),
+        summary = location?.detail ?: stringResource(R.string.settings_weather_location_off),
         onClick = { dialogOpen = true },
     )
     if (dialogOpen) {
@@ -139,10 +140,15 @@ private fun TemperatureUnitItem() {
     // Automatic follows the locale (and Android 14+ regional preferences).
     val autoFahrenheit = remember(LocalConfiguration.current) { glance.useFahrenheit(TemperatureUnit.Auto) }
 
-    ListItem { Text("Temperature units") }
+    ListItem { Text(stringResource(R.string.settings_temperature_units)) }
     FlowRow(Modifier.padding(horizontal = 16.dp)) {
         TemperatureUnit.entries.forEach { option ->
-            val label = if (option == TemperatureUnit.Auto) "${option.label} (${if (autoFahrenheit) "°F" else "°C"})" else option.label
+            val label = if (option == TemperatureUnit.Auto) {
+                val auto = if (autoFahrenheit) TemperatureUnit.Fahrenheit else TemperatureUnit.Celsius
+                stringResource(R.string.temperature_unit_auto_with, stringResource(auto.label))
+            } else {
+                stringResource(option.label)
+            }
             FilterChip(
                 selected = option == unit,
                 onClick = { glance.setUnit(option) },
@@ -190,23 +196,23 @@ private fun LocationDialog(current: WeatherLocation?, onPick: (WeatherLocation?)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Weather location") },
+        title = { Text(stringResource(R.string.settings_weather_location)) },
         text = {
             Column {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("City") },
+                    label = { Text(stringResource(R.string.weather_search_city)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { retry++ }),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 )
                 val message = when (val s = state) {
-                    SearchState.Idle -> "Weather comes from Open-Meteo. Only the name you search for and the chosen place's approximate coordinates are sent."
-                    SearchState.Searching -> "Searching…"
-                    SearchState.Failed -> "Couldn't search. Check your connection and try again."
-                    is SearchState.Results -> if (s.places.isEmpty()) "No places found." else null
+                    SearchState.Idle -> stringResource(R.string.weather_search_privacy)
+                    SearchState.Searching -> stringResource(R.string.weather_searching)
+                    SearchState.Failed -> stringResource(R.string.weather_search_failed)
+                    is SearchState.Results -> if (s.places.isEmpty()) stringResource(R.string.weather_search_no_results) else null
                 }
                 message?.let {
                     Text(
@@ -225,9 +231,9 @@ private fun LocationDialog(current: WeatherLocation?, onPick: (WeatherLocation?)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
         dismissButton = if (current != null) {
-            { TextButton(onClick = { onPick(null) }) { Text("Turn off weather") } }
+            { TextButton(onClick = { onPick(null) }) { Text(stringResource(R.string.weather_turn_off)) } }
         } else {
             null
         },

@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -36,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import art.calebstew.launcher.R
 import art.calebstew.launcher.data.glance.CalendarEvents
 import art.calebstew.launcher.data.glance.CalendarIntents
 import art.calebstew.launcher.data.glance.CurrentWeather
@@ -44,7 +47,7 @@ import art.calebstew.launcher.data.glance.EventSelection
 import art.calebstew.launcher.data.glance.GlanceSettings
 import art.calebstew.launcher.data.glance.WeatherCachePolicy
 import art.calebstew.launcher.data.glance.WeatherRepository
-import art.calebstew.launcher.data.glance.formatTemperature
+import art.calebstew.launcher.data.glance.displayTemperature
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -125,7 +128,7 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
             Text(
                 text = date.format(formatter),
                 style = style.onWallpaper(),
-                modifier = Modifier.tappable("Open calendar", onLongPress) { CalendarIntents.openCalendar(context) },
+                modifier = Modifier.tappable(stringResource(R.string.open_calendar), stringResource(R.string.home_options), onLongPress) { CalendarIntents.openCalendar(context) },
             )
             weather?.takeIf { location != null && WeatherCachePolicy.isDisplayable(it, now) }?.let { w ->
                 Spacer(Modifier.size(12.dp))
@@ -140,12 +143,12 @@ private fun EventLine(event: EventInstance, now: Long, onClick: () -> Unit, onLo
     val context = LocalContext.current
     val style = MaterialTheme.typography.titleLarge.onWallpaper()
     val time = when (val w = EventSelection.describe(event, now)) {
-        EventSelection.When.Now -> "now"
-        is EventSelection.When.InMinutes -> "in ${w.minutes} min"
-        is EventSelection.When.At -> "at " + DateFormat.getTimeFormat(context).format(Date(w.beginMillis))
+        EventSelection.When.Now -> stringResource(R.string.event_now)
+        is EventSelection.When.InMinutes -> pluralStringResource(R.plurals.event_in_minutes, w.minutes, w.minutes)
+        is EventSelection.When.At -> stringResource(R.string.event_at, DateFormat.getTimeFormat(context).format(Date(w.beginMillis)))
     }
     // The title gives way (ellipsis) before the time does.
-    Row(Modifier.tappable("Open event", onLongPress, onClick)) {
+    Row(Modifier.tappable(stringResource(R.string.open_event), stringResource(R.string.home_options), onLongPress, onClick)) {
         Text(event.title, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Text(" $time", style = style, maxLines = 1)
     }
@@ -153,9 +156,10 @@ private fun EventLine(event: EventInstance, now: Long, onClick: () -> Unit, onLo
 
 @Composable
 private fun WeatherChip(weather: CurrentWeather, fahrenheit: Boolean, style: TextStyle) {
-    val temperature = formatTemperature(weather.temperatureC, fahrenheit)
+    val temperature = displayTemperature(weather.temperatureC, fahrenheit).let { stringResource(it.format, it.degrees) }
+    val description = stringResource(R.string.weather_description, stringResource(weather.condition.label), temperature)
     Row(
-        Modifier.clearAndSetSemantics { contentDescription = "${weather.condition.label}, $temperature" },
+        Modifier.clearAndSetSemantics { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         WeatherGlyph(weather.condition, weather.isDay, Modifier.size(22.dp))
@@ -168,12 +172,12 @@ private fun WeatherChip(weather: CurrentWeather, fahrenheit: Boolean, style: Tex
  * A tap target with a small rounded ripple around text. Long-press goes to [onLongPress],
  * which gives its own haptic (as the background long-press does), so ours is off.
  */
-private fun Modifier.tappable(label: String, onLongPress: () -> Unit, onClick: () -> Unit): Modifier =
+private fun Modifier.tappable(label: String, longPressLabel: String, onLongPress: () -> Unit, onClick: () -> Unit): Modifier =
     clip(RoundedCornerShape(8.dp))
         .combinedClickable(
             onClickLabel = label,
             role = Role.Button,
-            onLongClickLabel = "Home options",
+            onLongClickLabel = longPressLabel,
             onLongClick = onLongPress,
             hapticFeedbackEnabled = false,
             onClick = onClick,
