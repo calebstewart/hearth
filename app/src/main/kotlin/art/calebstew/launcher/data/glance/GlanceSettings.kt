@@ -46,7 +46,8 @@ class GlanceSettings(context: Context) {
     // Held in a field: SharedPreferences only keeps weak references to listeners.
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            KEY_LOCATION_NAME -> _location.value = readLocation()
+            // Any part: two places can share a name ("Springfield") but not coordinates.
+            KEY_LOCATION_NAME, KEY_LOCATION_DETAIL, KEY_LAT, KEY_LON -> _location.value = readLocation()
             KEY_UNIT -> _unit.value = readUnit()
             KEY_WEATHER_AT -> _weather.value = readWeather()
         }
@@ -58,7 +59,7 @@ class GlanceSettings(context: Context) {
 
     /** Set or clear the weather location. Clears the cached reading, which was for the old one. */
     fun setLocation(location: WeatherLocation?) = prefs.edit {
-        // Written last so the listener re-reads a complete location.
+        // One commit: listeners run once every key is in memory, so they read a whole location.
         if (location == null) {
             remove(KEY_LOCATION_DETAIL)
             remove(KEY_LAT)
