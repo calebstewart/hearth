@@ -53,7 +53,7 @@ class LauncherSettings(context: Context) {
      */
     val addNewApps: StateFlow<Boolean> = _addNewApps.asStateFlow()
 
-    private val _allowRotation =MutableStateFlow(prefs.getBoolean(KEY_ALLOW_ROTATION, false))
+    private val _allowRotation = MutableStateFlow(prefs.getBoolean(KEY_ALLOW_ROTATION, false))
 
     /** Home follows the device's rotation. Off, it stays in portrait, as Pixel on phones. */
     val allowRotation: StateFlow<Boolean> = _allowRotation.asStateFlow()
