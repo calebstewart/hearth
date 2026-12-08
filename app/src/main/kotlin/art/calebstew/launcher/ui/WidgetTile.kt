@@ -10,21 +10,27 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -36,8 +42,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import art.calebstew.launcher.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -45,13 +49,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,6 +69,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
+import art.calebstew.launcher.R
 import art.calebstew.launcher.Tile
 import art.calebstew.launcher.data.CellSize
 import art.calebstew.launcher.data.Edge
@@ -81,7 +92,7 @@ const val REQUEST_RECONFIGURE_WIDGET = 0x4ea8
 
 /**
  * Home screen state for widgets: their host views, kept for as long as the home screen is
- * shown, and which widget (if any) is in resize mode.
+ * shown, and which widget (if any) is long-pressed or selected ([selection]).
  *
  * Views are cached by widget id so a widget keeps its view (and its scroll position, and
  * doesn't flash) when it moves to another cell or page, which recreates its composable.
@@ -94,8 +105,29 @@ class WidgetUi(private val widgets: Widgets) {
     /** Each widget's view, with the context it was made with. */
     private val views = HashMap<Int, Pair<Context, AppWidgetHostView>>()
 
-    /** The widget id being resized, or null. */
-    var resizing by mutableStateOf<Int?>(null)
+    /** The long-pressed or selected widget (resize handles and menu), if any. */
+    var selection by mutableStateOf<WidgetSelection>(WidgetSelection.None)
+
+    /** Ends resize mode and closes the menu. */
+    fun deselect() {
+        selection = WidgetSelection.None
+    }
+
+    /** The selected widget's frame, with room for its handles, while shown. */
+    internal var frameArea: LayoutCoordinates? = null
+
+    /** The selected widget's menu, while shown. */
+    internal var menuArea: LayoutCoordinates? = null
+
+    /**
+     * A finger went down at [root] (root coordinates): anywhere but the selected widget, its
+     * handles and its menu deselects it, as on Pixel.
+     */
+    fun onDown(root: Offset) {
+        if (selection !is WidgetSelection.Selected) return
+        val inside = listOf(frameArea, menuArea).any { c -> c != null && c.isAttached && root in c.boundsInRoot() }
+        if (!inside) deselect()
+    }
 
     /** The view of [appWidgetId], made with [context] (the activity's). */
     fun view(context: Context, appWidgetId: Int, info: AppWidgetProviderInfo?): AppWidgetHostView {
@@ -117,7 +149,7 @@ class WidgetUi(private val widgets: Widgets) {
         val gone = views.filterKeys { it !in ids }.values.map { it.second }
         views.keys.retainAll(ids)
         widgets.releaseViews(gone)
-        if (resizing !in ids) resizing = null
+        selection = selection.retain(ids)
     }
 
     /** Release every view: the home screen is going (its activity is destroyed or recreated). */
@@ -149,7 +181,7 @@ class WidgetUi(private val widgets: Widgets) {
         appearance = next
         if (previous == null || previous == next) return
         clear()
-        resizing = null
+        deselect()
         generation++
     }
 
@@ -163,19 +195,24 @@ class WidgetUi(private val widgets: Widgets) {
 val LocalWidgetUi = staticCompositionLocalOf<WidgetUi> { error("No WidgetUi provided") }
 
 /**
- * A placed widget at [pos], covering [span] cells.
+ * A placed widget at [pos], covering [span] cells of [cell] size.
  *
  * The widget's own views get taps and scrolls. A long-press (holding still for the
  * long-press timeout) is the launcher's, as in Launcher3: it's watched for in the *Initial*
  * pass, before the widget's view sees the events, and once it fires every later event is
- * consumed there, so the widget only gets a cancel. That opens the menu (Resize, Widget
- * settings, Remove); moving on drags the widget, like an icon.
+ * consumed there, so the widget only gets a cancel. As on Pixel, the long-press lifts the
+ * widget: moving on drags it, like an icon; letting go without moving selects it, showing
+ * its resize handles and menu ([WidgetSelectionFrame]).
+ *
+ * For accessibility services, moving, resizing, its settings and removing it are custom
+ * actions.
  */
 @Composable
 fun WidgetTile(
     tile: Tile.Widget,
     pos: ItemPos,
     span: Span,
+    cell: CellSize,
     vm: LauncherViewModel,
     hidden: Boolean,
 ) {
@@ -185,7 +222,6 @@ fun WidgetTile(
     val context = LocalContext.current
     val id = tile.item.appWidgetId
     val info = tile.info
-    var menuOpen by remember { mutableStateOf(false) }
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val hostView = remember { arrayOfNulls<AppWidgetHostView>(1) }
     val currentPos by rememberUpdatedState(pos)
@@ -201,21 +237,28 @@ fun WidgetTile(
     val cells = remember(grid, measured, configuration) { vm.widgets.gridCells(grid, measured) }
     LaunchedEffect(id, span, cells) { vm.widgets.reportSize(id, span, cells) }
 
+    // Lifted while held after a long-press, before it's dragged or let go.
+    val lift by animateFloatAsState(if (ui.selection == WidgetSelection.Held(id)) LIFT_SCALE else 1f, label = "widgetLift")
+    val actions = widgetActions(id, info, pos, span, cell, grid, vm)
+
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = if (hidden) 0f else 1f }
-            .semantics { contentDescription = label }
+            .semantics {
+                contentDescription = label
+                customActions = actions
+            }
             .onGloballyPositioned { coords[0] = it }
             .widgetGestures(
                 key = id,
                 onLongPress = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     drag.iconHeld = true
-                    menuOpen = true
+                    ui.selection = ui.selection.onLongPress(id)
                 },
                 onDragStart = { local ->
-                    menuOpen = false
+                    ui.selection = ui.selection.onDragStart()
                     val root = coords[0]?.takeIf { it.isAttached }?.localToRoot(local) ?: return@widgetGestures
                     val snapshot = hostView[0]?.let { v -> runCatching { v.drawToBitmap().asImageBitmap() }.getOrNull() }
                     drag.start(tile.item, DragSource.Placed(currentPos), snapshot, root, currentSpan, grab = local)
@@ -225,6 +268,7 @@ fun WidgetTile(
                 onGestureEnd = { cancelled ->
                     drag.iconHeld = false
                     if (cancelled) drag.cancel()
+                    ui.selection = ui.selection.onRelease(id, cancelled)
                 },
                 onTouch = { at ->
                     drag.widgetTouched = at != null
@@ -233,33 +277,107 @@ fun WidgetTile(
                 },
             ),
     ) {
-        // A new view when the views are remade for a new theme or density (WidgetUi.onAppearance).
-        key(ui.generation) {
-            AndroidView(
-                factory = { ctx -> ui.view(ctx, id, info).also { hostView[0] = it } },
-                modifier = Modifier.fillMaxSize(),
-                update = { hostView[0] = it },
-            )
-        }
-        if (menuOpen) {
-            DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
-                if (info != null && vm.widgetSpec(info).resizable) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.resize_widget)) }, onClick = { menuOpen = false; ui.resizing = id })
-                }
-                if (info?.isReconfigurable == true) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.widget_settings)) },
-                        onClick = {
-                            menuOpen = false
-                            reconfigure(context, vm.widgets, id)
-                        },
-                    )
-                }
-                DropdownMenuItem(text = { Text(stringResource(R.string.remove)) }, onClick = { menuOpen = false; vm.remove(pos) })
+        // Scaled in its own layer, so the gesture's coordinates above don't move as it lifts.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = lift
+                    scaleY = lift
+                },
+        ) {
+            // A new view when the views are remade for a new theme or density (WidgetUi.onAppearance).
+            key(ui.generation) {
+                AndroidView(
+                    factory = { ctx -> ui.view(ctx, id, info).also { hostView[0] = it } },
+                    modifier = Modifier.fillMaxSize(),
+                    update = { hostView[0] = it },
+                )
             }
         }
     }
 }
+
+/** How much a long-pressed widget grows as it's picked up. */
+private const val LIFT_SCALE = 1.04f
+
+/**
+ * Custom accessibility actions for the widget at [pos]: move it a cell each way, grow or
+ * shrink it a cell (within its limits), its settings, and remove it. They stand in for
+ * dragging it and its resize handles, which a screen reader can't use.
+ */
+@Composable
+private fun widgetActions(
+    appWidgetId: Int,
+    info: AppWidgetProviderInfo?,
+    pos: ItemPos,
+    span: Span,
+    cell: CellSize,
+    grid: GridSize,
+    vm: LauncherViewModel,
+): List<CustomAccessibilityAction> {
+    val context = LocalContext.current
+    val labels = WidgetActionLabels(
+        left = stringResource(R.string.move_widget_left),
+        right = stringResource(R.string.move_widget_right),
+        up = stringResource(R.string.move_widget_up),
+        down = stringResource(R.string.move_widget_down),
+        wider = stringResource(R.string.widget_wider),
+        narrower = stringResource(R.string.widget_narrower),
+        taller = stringResource(R.string.widget_taller),
+        shorter = stringResource(R.string.widget_shorter),
+        settings = stringResource(R.string.widget_settings),
+        remove = stringResource(R.string.remove),
+    )
+    val spec = info?.let(vm::widgetSpec)
+    return remember(labels, appWidgetId, info, spec, pos, span, cell, grid) {
+        buildList {
+            fun move(label: String, dx: Int, dy: Int) {
+                val to = WidgetSizing.moved(pos, span, dx, dy, grid) ?: return
+                add(CustomAccessibilityAction(label) { vm.resizeWidget(pos, to, span) })
+            }
+            move(labels.left, -1, 0)
+            move(labels.right, 1, 0)
+            move(labels.up, 0, -1)
+            move(labels.down, 0, 1)
+            if (spec != null) {
+                val min = WidgetSizing.minSpan(spec, cell, span)
+                val max = WidgetSizing.maxSpan(spec, cell, span, grid)
+                fun resize(label: String, horizontal: Boolean, grow: Boolean) {
+                    val steps = WidgetSizing.resizeSteps(pos, span, horizontal, grow, min, max, grid)
+                    if (steps.isEmpty()) return
+                    add(
+                        CustomAccessibilityAction(label) {
+                            steps.firstOrNull { (to, s) -> vm.canResize(pos, to, s) }
+                                ?.let { (to, s) -> vm.resizeWidget(pos, to, s) } ?: false
+                        },
+                    )
+                }
+                resize(labels.wider, horizontal = true, grow = true)
+                resize(labels.narrower, horizontal = true, grow = false)
+                resize(labels.taller, horizontal = false, grow = true)
+                resize(labels.shorter, horizontal = false, grow = false)
+            }
+            if (info?.isReconfigurable == true) {
+                add(CustomAccessibilityAction(labels.settings) { reconfigure(context, vm.widgets, appWidgetId); true })
+            }
+            add(CustomAccessibilityAction(labels.remove) { vm.remove(pos) })
+        }
+    }
+}
+
+private data class WidgetActionLabels(
+    val left: String,
+    val right: String,
+    val up: String,
+    val down: String,
+    val wider: String,
+    val narrower: String,
+    val taller: String,
+    val shorter: String,
+    val settings: String,
+    val remove: String,
+)
 
 private fun reconfigure(context: Context, widgets: Widgets, appWidgetId: Int) {
     val activity = context.findActivity() ?: return
@@ -347,102 +465,209 @@ fun WidgetDropOutline(modifier: Modifier = Modifier) {
 }
 
 /**
- * Resize mode for the widget at [pos]: a frame around it with a handle on each edge it can
- * be resized along. Dragging a handle snaps the frame to whole cells, within the widget's
- * [spec] limits and the free space around it; letting go applies it. Tapping elsewhere on
- * the page ends resize mode ([onExit]).
+ * The selected widget ([WidgetSelection.Selected]) at [pos]: if it can be resized, a frame
+ * around it with a handle on each edge it can be resized along, and while [menu], its menu
+ * (Widget settings, Remove) just above or below it.
  *
- * Laid over the whole page, so handle drags are measured in coordinates that don't move
- * as the frame grows.
+ * Dragging a handle hides the menu and snaps the frame to whole cells, within the widget's
+ * limits and the free space around it; letting go applies it. Only the handles and the menu
+ * take touches, so the widget itself still works; a touch anywhere else deselects it
+ * ([WidgetUi.onDown], watched from the root).
+ *
+ * Laid over the whole page, in the page's cell coordinates.
  */
 @Composable
-fun WidgetResizeFrame(
+fun WidgetSelectionFrame(
+    appWidgetId: Int,
+    info: AppWidgetProviderInfo?,
     pos: ItemPos,
     span: Span,
-    spec: WidgetSizeSpec,
+    menu: Boolean,
     grid: GridSize,
     cellW: Dp,
     cellH: Dp,
     vm: LauncherViewModel,
-    onExit: () -> Unit,
 ) {
-    val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
+    val ui = LocalWidgetUi.current
+    val context = LocalContext.current
+    val spec = info?.let(vm::widgetSpec)
     var proposal by remember(pos, span) { mutableStateOf(pos to span) }
-    val cell = CellSize(cellW.value, cellH.value)
-    val min = WidgetSizing.minSpan(spec, cell, span)
-    val max = WidgetSizing.maxSpan(spec, cell, span, grid)
-    val edges = buildList {
-        if (spec.resizeHorizontal) addAll(listOf(Edge.Left, Edge.Right))
-        if (spec.resizeVertical) addAll(listOf(Edge.Top, Edge.Bottom))
+    DisposableEffect(ui) {
+        onDispose {
+            ui.frameArea = null
+            ui.menuArea = null
+        }
     }
-    val cellWPx = with(density) { cellW.toPx() }
-    val cellHPx = with(density) { cellH.toPx() }
-    val hitPx = with(density) { HANDLE_HIT.toPx() }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .pointerInput(pos, span, min, max, edges) {
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    val edge = edges.minByOrNull { handleCenter(pos, span, it, cellWPx, cellHPx).minus(down.position).getDistance() }
-                        ?.takeIf { handleCenter(pos, span, it, cellWPx, cellHPx).minus(down.position).getDistance() <= hitPx }
-                    if (edge == null) {
-                        if (waitForUpOrCancellation() != null) onExit()
-                        return@awaitEachGesture
-                    }
-                    down.consume()
-                    var last = pos to span
-                    while (true) {
-                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        change.consume()
-                        if (!change.pressed) break
-                        val moved = change.position - down.position
-                        val cells = when (edge) {
-                            Edge.Left, Edge.Right -> (moved.x / cellWPx).roundToInt()
-                            Edge.Top, Edge.Bottom -> (moved.y / cellHPx).roundToInt()
-                        }
-                        val next = WidgetSizing.resize(pos, span, edge, cells, min, max, grid)
-                        if (next != last && vm.canResize(pos, next.first, next.second)) {
-                            last = next
-                            proposal = next
-                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        }
-                    }
-                    if (last != pos to span) vm.resizeWidget(pos, last.first, last.second)
-                }
-            },
-    ) {
+    Box(Modifier.fillMaxSize()) {
         val (p, s) = proposal
+        // The widget's cells and room around them for the handles: what a touch may land on
+        // without deselecting. No pointer input of its own, so touches reach the widget.
+        // No room without handles, so a touch just beside the widget still deselects it.
+        val resizable = spec != null && spec.resizable
+        val room = if (resizable) HANDLE_HIT else 0.dp
         Box(
             Modifier
-                .offset(cellW * p.x, cellH * p.y)
-                .size(cellW * s.x, cellH * s.y)
-                .border(2.dp, Color.White, WidgetCorner),
-        )
-        Canvas(Modifier.fillMaxSize()) {
-            edges.forEach { edge ->
-                val c = handleCenter(p, s, edge, cellWPx, cellHPx)
-                drawCircle(Color.White, radius = HANDLE_RADIUS.toPx(), center = c)
+                .offset(cellW * p.x - room, cellH * p.y - room)
+                .size(cellW * s.x + room * 2, cellH * s.y + room * 2)
+                .onGloballyPositioned { ui.frameArea = it },
+        ) {
+            if (resizable && spec != null) {
+                Box(Modifier.padding(HANDLE_HIT).fillMaxSize().border(2.dp, Color.White, WidgetCorner))
+                ResizeHandles(spec, pos, span, s, grid, cellW, cellH, vm, onPropose = { proposal = it })
+            }
+        }
+        if (menu) {
+            WidgetMenu(pos, span, cellW, cellH) {
+                if (info?.isReconfigurable == true) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.widget_settings)) },
+                        onClick = {
+                            ui.deselect()
+                            reconfigure(context, vm.widgets, appWidgetId)
+                        },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.remove)) },
+                    onClick = {
+                        ui.deselect()
+                        vm.remove(pos)
+                    },
+                )
             }
         }
     }
 }
 
-private val HANDLE_RADIUS = 7.dp
-private val HANDLE_HIT = 28.dp
-
-/** Centre of [edge]'s handle for the [span] rectangle at [pos], in page px. */
-private fun handleCenter(pos: ItemPos, span: Span, edge: Edge, cellW: Float, cellH: Float): Offset {
-    val left = pos.x * cellW
-    val top = pos.y * cellH
-    val right = (pos.x + span.x) * cellW
-    val bottom = (pos.y + span.y) * cellH
-    return when (edge) {
-        Edge.Left -> Offset(left, (top + bottom) / 2)
-        Edge.Right -> Offset(right, (top + bottom) / 2)
-        Edge.Top -> Offset((left + right) / 2, top)
-        Edge.Bottom -> Offset((left + right) / 2, bottom)
+/**
+ * The handles of a widget at [pos] covering [span], drawn on its proposed frame of [shown]
+ * cells, inside a box with [HANDLE_HIT] of room around the frame.
+ */
+@Composable
+private fun ResizeHandles(
+    spec: WidgetSizeSpec,
+    pos: ItemPos,
+    span: Span,
+    shown: Span,
+    grid: GridSize,
+    cellW: Dp,
+    cellH: Dp,
+    vm: LauncherViewModel,
+    onPropose: (Pair<ItemPos, Span>) -> Unit,
+) {
+    val ui = LocalWidgetUi.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val cell = CellSize(cellW.value, cellH.value)
+    val min = WidgetSizing.minSpan(spec, cell, span)
+    val max = WidgetSizing.maxSpan(spec, cell, span, grid)
+    val cellWPx = with(density) { cellW.toPx() }
+    val cellHPx = with(density) { cellH.toPx() }
+    val edges = buildList {
+        if (spec.resizeHorizontal) addAll(listOf(Edge.Left, Edge.Right))
+        if (spec.resizeVertical) addAll(listOf(Edge.Top, Edge.Bottom))
+    }
+    edges.forEach { edge ->
+        key(edge) {
+            // The handle's centre, from the frame's top-left corner; with the box's room
+            // around the frame, that is also the handle box's top-left corner.
+            val (cx, cy) = when (edge) {
+                Edge.Left -> 0.dp to cellH * shown.y / 2
+                Edge.Right -> cellW * shown.x to cellH * shown.y / 2
+                Edge.Top -> cellW * shown.x / 2 to 0.dp
+                Edge.Bottom -> cellW * shown.x / 2 to cellH * shown.y
+            }
+            Canvas(
+                Modifier
+                    .offset(cx, cy)
+                    .size(HANDLE_HIT * 2)
+                    .pointerInput(edge, pos, span, min, max, grid, cellWPx, cellHPx) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            down.consume()
+                            ui.selection = ui.selection.onHandlePressed()
+                            // Finger travel since the press. The handle moves as the frame
+                            // snaps, but each change's movement is in the same (current)
+                            // coordinates, so the sum is the finger's real travel.
+                            var moved = Offset.Zero
+                            var last = pos to span
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                moved += change.positionChange()
+                                change.consume()
+                                if (!change.pressed) break
+                                val cells = when (edge) {
+                                    Edge.Left, Edge.Right -> (moved.x / cellWPx).roundToInt()
+                                    Edge.Top, Edge.Bottom -> (moved.y / cellHPx).roundToInt()
+                                }
+                                val next = WidgetSizing.resize(pos, span, edge, cells, min, max, grid)
+                                if (next != last && vm.canResize(pos, next.first, next.second)) {
+                                    last = next
+                                    onPropose(next)
+                                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                }
+                            }
+                            if (last != pos to span) vm.resizeWidget(pos, last.first, last.second)
+                        }
+                    },
+            ) {
+                drawCircle(Color.White, radius = HANDLE_RADIUS.toPx())
+            }
+        }
     }
 }
+
+/**
+ * The selected widget's menu: centred above the widget at [pos] if there's room on the page,
+ * else below it, else over its top.
+ */
+@Composable
+private fun WidgetMenu(pos: ItemPos, span: Span, cellW: Dp, cellH: Dp, items: @Composable () -> Unit) {
+    val ui = LocalWidgetUi.current
+    Layout(
+        content = {
+            Surface(
+                shape = MenuDefaults.shape,
+                color = MenuDefaults.containerColor,
+                tonalElevation = MenuDefaults.TonalElevation,
+                shadowElevation = MenuDefaults.ShadowElevation,
+                modifier = Modifier
+                    .onGloballyPositioned { ui.menuArea = it }
+                    // Consumed once its items have seen them, so a long-press on the menu
+                    // doesn't also open the home background's menu.
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                        }
+                    },
+            ) {
+                Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 8.dp)) { items() }
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) { measurables, constraints ->
+        val menu = measurables.single().measure(constraints.copy(minWidth = 0, minHeight = 0))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val gap = MENU_GAP.roundToPx()
+            val left = (cellW * pos.x).roundToPx()
+            val width = (cellW * span.x).roundToPx()
+            val top = (cellH * pos.y).roundToPx()
+            val bottom = (cellH * (pos.y + span.y)).roundToPx()
+            val y = when {
+                top - gap - menu.height >= 0 -> top - gap - menu.height
+                bottom + gap + menu.height <= constraints.maxHeight -> bottom + gap
+                else -> (top + gap).coerceAtMost(constraints.maxHeight - menu.height).coerceAtLeast(0)
+            }
+            val x = (left + (width - menu.width) / 2).coerceAtMost(constraints.maxWidth - menu.width).coerceAtLeast(0)
+            menu.place(x, y)
+        }
+    }
+}
+
+private val HANDLE_RADIUS = 7.dp
+
+/** Touch radius of a resize handle, and the room kept around a selected widget's frame. */
+private val HANDLE_HIT = 28.dp
+
+private val MENU_GAP = 8.dp

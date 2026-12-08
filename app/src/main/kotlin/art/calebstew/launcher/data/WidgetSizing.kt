@@ -206,5 +206,30 @@ object WidgetSizing {
         }
     }
 
+    /**
+     * One-cell resizes for accessibility actions ("Wider", "Narrower", ...), best first:
+     * growing moves the right (or bottom) edge out, or failing that the left (or top) edge;
+     * shrinking moves the right (or bottom) edge in. Each is within [min]..[max] and the
+     * grid, and differs from the current size; whether there's room is the caller's check.
+     */
+    fun resizeSteps(pos: ItemPos, span: Span, horizontal: Boolean, grow: Boolean, min: Span, max: Span, grid: GridSize): List<Pair<ItemPos, Span>> {
+        val step = if (grow) 1 else -1
+        val edges = when {
+            horizontal && grow -> listOf(Edge.Right to step, Edge.Left to -step)
+            horizontal -> listOf(Edge.Right to step)
+            grow -> listOf(Edge.Bottom to step, Edge.Top to -step)
+            else -> listOf(Edge.Bottom to step)
+        }
+        return edges.map { (edge, cells) -> resize(pos, span, edge, cells, min, max, grid) }
+            .filter { it != (pos to span) }
+            .distinct()
+    }
+
+    /** [pos] moved by ([dx], [dy]) cells, or null if a [span] widget there would leave the grid. */
+    fun moved(pos: ItemPos, span: Span, dx: Int, dy: Int, grid: GridSize): ItemPos? {
+        val to = pos.copy(x = pos.x + dx, y = pos.y + dy)
+        return to.takeIf { it.x >= 0 && it.y >= 0 && it.x + span.x <= grid.homeColumns && it.y + span.y <= grid.homeRows }
+    }
+
     private fun smallest(resize: Float, min: Float) = if (resize > 0f) minOf(resize, min) else min
 }
