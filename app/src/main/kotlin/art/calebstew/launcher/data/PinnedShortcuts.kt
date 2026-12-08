@@ -51,6 +51,9 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
     /** One query at a time, in order, so a stale result never overwrites a newer one. */
     private val dispatcher = Dispatchers.IO.limitedParallelism(1)
 
+    /** Held while an app's pins are read and set ([pin], [keepPinned]), so neither undoes the other. */
+    private val pinLock = Any()
+
     private val callback = object : LauncherApps.Callback() {
         override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) =
             refresh(packageName, user)
@@ -128,9 +131,13 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
      */
     fun keepPinned(owner: PackageUser) {
         scope.launch(dispatcher) {
-            val remaining = idsOf(owner)
-            runCatching { launcherApps.pinShortcuts(owner.packageName, remaining.toList(), owner.user) }
-                .onFailure { Log.i(TAG, "can't update pinned shortcuts of ${owner.packageName}: ${it.message}") }
+            // Read and set under the lock [pin] holds, so a pin can't land in between (and
+            // then be undone by these stale ids).
+            synchronized(pinLock) {
+                val remaining = idsOf(owner)
+                runCatching { launcherApps.pinShortcuts(owner.packageName, remaining.toList(), owner.user) }
+                    .onFailure { Log.i(TAG, "can't update pinned shortcuts of ${owner.packageName}: ${it.message}") }
+            }
         }
     }
 
@@ -140,7 +147,7 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
      * which only happens if this returns true. False if it couldn't be pinned: Hearth isn't
      * the default home app, the profile is locked or paused, or the app no longer has it.
      */
-    fun pin(key: ShortcutKey): Boolean {
+    fun pin(key: ShortcutKey): Boolean = synchronized(pinLock) {
         val owner = PackageUser(key.packageName, key.user)
         val pinnedNow = runCatching {
             val query = LauncherApps.ShortcutQuery()
@@ -149,8 +156,8 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
             launcherApps.getShortcuts(query, key.user).orEmpty().filter { it.isPinned }.mapTo(HashSet()) { it.id }
         }.getOrNull()
         val ids = idsToPin(pinnedNow, idsOf(owner), key.id)
-        return runCatching {
-            if (!launcherApps.hasShortcutHostPermission()) return false
+        runCatching {
+            check(launcherApps.hasShortcutHostPermission()) { "not the default home app" }
             launcherApps.pinShortcuts(key.packageName, ids.toList(), key.user)
         }.onFailure {
             Log.i(TAG, "can't pin shortcut ${key.id} of ${key.packageName}: ${it.message}")
