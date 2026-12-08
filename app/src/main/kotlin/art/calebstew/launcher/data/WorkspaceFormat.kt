@@ -1,5 +1,6 @@
 package art.calebstew.launcher.data
 
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -27,6 +28,12 @@ data class StoredLayout(val workspace: Workspace<StoredItem> = Workspace(), val 
  *    builds keep a line of a kind they don't know, with its footprint, as an opaque entry,
  *    and every line they could read means the same to them as before (spans are only
  *    written for items bigger than one cell).
+ *    Folders (`"kind":"folder"`, with `id`, `name` and an `items` array of app and shortcut
+ *    items in order) were added the same way. Every v3 build keeps a folder line as an
+ *    opaque entry: it has no `user`, which their item decoder requires, and its kind is
+ *    unknown to them. Items in a folder this build can't read are kept as they are (see
+ *    [StoredItem.Folder]); a folder in a folder, a widget in a folder, or a folder with a
+ *    span is not something this build writes, so it reads such an item as unreadable.
  *
  * In versions 1 and 2 the key is `<flattened component>#<user serial>`.
  *
@@ -47,6 +54,7 @@ object WorkspaceFormat {
     private const val KIND_APP = "app"
     private const val KIND_SHORTCUT = "shortcut"
     private const val KIND_WIDGET = "widget"
+    private const val KIND_FOLDER = "folder"
 
     /** Encode [ws] in the current format, then the [unplaced] lines exactly as they were. */
     fun encode(ws: Workspace<StoredItem>, unplaced: List<String> = emptyList()): String =
@@ -150,6 +158,7 @@ object WorkspaceFormat {
             // build would write, so keep the line as it is.
             ?.takeIf { obj.validSpan("spanX") && obj.validSpan("spanY") }
             ?.takeUnless { it is StoredItem.Widget && pos.container == Container.Dock }
+            ?.takeUnless { it is StoredItem.Folder && span != Span.ONE }
             ?: StoredItem.Opaque(line, spanX = span.x, spanY = span.y)
         return PlacedItem(item, pos, span)
     }
@@ -183,10 +192,24 @@ object WorkspaceFormat {
             .put("id", item.appWidgetId)
             .put("provider", item.provider)
             .put("user", item.userSerial)
+        is StoredItem.Folder -> JSONObject()
+            .put("kind", KIND_FOLDER)
+            .put("id", item.id)
+            .put("name", item.name)
+            .put("items", JSONArray().apply { item.children.forEach { child -> encodeChild(child)?.let(::put) } })
         is StoredItem.Opaque -> error("Opaque items are encoded as their whole line")
     }
 
+    /** An item in a folder: an unreadable one goes back exactly as it was read. */
+    private fun encodeChild(child: StoredItem): Any? = when (child) {
+        is StoredItem.Opaque -> runCatching { JSONObject(child.line).opt("item") }.getOrNull()
+        is StoredItem.App, is StoredItem.Shortcut -> encodeItem(child)
+        // Never put in a folder; if one is, it can't be written there.
+        is StoredItem.Widget, is StoredItem.Folder -> null
+    }
+
     private fun decodeItem(obj: JSONObject): StoredItem? {
+        if (obj.string("kind") == KIND_FOLDER) return decodeFolder(obj)
         val user = obj.long("user") ?: return null
         return when (obj.string("kind")) {
             KIND_APP -> {
@@ -206,6 +229,26 @@ object WorkspaceFormat {
             }
             else -> null
         }
+    }
+
+    /**
+     * A folder: its id, its name (empty if absent) and its items. An item it can't read
+     * (malformed, of an unknown kind, or not an app or shortcut) is kept as it is.
+     */
+    private fun decodeFolder(obj: JSONObject): StoredItem.Folder? {
+        val id = obj.long("id") ?: return null
+        val name = when (val n = obj.opt("name")) {
+            null -> ""
+            is String -> n
+            else -> return null
+        }
+        val array = obj.opt("items") as? JSONArray ?: return null
+        val children = (0 until array.length()).map { i ->
+            val raw = array.opt(i)
+            (raw as? JSONObject)?.let(::decodeItem)?.takeIf { it is StoredItem.App || it is StoredItem.Shortcut }
+                ?: StoredItem.Opaque(JSONObject().put("item", raw).toString())
+        }
+        return StoredItem.Folder(id, name, children)
     }
 
     // Strict accessors: org.json's getters coerce between strings and numbers (differently

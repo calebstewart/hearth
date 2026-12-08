@@ -15,6 +15,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.GridSize
+import art.calebstew.launcher.data.ItemOrigin
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.Span
 import art.calebstew.launcher.data.WorkspaceItem
@@ -25,19 +26,41 @@ sealed interface DragSource {
     /** An item already on the home grid or pinned in the dock; dropping elsewhere moves it. */
     data class Placed(val pos: ItemPos) : DragSource
 
+    /** Item [index] of folder [folderId], placed at [folderPos]. */
+    data class InFolder(val folderPos: ItemPos, val folderId: Long, val index: Int) : DragSource
+
     /** A new placement: from the drawer, the suggestion row, or a suggested dock icon. */
     data object New : DragSource
 }
 
+/** The workspace's view of where a dragged item came from. */
+val DragSource.origin: ItemOrigin
+    get() = when (this) {
+        is DragSource.Placed -> ItemOrigin.Placed(pos)
+        is DragSource.InFolder -> ItemOrigin.InFolder(folderPos, index)
+        DragSource.New -> ItemOrigin.New
+    }
+
 sealed interface DropTarget {
     data class Cell(val pos: ItemPos) : DropTarget
+
+    /**
+     * Into a folder at [pos]: the folder there, or a new one made with the icon there. Only
+     * after the icon has been held over it ([DragController.folderArmed]).
+     */
+    data class IntoFolder(val pos: ItemPos) : DropTarget
+
+    /** Position [index] in the open folder's panel (reordering). */
+    data class FolderSlot(val index: Int) : DropTarget
+
     data object Remove : DropTarget
 }
 
 /**
- * A drag in progress. Icons are drawn at icon size centred on the finger. A widget is drawn
- * at its own size from its snapshot [icon], held at [grab] (the finger's offset from the
- * snapshot's top-left corner, in px), and drops by the top-left cell of its [span].
+ * A drag in progress. Icons are drawn at icon size centred on the finger: [icon], or
+ * [content] when there's no bitmap for it (a folder's preview). A widget is drawn at its own
+ * size from its snapshot [icon], held at [grab] (the finger's offset from the snapshot's
+ * top-left corner, in px), and drops by the top-left cell of its [span].
  */
 class DragSession(
     val item: WorkspaceItem,
@@ -45,6 +68,7 @@ class DragSession(
     val icon: ImageBitmap?,
     val span: Span = Span.ONE,
     val grab: Offset = Offset.Zero,
+    val content: (@Composable () -> Unit)? = null,
 ) {
     /** Finger position in root coordinates. */
     var pointer by mutableStateOf(Offset.Unspecified)
@@ -52,6 +76,15 @@ class DragSession(
     /** Widgets are drawn as a snapshot at full size rather than as an icon. */
     val isWidget: Boolean get() = item is WorkspaceItem.Widget
 }
+
+/**
+ * The open folder's panel as a drop zone: its grid's bounds ([coords]), and which position
+ * a point (root coordinates) in it falls on ([slotAt]).
+ */
+class FolderDropZone(val folderId: Long, val coords: () -> LayoutCoordinates?, val slotAt: (Offset) -> Int?)
+
+/** The home or dock cell under the dragged icon, and whether the finger is over its middle (where its icon is). */
+data class Hover(val pos: ItemPos, val overIcon: Boolean)
 
 /**
  * Shared drag-and-drop state for the home grid, dock and drawer.
@@ -78,6 +111,9 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
     var dockArea: LayoutCoordinates? = null
     var removeArea: LayoutCoordinates? = null
 
+    /** The open folder's panel, while it shows; drops on it reorder the folder. */
+    var folderZone by mutableStateOf<FolderDropZone?>(null)
+
     /** The home page currently shown; drops on the home grid land on it. */
     var homePage: () -> Int = { 0 }
 
@@ -87,15 +123,29 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
     /** Gap between a widget's cells and the widget itself, on each side. */
     var widgetInsetPx = 0f
 
+    /** How far from a cell's icon centre the finger may be to count as over the icon. */
+    var iconRadiusPx = 0f
+
+    /** Vertical offset of an icon's centre from its cell's centre (the label sits below it). */
+    var iconOffsetYPx = 0f
+
+    /**
+     * The cell whose icon the dragged item has been held over long enough to go into a folder
+     * there (set by the home screen, which knows what's in the cell); a drop on it then goes
+     * [DropTarget.IntoFolder]. Cleared when the finger leaves that cell.
+     */
+    var folderArmed by mutableStateOf<ItemPos?>(null)
+
     /** Current drop target, recomputed as the finger moves. */
     val target: DropTarget? get() = session?.let(::targetOf)
 
     /**
      * -1 or 1 while the dragged icon is held near the left or right edge of the home grid
-     * (asking to turn the page that way), otherwise 0.
+     * (asking to turn the page that way), otherwise 0. Never while over an open folder.
      */
     val edge: Int
         get() {
+            if (folderZone != null) return 0
             val p = session?.pointer?.takeIf { it.isSpecified } ?: return 0
             val home = homeArea.bounds
             if (home.isEmpty || p.y !in home.top..home.bottom) return 0
@@ -104,6 +154,29 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
                 p.x > home.right - edgeWidthPx -> 1
                 else -> 0
             }
+        }
+
+    /**
+     * The home or dock cell under a dragged icon (not a widget), outside an open folder, or
+     * null. Only changes when the finger crosses into another cell or onto or off its icon.
+     */
+    val hover: Hover?
+        get() {
+            val s = session?.takeIf { !it.isWidget } ?: return null
+            val p = s.pointer.takeIf { it.isSpecified } ?: return null
+            if (folderZone?.coords?.invoke().bounds.contains(p)) return null
+            val (bounds, container, cols, rows) = when {
+                p in homeArea.bounds -> Quad(homeArea.bounds, Container.Home, grid.homeColumns, grid.homeRows)
+                p in dockArea.bounds -> Quad(dockArea.bounds, Container.Dock, grid.dockSlots, 1)
+                else -> return null
+            }
+            val pos = cellAt(bounds, p, container, cols, rows)
+            val cellW = bounds.width / cols
+            val cellH = bounds.height / rows
+            // Dock icons have no label: centred in their slot.
+            val dy = if (container == Container.Home) iconOffsetYPx else 0f
+            val centre = Offset(bounds.left + (pos.x + 0.5f) * cellW, bounds.top + (pos.y + 0.5f) * cellH + dy)
+            return Hover(pos, (p - centre).getDistance() <= iconRadiusPx)
         }
 
     /**
@@ -118,8 +191,17 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
      */
     var scrollableWidgetTouched = false
 
-    fun start(item: WorkspaceItem, source: DragSource, icon: ImageBitmap?, pointer: Offset, span: Span = Span.ONE, grab: Offset = Offset.Zero) {
-        session = DragSession(item, source, icon, span, grab).also { it.pointer = pointer }
+    fun start(
+        item: WorkspaceItem,
+        source: DragSource,
+        icon: ImageBitmap?,
+        pointer: Offset,
+        span: Span = Span.ONE,
+        grab: Offset = Offset.Zero,
+        content: (@Composable () -> Unit)? = null,
+    ) {
+        folderArmed = null
+        session = DragSession(item, source, icon, span, grab, content).also { it.pointer = pointer }
     }
 
     fun move(pointer: Offset) {
@@ -128,31 +210,42 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
 
     fun end() {
         val s = session ?: return
+        val target = targetOf(s)
         session = null
-        onDrop(s, targetOf(s))
+        folderArmed = null
+        onDrop(s, target)
     }
 
     fun cancel() {
         session = null
+        folderArmed = null
         iconHeld = false
     }
 
     /** Whether [pos] is the dragged item's original position (shown empty while dragging). */
     fun isDragSource(pos: ItemPos): Boolean = (session?.source as? DragSource.Placed)?.pos == pos
 
+    /** Whether item [index] of folder [folderId] is being dragged (shown empty while dragging). */
+    fun isDragSource(folderId: Long, index: Int): Boolean =
+        (session?.source as? DragSource.InFolder)?.let { it.folderId == folderId && it.index == index } == true
+
     private fun targetOf(s: DragSession): DropTarget? {
         val p = s.pointer
         if (!p.isSpecified) return null
+        val zone = folderZone
         return when {
-            s.source is DragSource.Placed && p in removeArea.bounds -> DropTarget.Remove
+            s.source !is DragSource.New && p in removeArea.bounds -> DropTarget.Remove
+            zone != null && p in zone.coords().bounds -> zone.slotAt(p)?.let(DropTarget::FolderSlot)
             p in homeArea.bounds && s.isWidget ->
                 widgetCellIn(homeArea.bounds, p - s.grab - Offset(widgetInsetPx, widgetInsetPx), s.span)
-            p in homeArea.bounds -> cellIn(homeArea.bounds, p, Container.Home, grid.homeColumns, grid.homeRows)
+            p in homeArea.bounds -> cellTarget(cellAt(homeArea.bounds, p, Container.Home, grid.homeColumns, grid.homeRows))
             // Widgets only go on home pages.
-            p in dockArea.bounds && !s.isWidget -> cellIn(dockArea.bounds, p, Container.Dock, grid.dockSlots, 1)
+            p in dockArea.bounds && !s.isWidget -> cellTarget(cellAt(dockArea.bounds, p, Container.Dock, grid.dockSlots, 1))
             else -> null
         }
     }
+
+    private fun cellTarget(pos: ItemPos): DropTarget = if (pos == folderArmed) DropTarget.IntoFolder(pos) else DropTarget.Cell(pos)
 
     /**
      * The top-left cell for a widget whose top-left corner is at [corner]: the nearest cell
@@ -166,12 +259,14 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
         return DropTarget.Cell(ItemPos(Container.Home, x, y, homePage()))
     }
 
-    private fun cellIn(bounds: Rect, p: Offset, container: Container, cols: Int, rows: Int): DropTarget {
+    private fun cellAt(bounds: Rect, p: Offset, container: Container, cols: Int, rows: Int): ItemPos {
         val x = ((p.x - bounds.left) / (bounds.width / cols)).toInt().coerceIn(0, cols - 1)
         val y = ((p.y - bounds.top) / (bounds.height / rows)).toInt().coerceIn(0, rows - 1)
         val page = if (container == Container.Home) homePage() else 0
-        return DropTarget.Cell(ItemPos(container, x, y, page))
+        return ItemPos(container, x, y, page)
     }
+
+    private data class Quad(val bounds: Rect, val container: Container, val cols: Int, val rows: Int)
 
     private val LayoutCoordinates?.bounds: Rect
         get() = this?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero

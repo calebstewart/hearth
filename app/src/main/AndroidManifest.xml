@@ -13,6 +13,9 @@
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- At a Glance: the next calendar event. Optional, granted from Home settings. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Drawer search: matching contacts. Optional, requested only when "Contacts" is turned
+         on in Home settings; without it nothing reads contacts. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- At a Glance: weather from Open-Meteo, only once a location is set in Home settings.
          Drawer search: Google's query suggestions, only once turned on in Home settings. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -39,9 +42,17 @@
         <intent>
             <action android:name="android.intent.action.WEB_SEARCH" />
         </intent>
+        <!-- The search pill's mic (voice search) and Lens buttons, shown only if these resolve
+             (SystemActions.searchEntryPoints). Lens is the Google app's google://lens link, or
+             the standalone Lens app. -->
+        <intent>
+            <action android:name="android.speech.action.WEB_SEARCH" />
+        </intent>
+        <package android:name="com.google.ar.lens" />
     </queries>
 
     <application
+        android:name=".HearthApplication"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"

@@ -9,6 +9,8 @@ import android.os.UserHandle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import art.calebstew.launcher.data.glance.TimerDetection
+import art.calebstew.launcher.data.glance.TimerNotification
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,6 +39,14 @@ data class NotificationPreview(
 
 typealias NotificationDot = Dot<NotificationPreview>
 
+/** A clock app's running timer, for At a Glance (see [TimerDetection]). */
+data class RunningTimer(
+    val key: String,
+    val endsAtMillis: Long,
+    val packageName: String,
+    val contentIntent: PendingIntent?,
+)
+
 /**
  * Watches posted notifications (once the user grants notification access) and publishes
  * [dots]. The system binds this service in the launcher's process, so the home screen reads
@@ -44,11 +54,16 @@ typealias NotificationDot = Dot<NotificationPreview>
  *
  * Each change re-reads the active notifications and ranking on a background thread. There
  * are rarely more than a few dozen, and re-reading avoids keeping incremental state in sync.
+ *
+ * It also publishes clock apps' running [timers] for At a Glance, re-read only when a
+ * notification that could be a timer changes. (Its component is what grants At a Glance
+ * access to media sessions too, see GlanceSystem.nowPlaying.)
  */
 class NotificationDotsService : NotificationListenerService() {
     private var scope: CoroutineScope? = null
     // replay = 1: a refresh requested before the collector subscribes isn't lost.
     private val refresh = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val timerRefresh = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val cancelFn: (String) -> Unit = { cancelNotification(it) }
 
     // Guards publishing against stop(), so a read that was in flight when the listener
@@ -60,6 +75,10 @@ class NotificationDotsService : NotificationListenerService() {
     @Volatile
     private var dottedKeys: Set<String> = emptySet()
 
+    // Keys of the timers found in the last read, so that their removal is noticed.
+    @Volatile
+    private var timerKeys: Set<String> = emptySet()
+
     override fun onListenerConnected() {
         canceller = cancelFn
         scope?.cancel()
@@ -70,8 +89,15 @@ class NotificationDotsService : NotificationListenerService() {
                     synchronized(lock) { if (isActive) _dots.value = dots }
                 }
             }
+            launch {
+                timerRefresh.collect {
+                    val timers = readTimers()
+                    synchronized(lock) { if (isActive) _timers.value = timers }
+                }
+            }
         }
         refresh.tryEmit(Unit)
+        timerRefresh.tryEmit(Unit)
     }
 
     override fun onListenerDisconnected() {
@@ -85,11 +111,17 @@ class NotificationDotsService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
         if (mayChangeDots(sbn)) refresh.tryEmit(Unit)
+        if (mayChangeTimers(sbn)) timerRefresh.tryEmit(Unit)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
         if (mayChangeDots(sbn)) refresh.tryEmit(Unit)
+        if (mayChangeTimers(sbn)) timerRefresh.tryEmit(Unit)
     }
+
+    // Only clock apps' and alarm-category notifications can be timers; skip the rest.
+    private fun mayChangeTimers(sbn: StatusBarNotification?): Boolean =
+        sbn == null || sbn.key in timerKeys || TimerDetection.mayBeTimer(sbn.packageName, sbn.notification.category)
 
     private fun mayChangeDots(sbn: StatusBarNotification?): Boolean {
         if (sbn == null) return true
@@ -109,7 +141,9 @@ class NotificationDotsService : NotificationListenerService() {
             scope?.cancel()
             scope = null
             dottedKeys = emptySet()
+            timerKeys = emptySet()
             _dots.value = emptyMap()
+            _timers.value = emptyList()
         }
     }
 
@@ -148,7 +182,42 @@ class NotificationDotsService : NotificationListenerService() {
         return collectDots(posted)
     }
 
+    /** Running timers in the posted notifications. At a Glance checks their end again when shown. */
+    private fun readTimers(): List<RunningTimer> {
+        val active = runCatching { activeNotifications.orEmpty() }.getOrElse {
+            Log.w(TAG, "can't read notifications", it)
+            return emptyList()
+        }
+        val now = System.currentTimeMillis()
+        // Per notification, so one app's odd notification can't throw out of the collector
+        // (an uncaught exception there crashes the process). getBoolean already returns false
+        // for a missing or mistyped extra.
+        val timers = active.mapNotNull { sbn ->
+            runCatching {
+                val n = sbn.notification
+                val extras: android.os.Bundle? = n.extras
+                val facts = TimerNotification(
+                    packageName = sbn.packageName,
+                    category = n.category,
+                    ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
+                    groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+                    showsChronometer = extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) == true,
+                    chronometerCountsDown = extras?.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN) == true,
+                    whenMillis = n.`when`,
+                )
+                TimerDetection.endsAt(facts, now)?.let { RunningTimer(sbn.key, it, sbn.packageName, n.contentIntent) }
+            }.onFailure { Log.w(TAG, "can't read ${sbn.key}", it) }.getOrNull()
+        }
+        timerKeys = timers.mapTo(HashSet()) { it.key }
+        return timers
+    }
+
     companion object {
+        private val _timers = MutableStateFlow<List<RunningTimer>>(emptyList())
+
+        /** Running timers for At a Glance; empty while notification access isn't granted. */
+        val timers: StateFlow<List<RunningTimer>> = _timers.asStateFlow()
+
         private val _dots = MutableStateFlow<Map<PackageUser, NotificationDot>>(emptyMap())
 
         /** Dots per app; empty while notification access isn't granted. */

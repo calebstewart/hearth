@@ -57,6 +57,7 @@ fun UnavailableIcon(
     showLabel: Boolean = true,
     iconSize: Dp = IconSize,
     menuActions: List<IconMenuAction> = emptyList(),
+    onWallpaper: Boolean = true,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -109,7 +110,7 @@ fun UnavailableIcon(
                 }
             }
         }
-        if (showLabel) IconLabel(label, onWallpaper = true)
+        if (showLabel) IconLabel(label, onWallpaper)
     }
 
     if (askUnpause) {
@@ -144,7 +145,7 @@ private fun explanation(tile: Tile.Unavailable): Int = when (tile.reason) {
 
 /** The last known icon (only set on [tile] when it may be shown), or null. */
 @Composable
-private fun lastKnownIcon(tile: Tile.Unavailable, vm: LauncherViewModel, size: Dp): ImageBitmap? {
+internal fun lastKnownIcon(tile: Tile.Unavailable, vm: LauncherViewModel, size: Dp): ImageBitmap? {
     val px = with(LocalDensity.current) { size.roundToPx() }
     val style = LocalIconStyle.current
     val app = tile.app
@@ -174,7 +175,7 @@ private fun lastKnownIcon(tile: Tile.Unavailable, vm: LauncherViewModel, size: D
 
 /** A grey disc with a glyph: a pause sign for paused work apps, otherwise a "not available" sign. */
 @Composable
-private fun GenericIcon(reason: UnavailableReason, description: String, size: Dp) {
+internal fun GenericIcon(reason: UnavailableReason, description: String, size: Dp) {
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier

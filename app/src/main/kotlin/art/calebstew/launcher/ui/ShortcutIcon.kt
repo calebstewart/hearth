@@ -35,7 +35,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import art.calebstew.launcher.LauncherViewModel
-import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.PinnedShortcut
 import art.calebstew.launcher.data.WorkspaceItem
 
@@ -44,7 +43,7 @@ internal val Greyscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSatu
 internal const val DISABLED_ALPHA = 0.6f
 
 /**
- * A pinned shortcut placed at [pos] on the home grid or in the dock.
+ * A pinned shortcut placed on the home grid, in the dock or in a folder ([dragSource]).
  *
  *  - Tap launches it. A disabled one shows the app's reason instead.
  *  - Long-press shows [menuActions] (Remove). There's no App info or Uninstall: the
@@ -56,13 +55,15 @@ internal const val DISABLED_ALPHA = 0.6f
 @Composable
 fun ShortcutIcon(
     shortcut: PinnedShortcut,
-    pos: ItemPos,
+    dragSource: DragSource,
     vm: LauncherViewModel,
     modifier: Modifier = Modifier,
     showLabel: Boolean = true,
     iconSize: Dp = IconSize,
     menuActions: List<IconMenuAction> = emptyList(),
     hidden: Boolean = false,
+    onWallpaper: Boolean = true,
+    onLaunched: () -> Unit = {},
 ) {
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
@@ -73,7 +74,7 @@ fun ShortcutIcon(
     var menuOpen by remember { mutableStateOf(false) }
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val current by rememberUpdatedState(shortcut)
-    val currentPos by rememberUpdatedState(pos)
+    val currentSource by rememberUpdatedState(dragSource)
 
     val bitmap by produceState<ImageBitmap?>(vm.icons.peekPinned(shortcut.info, iconPx, style), shortcut.info, iconPx, style) {
         value = vm.icons.pinned(shortcut.info, iconPx, style)
@@ -87,7 +88,10 @@ fun ShortcutIcon(
                 key = shortcut.key,
                 draggable = true,
                 onTap = {
-                    vm.launch(current, view, bounds)?.let { failure ->
+                    val failure = vm.launch(current, view, bounds)
+                    if (failure == null) {
+                        onLaunched()
+                    } else {
                         val message = failure.appMessage ?: view.context.getString(R.string.shortcut_unavailable)
                         Toast.makeText(view.context, message, Toast.LENGTH_SHORT).show()
                     }
@@ -102,7 +106,7 @@ fun ShortcutIcon(
                     val root = coords[0]?.takeIf { it.isAttached }?.localToRoot(local) ?: return@iconGestures
                     drag.start(
                         WorkspaceItem.Shortcut(current.key),
-                        DragSource.Placed(currentPos),
+                        currentSource,
                         vm.icons.peekPinned(current.info, iconPx, style),
                         root,
                     )
@@ -144,6 +148,6 @@ fun ShortcutIcon(
                 }
             }
         }
-        if (showLabel) IconLabel(shortcut.label, onWallpaper = true)
+        if (showLabel) IconLabel(shortcut.label, onWallpaper)
     }
 }

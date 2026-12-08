@@ -7,11 +7,24 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 
 - Home screen: At a Glance, a 5×5 app grid, a five-slot dock, and a search pill.
 - **At a Glance** (see below): the date (tap for your calendar), your next calendar event in
-  the next few hours (tap to open it), and the current weather.
+  the next few hours (tap to open it), the current weather, a running timer, the next alarm,
+  Do Not Disturb, and what's playing.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
   place it on the home grid or dock. Dropping on an occupied cell swaps; dragging an
   already-placed app to the top of the screen removes it. An app dragged from the drawer
   into the dock when it is already there is not pinned a second time.
+- **Folders** on home and in the dock (one slot there), as on Pixel. Hold an app or
+  shortcut over another for a moment (the target grows a folder shape behind it), then let
+  go: the two become a folder. Dropping one on a folder adds it. The folder icon shows its
+  first four items on a tinted shape that matches the icon-shape setting, and one dot
+  summing its apps' notifications. Tap it to open the folder over a dimmed home. There you
+  can edit its name (unnamed folders show "Folder"), tap an item to launch it, long-press
+  for its menu, and drag to reorder. Dragging an item out of the panel closes it, so you
+  can drop the item on home, the dock, another folder or *Remove*. A folder left with one
+  item turns back into that item. Folders are one level deep, and the dock's no-duplicates
+  rule counts what's in dock folders. With a screen reader, a folder announces its name,
+  item count and notifications, and has an *Open folder* action. Older versions of Hearth
+  keep a folder as an unreadable placeholder rather than losing it.
 - Multiple home pages: swipe sideways between them (page dots show while swiping or
   dragging). Hold a dragged icon at the left or right edge to turn the page; at the last
   page's edge that makes a new page. Empty pages disappear (except the first), and Home
@@ -21,8 +34,10 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   pill is the drawer's search box: swiping pulls it up and uncovers the drawer under it, and
   tapping it opens the drawer ready to type, as on Pixel. Swipe down on home pulls the
   notification shade.
-- **Unified search** (see below): the drawer's search shows matching apps, then a
-  *Search “…” on Google* row and, if turned on, Google's search suggestions.
+- **Unified search** (see below): "Search your phone and more" shows a calculator result,
+  matching apps and app shortcuts, matching contacts (if turned on), then a *Search “…” on
+  Google* row and, if turned on, Google's search suggestions. The pill has mic (voice
+  search) and Google Lens buttons.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
   *Don't suggest app*, *App info* and *Uninstall*.
@@ -64,8 +79,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
   home screen rotation, restoring hidden suggestions, Usage access, notification dots,
-  calendar access, weather location and units, web search suggestions, wallpaper and default
-  home app.
+  calendar access, weather location and units, web search suggestions, contacts in search,
+  wallpaper and default home app.
 - Home stays in portrait on phones, as Pixel does, unless *Allow home screen rotation* is on
   (Home settings). On large screens (smallest width 600 dp and up) it always follows
   auto-rotate, and the option is hidden. In landscape, At a Glance and the dock move to
@@ -115,28 +130,64 @@ and weather, below.)
 
 ## Search
 
-Typing in the drawer's search box (or the home search pill) shows:
+Typing in the drawer's search box (or the home search pill, "Search your phone and more")
+shows:
 
-1. **Apps** whose name matches, best matches first.
-2. **Search “…” on Google**: opens the Google app's own search for what you typed, not a browser
+1. **Calculator**: if what you typed is a sum, such as `12*(3+4)`, `2^10` or `15% * 80`, its
+   result. Tap it to copy the result. Only `+ - * / ^ %` (percent divides by 100), brackets
+   and decimals (`.` or your language's decimal comma) count, and there must be an operator,
+   so a year like `2024` or a phone number with spaces isn't treated as a sum.
+2. **Apps** whose name matches, best matches first.
+3. **App shortcuts** (from 2 letters): the static and dynamic shortcuts of personal and work
+   apps (the ones in their long-press menus) whose name starts with, or has a word starting
+   with, what you typed, such as Chrome's *New incognito tab*. Work shortcuts get the work
+   badge. Tap one to start it. Hearth keeps a cached list, refreshed when apps or their
+   shortcuts change, so typing never waits on the system. Shortcuts need Hearth to be the
+   default home app. A paused work profile's shortcuts aren't shown, and private space's
+   follow its apps: only while it is unlocked.
+4. **Contacts** (off by default; Home settings → *Search* → *Contacts*, which asks for
+   contacts access): up to 3 contacts matching what you typed (from 2 letters), with their
+   photo or initial. Names starting with it come first, then names with a word starting with
+   it, then other matches the contacts app finds (nicknames, numbers), starred contacts first.
+   Tap one to open it in your contacts app; if it has a phone number, its message and call
+   buttons open a new text or the dialer with the number filled in (Hearth never places a
+   call itself). Work contacts are included while work apps are on, unless your work
+   profile's admin blocks contact search from the personal side; they're labelled *Work*.
+   **Contacts are read on the device from the system contacts provider and never leave it**:
+   they aren't sent anywhere, stored or logged, and photos are only kept in memory while the
+   drawer is open. They're looked up once you pause typing for 150 ms, off the main thread,
+   and a newer query cancels the older one; Hearth doesn't watch contacts for changes.
+   Without contacts access nothing reads contacts, even with the setting on;
+   to stop, turn the setting off (or remove the permission in Hearth's App info). Contact
+   results don't hold back web suggestions: what you type is still sent to Google if those
+   are on.
+5. **Search “…” on Google**: opens the Google app's own search for what you typed, not a browser
    tab. Without the Google app it falls back to its other search entry points, then whatever
    app handles web searches, then a Google results page in the browser.
-3. **Web suggestions** (off by default; Home settings → *Search* → *Web suggestions*):
+6. **Web suggestions** (off by default; Home settings → *Search* → *Web suggestions*):
    Google's autocomplete suggestions for what you typed. Tap one to search for it in the
    Google app, or its arrow to put it in the search box. There's no public API for the
    Google app's own suggestions, so these come from Google's autocomplete service
    (`suggestqueries.google.com`), the one browsers use. **What you type is sent to Google**
    (with your language) once you pause typing for 200 ms; a newer query cancels the request.
    Nothing is sent for queries under 2 characters, when the query finds private space or
-   any of its apps, or while the setting is off. Suggestions aren't stored anywhere.
+   any of its apps or their shortcuts, or while the setting is off.
+   Suggestions aren't stored anywhere.
    While private space is locked, Hearth can't see its apps, so it can't hold back their
    names: **typing the name of a locked private app sends it to Google** like any other
    query. Unlock private space first, or leave suggestions off, if that matters to you.
 
 The keyboard's search key opens the app if it's a clear match, as on Pixel: the only app
 named exactly what you typed, or else the only one whose name starts with it, or else the
-only one with a word starting with it. Otherwise (several matches, or none) it searches
-Google. Typing to find a hidden private space never searches the web.
+only one with a word starting with it. The same app in the personal and work profiles counts
+as one match, and opens the personal copy (two different apps with the same name don't).
+Otherwise (several matches, or none) it searches Google. Typing to find a hidden private
+space never searches the web.
+
+The pill's **mic** starts voice search: the Google app's when it's installed, otherwise any
+app that offers voice web search. The **Lens** button opens Google Lens (in the Google app,
+or the standalone Lens app). Each button only appears if something on the phone handles it.
+While you type, they make way for a button that clears the search.
 
 ## At a Glance
 
@@ -154,9 +205,77 @@ Each line is optional and only appears once it is set up:
   cached and refreshed every 30 minutes while the home screen is visible; nothing is fetched in
   the background. Units follow your locale (or Android 14+ regional preferences) unless you
   pick °C or °F.
+- **Running timer**: needs notification access (Home settings → *Notification dots*). Shows
+  a timer icon and "4:32 left", counting down each second; tap it to open the clock app.
+  Best effort, since there's no API for other apps' timers: it reads the clock app's ongoing
+  notification, and counts it when it comes from a known clock app (Google Clock, AOSP
+  DeskClock, Samsung Clock, Fossify / Simple Clock) or has the *alarm* notification category,
+  *and* shows a chronometer counting down (`setUsesChronometer` + `setChronometerCountDown`,
+  whose `when` is the end time). Paused timers, timers that already went off, stopwatches and
+  timers drawn only in a custom notification layout don't show. With several, the one ending
+  first is shown.
+- **Next alarm**: a chip after the date (an alarm icon and "7:00 AM") when your next alarm
+  goes off within 12 hours, from the system's next-alarm setting (no permission). Tap it to
+  open that alarm in its clock app.
+- **Do Not Disturb**: a chip after the date while it's on (any mode but "all"). Tap it for the
+  Do Not Disturb settings. No permission needed.
+- **Now playing**: needs notification access, as above. A music note and "Title · Artist" for
+  the media session that's playing (paused ones don't show), the one your media keys would
+  control. Tap it to open the player.
+
+Only one item gets the big top line; the date line below keeps the weather, alarm and Do Not
+Disturb chips. When several apply, the first of these wins (the others come back once it's
+gone):
+
+1. an event happening now or within the hour;
+2. a running timer;
+3. a later event (up to 3 hours ahead);
+4. now playing.
+
+Everything refreshes only while home is visible, from the system's change broadcasts (alarm,
+Do Not Disturb), media session callbacks and the notification listener. The listener itself
+(already running for notification dots) re-reads timers in the background, but only when a
+clock app's or alarm-category notification changes. Without the permission or access an item needs, Hearth doesn't register for it at
+all.
 
 Weather and web suggestions are the only network access Hearth makes; both are off until
 you turn them on.
+
+## Safe mode
+
+If home crashes 3 times while starting, the next start opens **safe mode** instead: a plain
+screen that loads none of home (no layout, widgets, At a Glance or notification dots). From
+there you can:
+
+- open **Apps**: a plain list of every launchable app (work and private ones are marked);
+- **Try again**: start home normally once (another start-up crash comes straight back here);
+- **Reset home pages** (keeps the dock) or **Reset home layout** (pages and dock), after a
+  confirmation. The old layout is backed up first, and **Restore previous layout** puts it
+  back (restoring swaps the two, so it can be undone too);
+- **Choose another home app**;
+- **Share crash details**: the last start-up crash's stack trace, as text (release traces
+  need retracing, see below).
+
+A start-up crash is an uncaught exception on any thread within 60 s of home starting in the
+same process. Crashes in a process where home never started (the pin-shortcut sheet or the
+notification-dots service running on their own) don't count, since they don't leave the
+phone without a home screen. A normal start that runs for 30 s without crashing clears the
+count and leaves safe mode. The crash recorder (`safemode/CrashGuard.kt`, installed from
+`HearthApplication`) writes to its own small prefs file with `commit()` before passing the
+crash on to the system.
+
+To try it on a debug build, start home with a crash requested three times, then normally:
+
+```sh
+for i in 1 2 3; do
+  adb shell am start -S -W -n art.calebstew.launcher.debug/art.calebstew.launcher.MainActivity \
+    --ez art.calebstew.launcher.DEBUG_CRASH_ON_START true
+  sleep 2
+done
+adb shell am start -S -n art.calebstew.launcher.debug/art.calebstew.launcher.MainActivity
+```
+
+The extra is ignored by release builds.
 
 ## Development (NixOS)
 
@@ -257,4 +376,7 @@ to `main` and on pull requests.
   instead of looking for the nearest free area (as Pixel does); live resizing.
 - Pinned shortcuts: drag one from the confirmation sheet straight to a chosen cell, as Pixel
   does, and badge shortcut icons with their app's icon.
-- More At a Glance items: tomorrow morning's alarm, a running timer, Do Not Disturb.
+- Folders: open the panel next to its icon with an expand animation, page through large
+  folders instead of scrolling, suggest a name from the apps' categories, and give screen
+  readers a way to make folders and move items without dragging.
+- At a Glance: show a paused timer, and timers drawn only in a custom notification layout.

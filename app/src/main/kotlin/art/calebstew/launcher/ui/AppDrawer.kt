@@ -1,6 +1,24 @@
 package art.calebstew.launcher.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import art.calebstew.launcher.data.SearchShortcut
+import art.calebstew.launcher.search.Calculator
+import art.calebstew.launcher.search.ContactResult
+import art.calebstew.launcher.search.ContactSearch
+import art.calebstew.launcher.search.Contacts
+import art.calebstew.launcher.search.ShortcutSearch
+import art.calebstew.launcher.search.personalCopyOfSameApp
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -149,6 +167,12 @@ fun AppDrawer(
     val results = remember(apps, private, query) { search(searchable(apps, AppEntry::profile, private), query) }
     val privateSpaceName = stringResource(R.string.private_space_search_name)
     val privateTileInResults = searchFindsPrivateSpace(query, private, privateSpaceName)
+    // App shortcuts come from a cache kept current in the background; matching is in memory.
+    val allShortcuts by vm.searchShortcuts.collectAsStateWithLifecycle()
+    val shortcutResults = remember(allShortcuts, query) { ShortcutSearch.match(allShortcuts, query, { it.shortcut.searchLabels }) }
+    val locale = LocalConfiguration.current.locales[0]
+    val calculation = remember(query, locale) { Calculator.result(query, locale) }
+    val entryPoints by vm.searchEntryPoints.collectAsStateWithLifecycle()
     val pages = remember(apps, work, private) { drawerPages(apps, AppEntry::profile, work, private) }
     val tabs = remember(pages) { pages.map { it.tab } }
     SideEffect { content.tabs = tabs }
@@ -157,9 +181,11 @@ fun AppDrawer(
     // Nothing is sent while the query finds private space or its apps, so their names don't
     // go to Google.
     val webSuggestionsOn by vm.settings.webSuggestions.collectAsStateWithLifecycle()
-    val touchesPrivateSpace = privateTileInResults || results.any { it.profile == ProfileKind.Private }
+    val touchesPrivateSpace = privateTileInResults ||
+        results.any { it.profile == ProfileKind.Private } ||
+        shortcutResults.any { it.app.profile == ProfileKind.Private }
     val maySuggest = webSuggestionsOn && drawer.isOpen && !touchesPrivateSpace
-    val language = LocalConfiguration.current.locales[0].toLanguageTag()
+    val language = locale.toLanguageTag()
     val suggestClient = remember { WebSuggestClient() }
     val webSuggestions by produceState(emptyList<String>(), query, maySuggest, language) {
         if (!maySuggest || !WebSearch.maySuggest(query)) {
@@ -170,8 +196,29 @@ fun AppDrawer(
         value = suggestClient.suggestions(query, language)
     }
     val context = LocalContext.current
+
+    // Contacts (opt-in, needs READ_CONTACTS; Contacts checks it before every query): read
+    // once typing pauses, off the main thread; a newer query cancels the older one. Work
+    // contacts only while the work profile is running. Contacts aren't private-space data,
+    // so they don't change whether web suggestions may be fetched.
+    val contactsOn by vm.settings.contactsSearch.collectAsStateWithLifecycle()
+    val contacts = remember(context) { Contacts(context) }
+    val includeWorkContacts = work == WorkProfileState.Active
+    val contactResults by produceState(emptyList<ContactResult>(), query, contactsOn, drawer.isOpen, includeWorkContacts) {
+        if (!contactsOn || !drawer.isOpen || !ContactSearch.maySearch(query)) {
+            value = emptyList()
+            return@produceState
+        }
+        delay(CONTACTS_DEBOUNCE_MS)
+        value = contacts.search(query, includeWorkContacts)
+    }
+    LaunchedEffect(drawer.isOpen) { if (!drawer.isOpen) contacts.clearPhotos() }
+
     fun webSearch(text: String) {
         if (!vm.actions.webSearch(text)) Toast.makeText(context, R.string.web_search_failed, Toast.LENGTH_SHORT).show()
+    }
+    fun startEntryPoint(intent: android.content.Intent, failure: Int) {
+        if (!vm.actions.startSearchEntryPoint(intent)) Toast.makeText(context, failure, Toast.LENGTH_SHORT).show()
     }
 
     // Always start on the first tab, at the top. Done both when closing and when starting
@@ -249,10 +296,17 @@ fun AppDrawer(
             showing = showing,
             state = queryState,
             focusRequester = focusRequester,
+            onVoice = entryPoints.voice?.let { intent -> { startEntryPoint(intent, R.string.voice_search_failed) } },
+            onLens = entryPoints.lens?.let { intent -> { startEntryPoint(intent, R.string.google_lens_failed) } },
             // The search key opens the app if it's a clear match, otherwise searches Google
-            // (see submitAction). Typing to find a hidden private space never searches the web.
+            // (see submitAction). The same app in personal and work (only that) counts as
+            // clear: the personal copy opens. Typing to find a hidden private space never
+            // searches the web.
             onSubmit = {
-                when (val action = submitAction(results, query, AppEntry::label)) {
+                val action = submitAction(results, query, AppEntry::label) { tied ->
+                    personalCopyOfSameApp(tied, { it.key.component }, AppEntry::isMainProfile)
+                }
+                when (action) {
                     is SubmitAction.LaunchApp -> vm.launch(action.app, view, null)
                     SubmitAction.SearchWeb -> if (!(privateTileInResults && results.isEmpty())) webSearch(query)
                     SubmitAction.None -> Unit
@@ -269,6 +323,12 @@ fun AppDrawer(
         ) {
             when {
                 content.searching -> DrawerGrid(content.searchGrid, columns) {
+                    // As on Pixel, a calculation leads the results.
+                    calculation?.let { value ->
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "calculator") {
+                            CalculatorRow(query.trim(), value, onCopy = { copyResult(context, value) })
+                        }
+                    }
                     items(results, key = { "a:" + it.key }) { app ->
                         AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = drawerDragSource(app))
                     }
@@ -277,10 +337,14 @@ fun AppDrawer(
                             PrivateSpaceHeader(vm, locked = true)
                         }
                     }
+                    val appsAbove = results.isNotEmpty() || privateTileInResults
+                    shortcutRows(vm, shortcutResults, divider = appsAbove)
+                    // As on Pixel: apps, then shortcuts, then people, then the web.
+                    contactRows(contacts, contactResults, divider = appsAbove || shortcutResults.isNotEmpty())
                     // No "No apps match" line: as on Pixel, the Google row is then the first result.
                     webResults(
                         query = query.trim(),
-                        divider = results.isNotEmpty() || privateTileInResults,
+                        divider = appsAbove || shortcutResults.isNotEmpty() || contactResults.isNotEmpty() || calculation != null,
                         suggestions = webSuggestions,
                         onSearch = ::webSearch,
                         onFill = { queryState.setTextAndPlaceCursorAtEnd(it) },
@@ -311,9 +375,13 @@ fun AppDrawer(
  * Its side inset and colour blend from the pill's (progress 0) to the open drawer's (1),
  * in the layout and draw phases so a drag doesn't recompose it.
  *
- * Parked, a tap target covers it: tapping opens the drawer (which then focuses the field),
- * rather than focusing a field that's still sitting on home. It's also what accessibility
- * sees then, as a "Search apps" button.
+ * Parked, a tap target covers the field: tapping opens the drawer (which then focuses the
+ * field), rather than focusing a field that's still sitting on home. It's also what
+ * accessibility sees then, as a "Search your phone and more" button.
+ *
+ * At the end, as on Pixel: the mic ([onVoice]) and Lens ([onLens]) buttons, each only if
+ * something handles it (null hides it), and they work parked too. While text is typed they
+ * give way to a clear button.
  */
 @Composable
 private fun SearchHeader(
@@ -321,12 +389,16 @@ private fun SearchHeader(
     showing: Boolean,
     state: TextFieldState,
     focusRequester: FocusRequester,
+    onVoice: (() -> Unit)?,
+    onLens: (() -> Unit)?,
     onSubmit: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val closedColor = colors.surfaceContainerHigh.copy(alpha = 0.92f)
     val openColor = colors.surfaceContainerHighest
-    val searchLabel = stringResource(R.string.search_apps)
+    val searchLabel = stringResource(R.string.search_hint)
+    val typing = showing && state.text.isNotEmpty()
+    val trailing = typing || onVoice != null || onLens != null
     Box(
         Modifier
             .padding(vertical = SearchPill.OpenPadding)
@@ -344,22 +416,146 @@ private fun SearchHeader(
                 )
             },
     ) {
-        SearchField(
-            state = state,
-            focusRequester = focusRequester,
-            onSubmit = onSubmit,
-            modifier = Modifier.hiddenFromAccessibility(!showing),
-        )
-        if (!showing) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .clip(CircleShape)
-                    .clickable(role = Role.Button, onClick = drawer::open)
-                    .semantics { contentDescription = searchLabel },
-            )
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                SearchField(
+                    state = state,
+                    focusRequester = focusRequester,
+                    onSubmit = onSubmit,
+                    endPadding = if (trailing) 4.dp else 18.dp,
+                    modifier = Modifier.hiddenFromAccessibility(!showing),
+                )
+                if (!showing) {
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .clip(if (trailing) RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50) else CircleShape)
+                            .clickable(role = Role.Button, onClick = drawer::open)
+                            .semantics { contentDescription = searchLabel },
+                    )
+                }
+            }
+            if (trailing) {
+                Row(Modifier.padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (typing) {
+                        HeaderButton(R.drawable.ic_close, R.string.clear_search) { state.clearText() }
+                    } else {
+                        onVoice?.let { HeaderButton(R.drawable.ic_mic, R.string.voice_search, it) }
+                        onLens?.let { HeaderButton(R.drawable.ic_lens, R.string.google_lens, it) }
+                    }
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun HeaderButton(icon: Int, label: Int, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        Icon(
+            painterResource(icon),
+            contentDescription = stringResource(label),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+/**
+ * App shortcuts matching the query, under the app results: the shortcut's icon (with the
+ * work badge for work apps), its label and its app's name. Tap starts it.
+ */
+private fun LazyGridScope.shortcutRows(vm: LauncherViewModel, shortcuts: List<SearchShortcut>, divider: Boolean) {
+    if (shortcuts.isEmpty()) return
+    if (divider) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "shortcut-divider") {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        }
+    }
+    items(shortcuts, key = { "sc:" + it.shortcut.key }, span = { GridItemSpan(maxLineSpan) }) { shortcut ->
+        ShortcutResultRow(vm, shortcut)
+    }
+}
+
+@Composable
+private fun ShortcutResultRow(vm: LauncherViewModel, item: SearchShortcut) {
+    val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val style = LocalIconStyle.current
+    val iconPx = with(LocalDensity.current) { ShortcutResultIcon.roundToPx() }
+    val info = item.shortcut.info
+    val bitmap by produceState(vm.icons.peekPinned(info, iconPx, style), info, iconPx, style) {
+        value = vm.icons.pinned(info, iconPx, style)
+    }
+    var bounds by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(role = Role.Button) {
+                if (!vm.launch(item, bounds)) Toast.makeText(context, R.string.shortcut_unavailable, Toast.LENGTH_SHORT).show()
+            }
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(ShortcutResultIcon)
+                .onGloballyPositioned { c ->
+                    val r = c.boundsInWindow()
+                    bounds = android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
+                },
+        ) {
+            bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.size(ShortcutResultIcon)) }
+        }
+        Spacer(Modifier.size(16.dp))
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(vertical = 8.dp),
+        ) {
+            Text(item.shortcut.label, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.app.label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private val ShortcutResultIcon = 36.dp
+
+/** The calculator's answer for [expression]. Tap copies [result]. */
+@Composable
+private fun CalculatorRow(expression: String, result: String, onCopy: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(onClickLabel = stringResource(R.string.copy_result), role = Role.Button, onClick = onCopy)
+            .heightIn(min = 64.dp)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_calculate), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(16.dp))
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(vertical = 8.dp),
+        ) {
+            Text(expression, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.calculator_result, result), style = MaterialTheme.typography.headlineSmall, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** Copy a calculator result. Android 13+ confirms copies itself; before that, a toast does. */
+private fun copyResult(context: Context, result: String) {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+    clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.calculator_clip_label), result))
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, R.string.result_copied, Toast.LENGTH_SHORT).show()
 }
 
 /** One tab's grid. The Personal tab leads with suggestions; an active Work tab has a pause button. */
@@ -669,12 +865,13 @@ private fun SearchField(
     state: TextFieldState,
     focusRequester: FocusRequester,
     onSubmit: () -> Unit,
+    endPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
     Row(
         modifier
             .fillMaxSize()
-            .padding(horizontal = 18.dp),
+            .padding(start = 18.dp, end = endPadding),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(R.drawable.ic_search), null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
@@ -689,7 +886,13 @@ private fun SearchField(
             modifier = Modifier.weight(1f).focusRequester(focusRequester),
             decorator = { inner ->
                 if (state.text.isEmpty()) {
-                    Text(stringResource(R.string.search_apps), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        stringResource(R.string.search_hint),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
                 inner()
             },
@@ -726,3 +929,6 @@ private fun UsageAccessHint(onClick: () -> Unit) {
 
 /** How long typing must pause before web suggestions are fetched. */
 private const val SUGGEST_DEBOUNCE_MS = 200L
+
+/** How long typing must pause before contacts are searched. */
+private const val CONTACTS_DEBOUNCE_MS = 150L

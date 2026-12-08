@@ -18,7 +18,6 @@ import art.calebstew.launcher.notifications.dotColor
  */
 @Composable
 fun NotificationDot(visible: Boolean, icon: ImageBitmap, modifier: Modifier = Modifier) {
-    val scale by animateFloatAsState(if (visible) 1f else 0f, label = "dot")
     // Only sampled once a dot is actually drawn, then kept for this bitmap.
     val color = remember(icon) {
         lazy {
@@ -26,13 +25,20 @@ fun NotificationDot(visible: Boolean, icon: ImageBitmap, modifier: Modifier = Mo
             Color(dotColor(pixels, icon.width))
         }
     }
+    NotificationDot(visible, { color.value }, modifier)
+}
+
+/** A notification dot in [color] (a folder's, which has no single icon to take it from). */
+@Composable
+fun NotificationDot(visible: Boolean, color: () -> Color, modifier: Modifier = Modifier) {
+    val scale by animateFloatAsState(if (visible) 1f else 0f, label = "dot")
     Canvas(modifier) {
         if (scale <= 0f) return@Canvas
         val radius = size.minDimension * DOT_SIZE / 2 * scale
         // On the 45° diagonal of a circular icon, so it hugs the edge of most shapes.
         val center = Offset(size.width * DOT_CENTER, size.height * (1 - DOT_CENTER))
         drawCircle(SHADOW, radius + 0.5.dp.toPx(), center + Offset(0f, 0.5.dp.toPx()))
-        drawCircle(color.value, radius, center)
+        drawCircle(color(), radius, center)
     }
 }
 

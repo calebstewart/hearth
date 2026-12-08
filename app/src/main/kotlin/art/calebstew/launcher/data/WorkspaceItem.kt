@@ -9,9 +9,9 @@ data class ShortcutKey(val packageName: String, val id: String, val user: UserHa
 /**
  * What can be placed on the home pages or in the dock.
  *
- * Apps and shortcuts take one cell; widgets cover several. A widget's span belongs with its
- * placement ([PlacedItem.span]), not here: resizing it doesn't change what it is. Entries
- * this build can't read carry their span with them ([Spanned]).
+ * Apps, shortcuts and folders take one cell; widgets cover several. A widget's span belongs
+ * with its placement ([PlacedItem.span]), not here: resizing it doesn't change what it is.
+ * Entries this build can't read carry their span with them ([Spanned]).
  */
 sealed interface WorkspaceItem {
     /** An item this build understands, in a profile that exists. */
@@ -43,6 +43,16 @@ sealed interface WorkspaceItem {
     }
 
     /**
+     * A folder of apps and shortcuts, in [children] order. One level deep: [children] are
+     * [App]s, [Shortcut]s, or [Unresolved] entries (of either, or of something this build
+     * can't read), never folders or widgets. [name] is the user's; empty means unnamed
+     * (shown as "Folder"). [id] identifies it while it moves; unique within the layout. A
+     * folder holds at least two items: with one left it turns back into that item
+     * ([collapseFolders]).
+     */
+    data class Folder(val id: Long, val name: String, val children: List<WorkspaceItem>) : WorkspaceItem
+
+    /**
      * A stored entry that can't be interpreted right now: its user profile doesn't resolve
      * (e.g. briefly unavailable at startup), or it is of a kind this build doesn't know (e.g.
      * written by a newer version). It is kept as stored, written back on save, keeps its
@@ -68,6 +78,13 @@ sealed interface StoredItem {
     data class Widget(val appWidgetId: Int, val provider: String, val userSerial: Long) : StoredItem
 
     /**
+     * A folder ([WorkspaceItem.Folder]). An item in it that this build can't read is an
+     * [Opaque] whose line is `{"item": <the item as stored>}`: it is written back unchanged,
+     * and if the folder collapses around it, it becomes an ordinary unreadable line.
+     */
+    data class Folder(val id: Long, val name: String, val children: List<StoredItem>) : StoredItem
+
+    /**
      * A stored line with a valid position whose item this build can't read: an unknown kind
      * (a newer version's widget, say) or values it doesn't accept. [line] is kept verbatim
      * and written back unchanged while the item stays where it was (see
@@ -83,7 +100,7 @@ val StoredItem.userSerial: Long?
         is StoredItem.App -> userSerial
         is StoredItem.Shortcut -> userSerial
         is StoredItem.Widget -> userSerial
-        is StoredItem.Opaque -> null
+        is StoredItem.Folder, is StoredItem.Opaque -> null
     }
 
 /**
@@ -97,6 +114,9 @@ val StoredItem.userSerial: Long?
  *  - a resolved item for which [isRemoved] is true (its profile is gone) is dropped;
  *  - everything else is unchanged.
  *
+ * Items in folders follow the same rules; a folder left with one item becomes that item
+ * ([collapseFolders]).
+ *
  * @param unresolved the stored entry of an unresolved key, or null for a resolved one.
  * @param resolve the key for a stored entry, or null if it still can't be resolved.
  */
@@ -105,7 +125,8 @@ fun <K> Workspace<K>.reconcileProfiles(
     unresolved: (K) -> StoredItem?,
     resolve: (StoredItem) -> K?,
     isRemoved: (K) -> Boolean,
-): Workspace<K> = mapKeysNotNull { key ->
+    folders: FolderRules<K> = noFolders(),
+): Workspace<K> = mapDeep(folders) { key ->
     val stored = unresolved(key)
     when {
         stored == null -> key.takeUnless(isRemoved)
@@ -137,7 +158,8 @@ internal fun normalizeComponent(flat: String): String {
  * Whether [key] is already placed (in [container], or anywhere if null), counting an
  * unresolved entry that will turn into it once it resolves (its profile wasn't available
  * at start-up, say): one stored as [stored]. Without that, adding the item again while its
- * placeholder shows gives two copies once the placeholder resolves.
+ * placeholder shows gives two copies once the placeholder resolves. An item in a folder
+ * counts as placed in the folder's container.
  *
  * @param unresolved the stored entry of an unresolved key, or null for a resolved one.
  */
@@ -145,39 +167,32 @@ fun <K> Workspace<K>.holds(
     key: K,
     stored: StoredItem,
     container: Container? = null,
+    folders: FolderRules<K> = noFolders(),
     unresolved: (K) -> StoredItem?,
-): Boolean = items.any { placed ->
-    (container == null || placed.pos.container == container) &&
-        (placed.key == key || unresolved(placed.key)?.isSameItem(stored) == true)
+): Boolean = entries(folders).any { entry ->
+    (container == null || entry.container == container) &&
+        (entry.key == key || unresolved(entry.key)?.isSameItem(stored) == true)
 }
 
 /**
- * Whether dropping [key] at [to] would put a second copy of it in the dock, counting
- * unresolved entries that will turn into it ([holds]):
- *  - a new item ([from] is null: dragged from the drawer or a suggestion; or a [from] that
- *    doesn't hold [key], which [Workspace.drop] also treats as new) dropped into the dock
- *    while it is already there, even onto its own slot;
- *  - a home copy moved into the dock while the dock holds it at any other slot. Dropped onto
- *    the dock's own copy it is allowed: [Workspace.drop] swaps the two, leaving one copy in
- *    the dock and one at home.
+ * Whether going from this layout to [after] puts a second copy of something in the dock:
+ * an item is in the dock more than once in [after], and more often than before. Items in
+ * dock folders count as in the dock, and unresolved entries as the item they will turn
+ * into ([FolderRules.isSame]).
  *
- * Moves within the dock, and drops onto home, never add a dock copy and are never refused.
+ * Checking the outcome rather than the gesture covers every way a copy can get there: a new
+ * item from the drawer or a suggestion (even dropped onto its own slot), a home copy moved
+ * into the dock (unless it swaps with the dock's own copy, which leaves one in each), a
+ * stale drag origin (dropped as a new item), an item dragged out of a home folder, a folder
+ * whose items are already in the dock, and an item added to a dock folder or made into a
+ * folder with a dock item. Moves within the dock and drops at home never add one.
  */
-fun <K> Workspace<K>.wouldDuplicateInDock(
-    key: K,
-    stored: StoredItem,
-    from: ItemPos?,
-    to: ItemPos,
-    unresolved: (K) -> StoredItem?,
-): Boolean {
-    if (to.container != Container.Dock) return false
-    val source = from?.let { f -> items.firstOrNull { it.pos == f && it.key == key } }
-        ?: return holds(key, stored, Container.Dock, unresolved)
-    if (source.pos.container == Container.Dock) return false
-    // Only a swap with that very copy keeps the dock at one. Workspace.drop swaps only items
-    // of the same span; otherwise it would put the home copy in a free slot beside it.
-    return inContainer(Container.Dock).any { placed ->
-        (placed.key == key || unresolved(placed.key)?.isSameItem(stored) == true) &&
-            (placed.pos != to || placed.span != source.span)
+fun <K> Workspace<K>.addsDockDuplicate(after: Workspace<K>, folders: FolderRules<K>): Boolean {
+    val docked = after.entries(folders).filter { it.container == Container.Dock }.map { it.key }
+    if (docked.size < 2) return false
+    val before = entries(folders).filter { it.container == Container.Dock }.map { it.key }
+    return docked.any { key ->
+        val copies = docked.count { folders.isSame(it, key) }
+        copies > 1 && copies > before.count { folders.isSame(it, key) }
     }
 }
