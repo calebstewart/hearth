@@ -3,6 +3,7 @@ package art.calebstew.launcher.data
 import android.content.Context
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
+import android.graphics.drawable.Drawable
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -11,8 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Rendered app icons, keyed by app, size and [IconStyle]. A theme or setting change yields
- * a new style, so stale renders simply stop being hit and age out of the LRU.
+ * Rendered app and pinned-shortcut icons, keyed by item, size and [IconStyle]. A theme or
+ * setting change yields a new style, so stale renders simply stop being hit and age out of
+ * the LRU.
  */
 class IconCache(context: Context) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
@@ -20,7 +22,11 @@ class IconCache(context: Context) {
     private val renderer = IconRenderer(context.applicationContext)
     private val cache = LruCache<Key, ImageBitmap>(400)
 
-    private data class Key(val app: AppKey, val sizePx: Int, val style: IconStyle)
+    /** [item] is an [AppKey] or a [ShortcutVersion]. */
+    private data class Key(val item: Any, val sizePx: Int, val style: IconStyle)
+
+    /** A shortcut's icon can change while its key stays the same. */
+    private data class ShortcutVersion(val key: ShortcutKey, val changed: Long)
 
     fun peek(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap? = cache.get(Key(app.key, sizePx, style))
 
@@ -32,10 +38,34 @@ class IconCache(context: Context) {
         }
     }
 
+    fun peekPinned(shortcut: ShortcutInfo, sizePx: Int, style: IconStyle): ImageBitmap? =
+        cache.get(Key(shortcut.version(), sizePx, style))
+
+    /**
+     * A pinned shortcut's icon, rendered like app icons (shape, theming, work badge). Falls
+     * back to its app's icon if the shortcut has none; null if neither can be loaded.
+     */
+    suspend fun pinned(shortcut: ShortcutInfo, sizePx: Int, style: IconStyle): ImageBitmap? {
+        val key = Key(shortcut.version(), sizePx, style)
+        return cache.get(key) ?: withContext(Dispatchers.IO) {
+            val drawable = shortcutDrawable(shortcut) ?: appDrawable(shortcut) ?: return@withContext null
+            renderer.render(drawable, shortcut.userHandle, sizePx, style).asImageBitmap()
+                .also { cache.put(key, it) }
+        }
+    }
+
+    /** Small, unstyled shortcut icon for the long-press menu. */
     suspend fun shortcutIcon(shortcut: ShortcutInfo, sizePx: Int): ImageBitmap? =
         withContext(Dispatchers.IO) {
-            runCatching {
-                launcherApps.getShortcutIconDrawable(shortcut, density)?.toBitmap(sizePx, sizePx)?.asImageBitmap()
-            }.getOrNull()
+            shortcutDrawable(shortcut)?.toBitmap(sizePx, sizePx)?.asImageBitmap()
         }
+
+    private fun ShortcutInfo.version() = ShortcutVersion(ShortcutKey(`package`, id, userHandle), lastChangedTimestamp)
+
+    private fun shortcutDrawable(shortcut: ShortcutInfo): Drawable? =
+        runCatching { launcherApps.getShortcutIconDrawable(shortcut, density) }.getOrNull()
+
+    private fun appDrawable(shortcut: ShortcutInfo): Drawable? = runCatching {
+        launcherApps.getActivityList(shortcut.`package`, shortcut.userHandle).firstOrNull()?.getIcon(density)
+    }.getOrNull()
 }

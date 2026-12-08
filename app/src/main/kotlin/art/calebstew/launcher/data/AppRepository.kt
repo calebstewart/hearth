@@ -162,11 +162,11 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
     }
 
     /**
-     * Whether [key]'s package is still installed for its user. Errors (e.g. a locked profile)
+     * Whether [packageName] is still installed for [user]. Errors (e.g. a locked profile)
      * count as installed, so placements are never dropped by mistake.
      */
-    fun isInstalled(key: AppKey): Boolean = runCatching {
-        launcherApps.getApplicationInfo(key.packageName, 0, key.user) != null
+    fun isInstalled(packageName: String, user: UserHandle): Boolean = runCatching {
+        launcherApps.getApplicationInfo(packageName, 0, user) != null
     }.getOrElse { it !is PackageManager.NameNotFoundException }
 
     fun userSerial(user: UserHandle): Long = userManager.getSerialNumberForUser(user)

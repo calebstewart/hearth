@@ -93,6 +93,10 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
 
     fun removeAll(predicate: (K) -> Boolean): Workspace<K> = Workspace(items.filterNot { predicate(it.key) })
 
+    /** The same layout with every key converted; items whose key converts to null are dropped. */
+    fun <R> mapKeysNotNull(transform: (K) -> R?): Workspace<R> =
+        Workspace(items.mapNotNull { item -> transform(item.key)?.let { PlacedItem(it, item.pos) } })
+
     /** Whether home page [page] has nothing on it. */
     fun isPageEmpty(page: Int): Boolean = items.none { it.pos.container == Container.Home && it.pos.page == page }
 

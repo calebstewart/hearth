@@ -1,0 +1,89 @@
+package art.calebstew.launcher.data
+
+/*
+ * Keeping pinned shortcuts on the workspace in step with their apps. Pure functions, generic
+ * in the key (K), owner (O: package + user) and shortcut (S) types, so the rules can be
+ * unit-tested without Android.
+ */
+
+/** What re-querying one placed shortcut found. */
+sealed interface PinnedLookup<out S> {
+    /** Still pinned. It may be disabled; that's for the caller to show. */
+    data class Found<S>(val shortcut: S) : PinnedLookup<S>
+
+    /** No longer pinned (the app removed it, or its data was cleared): drop it from the workspace. */
+    data object Gone : PinnedLookup<Nothing>
+
+    /**
+     * The query couldn't be answered: locked or paused profile, Hearth isn't the default
+     * home app, or the package is mid-update. Keep the item and what was known about it.
+     */
+    data object Unknown : PinnedLookup<Nothing>
+}
+
+/**
+ * Look up [keys], querying each owner once.
+ *
+ * @param query the owner's pinned shortcuts among [ids], by id; null if the owner can't be
+ *   queried right now (every key of that owner is then [PinnedLookup.Unknown]).
+ */
+fun <K, O, S> lookupPinned(
+    keys: Collection<K>,
+    ownerOf: (K) -> O,
+    idOf: (K) -> String,
+    query: (owner: O, ids: Set<String>) -> Map<String, S>?,
+): Map<K, PinnedLookup<S>> =
+    keys.groupBy(ownerOf).flatMap { (owner, ownerKeys) ->
+        val found = query(owner, ownerKeys.mapTo(HashSet(), idOf))
+        ownerKeys.map { key ->
+            key to when {
+                found == null -> PinnedLookup.Unknown
+                else -> found[idOf(key)]?.let { PinnedLookup.Found(it) } ?: PinnedLookup.Gone
+            }
+        }
+    }.toMap()
+
+/** Known shortcuts after a lookup, and the keys found to be gone (to drop from the workspace). */
+data class PinnedState<K, S>(val known: Map<K, S>, val gone: Set<K>)
+
+/**
+ * Merge [lookups] into what was [known]. Found shortcuts are updated, gone ones removed and
+ * reported, unknown or not-looked-up ones keep their last known state. Entries for keys no
+ * longer [placed] are forgotten.
+ */
+fun <K, S> mergePinned(known: Map<K, S>, placed: Set<K>, lookups: Map<K, PinnedLookup<S>>): PinnedState<K, S> {
+    val next = known.filterKeys { it in placed }.toMutableMap()
+    val gone = HashSet<K>()
+    for ((key, lookup) in lookups) {
+        if (key !in placed) continue
+        when (lookup) {
+            is PinnedLookup.Found -> next[key] = lookup.shortcut
+            PinnedLookup.Gone -> {
+                next.remove(key)
+                gone += key
+            }
+            PinnedLookup.Unknown -> Unit
+        }
+    }
+    return PinnedState(next, gone)
+}
+
+/**
+ * Owners whose shortcuts were taken off the workspace between [before] and [after], each
+ * with the ids it still has placed. A launcher's pins are set per package, as a whole
+ * (`LauncherApps.pinShortcuts`), so unpinning means pinning the remaining ids. An id
+ * placed twice stays pinned until both copies are gone.
+ */
+fun <K, O> unpinAfterChange(
+    before: Collection<K>,
+    after: Collection<K>,
+    ownerOf: (K) -> O,
+    idOf: (K) -> String,
+): Map<O, Set<String>> {
+    val beforeIds = before.groupBy(ownerOf).mapValues { (_, keys) -> keys.mapTo(HashSet(), idOf) }
+    val afterIds = after.groupBy(ownerOf).mapValues { (_, keys) -> keys.mapTo(HashSet(), idOf) }
+    return beforeIds.mapNotNull { (owner, ids) ->
+        val remaining = afterIds[owner].orEmpty()
+        if (ids.all { it in remaining }) null else owner to remaining
+    }.toMap()
+}

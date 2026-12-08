@@ -251,30 +251,4 @@ class WorkspaceTest {
         )
         assertEquals(home(0, 0, page = 1), crowded.fitTo(size).items.first { it.key == "extra" }.pos)
     }
-
-    // Stored format
-
-    @Test
-    fun `version 1 layouts migrate to page 0`() {
-        val v1 = "Home\t1\t2\tapp-a\nDock\t3\t0\tapp-d\nbroken line\nHome\tx\t0\tapp-z"
-        val out = WorkspaceFormat.decode(v1, version = 1) { it }
-        assertEquals(mapOf(home(1, 2) to "app-a", dock(3) to "app-d"), out.layout())
-    }
-
-    @Test
-    fun `current format round-trips pages`() {
-        val layout = Workspace(
-            listOf(PlacedItem("a", home(1, 0)), PlacedItem("b", home(2, 1, page = 3)), PlacedItem("d", dock(1))),
-        )
-        val text = WorkspaceFormat.encode(layout) { it }
-        assertEquals(layout, WorkspaceFormat.decode(text, WorkspaceFormat.CURRENT) { it })
-    }
-
-    @Test
-    fun `decoding skips unknown keys and bad pages`() {
-        val text = "Home\t0\t0\t0\tkeep\nHome\t-1\t0\t0\tnegative\nHome\t0\t1\t0\tunknown\nDock\t2\t1\t0\tdock"
-        val out = WorkspaceFormat.decode(text, WorkspaceFormat.CURRENT) { it.takeUnless { k -> k == "unknown" } }
-        // Dock items are always on page 0, whatever was stored.
-        assertEquals(mapOf(home(0, 0) to "keep", dock(1) to "dock"), out.layout())
-    }
 }

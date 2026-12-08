@@ -60,10 +60,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.DockSlot
 import art.calebstew.launcher.LauncherViewModel
-import art.calebstew.launcher.PlacedApp
+import art.calebstew.launcher.PlacedTile
 import art.calebstew.launcher.R
+import art.calebstew.launcher.Tile
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
+import art.calebstew.launcher.data.WorkspaceItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -91,7 +93,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
         val placed = session.source as? DragSource.Placed
         val dropped = when (target) {
             is DropTarget.Cell -> {
-                val landed = vm.drop(session.app.key, placed?.pos, target.pos)
+                val landed = vm.drop(session.item, placed?.pos, target.pos)
                 if (landed?.container == Container.Home) pages.showAfterDrop(landed.page)
                 landed != null
             }
@@ -344,7 +346,7 @@ private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean,
 
 /** One home page: homeColumns x homeRows equal cells (size from settings). */
 @Composable
-private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedApp>, modifier: Modifier = Modifier) {
+private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, modifier: Modifier = Modifier) {
     val grid by vm.grid.collectAsStateWithLifecycle()
     val drag = LocalDragController.current
     val target by remember(drag) { derivedStateOf { (drag.target as? DropTarget.Cell)?.pos } }
@@ -359,20 +361,30 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedApp>, m
             }
         }
 
-        items.forEach { (app, pos) ->
-            key(pos, app.key) {
+        items.forEach { (tile, pos) ->
+            key(pos, tile.itemKey) {
                 Box(
                     Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW, cellH),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AppIcon(
-                        app = app,
-                        vm = vm,
-                        onWallpaper = true,
-                        dragSource = DragSource.Placed(pos),
-                        hidden = drag.isDragSource(pos),
-                        menuActions = listOf(IconMenuAction("Remove") { vm.remove(pos) }),
-                    )
+                    val remove = listOf(IconMenuAction("Remove") { vm.remove(pos) })
+                    when (tile) {
+                        is Tile.App -> AppIcon(
+                            app = tile.app,
+                            vm = vm,
+                            onWallpaper = true,
+                            dragSource = DragSource.Placed(pos),
+                            hidden = drag.isDragSource(pos),
+                            menuActions = remove,
+                        )
+                        is Tile.Shortcut -> ShortcutIcon(
+                            shortcut = tile.shortcut,
+                            pos = pos,
+                            vm = vm,
+                            hidden = drag.isDragSource(pos),
+                            menuActions = remove,
+                        )
+                    }
                 }
             }
         }
@@ -398,10 +410,23 @@ private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier) {
 
 @Composable
 private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
-    val app = slot.app
-    if (app == null) {
-        Spacer(Modifier.padding(vertical = 6.dp).size(IconSize))
-        return
+    val app = when (val tile = slot.tile) {
+        null -> {
+            Spacer(Modifier.padding(vertical = 6.dp).size(IconSize))
+            return
+        }
+        is Tile.Shortcut -> {
+            ShortcutIcon(
+                shortcut = tile.shortcut,
+                pos = slot.pos,
+                vm = vm,
+                showLabel = false,
+                hidden = hidden,
+                menuActions = listOf(IconMenuAction("Remove from dock") { vm.remove(slot.pos) }),
+            )
+            return
+        }
+        is Tile.App -> tile.app
     }
     AppIcon(
         app = app,
@@ -415,7 +440,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, hidden: Boolean) {
             listOf(IconMenuAction("Remove from dock") { vm.remove(slot.pos) })
         } else {
             listOf(
-                IconMenuAction("Pin to dock") { vm.drop(app.key, null, slot.pos) },
+                IconMenuAction("Pin to dock") { vm.drop(WorkspaceItem.App(app.key), null, slot.pos) },
                 IconMenuAction("Add to home screen") { vm.addToHome(app.key) },
                 IconMenuAction("Don't suggest app") { vm.dontSuggest(app) },
             )
