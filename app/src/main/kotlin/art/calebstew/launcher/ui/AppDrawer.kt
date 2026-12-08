@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +54,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.R
 import art.calebstew.launcher.data.AppEntry
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 
 /**
  * All-apps drawer, laid out like Pixel Launcher: search field, a row of suggested apps,
@@ -63,8 +66,6 @@ fun AppDrawer(
     vm: LauncherViewModel,
     drawer: DrawerState,
     gridState: LazyGridState,
-    requestSearchFocus: Boolean,
-    onSearchFocusHandled: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val apps by vm.apps.collectAsStateWithLifecycle()
@@ -81,26 +82,35 @@ fun AppDrawer(
 
     val results = remember(apps, query) { search(apps, query) }
 
-    // Reset when the drawer closes, as Pixel does.
-    LaunchedEffect(drawer.isOpen) {
-        if (!drawer.isOpen) {
-            queryState.clearText()
-            focusManager.clearFocus()
-            keyboard?.hide()
-            gridState.scrollToItem(0)
-        }
-    }
-    LaunchedEffect(requestSearchFocus) {
-        if (requestSearchFocus) {
-            focusRequester.requestFocus()
-            keyboard?.show()
-            onSearchFocusHandled()
+    // Always start at the top. requestScrollToItem (rather than scrollToItem) applies on the
+    // next layout pass and overrides the grid's habit of keeping the first visible item in
+    // view by key. Otherwise clearing a search, or suggestions changing order while hidden,
+    // leaves the list part-way down. Done both when closing and when starting to open.
+    LaunchedEffect(drawer) {
+        snapshotFlow { drawer.progress > 0f }.distinctUntilChanged().collect { showing ->
+            if (!showing) queryState.clearText()
+            gridState.requestScrollToItem(0)
         }
     }
 
-    // Hide the keyboard once the user starts scrolling the results.
-    LaunchedEffect(gridState.isScrollInProgress) {
-        if (gridState.isScrollInProgress) keyboard?.hide()
+    // Once the drawer commits to opening (finger released or search pill tapped), focus
+    // search and show the keyboard; reset when it closes.
+    LaunchedEffect(drawer.isOpen) {
+        if (drawer.isOpen) {
+            focusRequester.requestFocus()
+            keyboard?.show()
+        } else {
+            focusManager.clearFocus()
+            keyboard?.hide()
+        }
+    }
+
+    // Scrolling the list means browsing, not typing: put the keyboard away.
+    LaunchedEffect(gridState) {
+        snapshotFlow { gridState.isScrollInProgress }.filter { it }.collect {
+            keyboard?.hide()
+            focusManager.clearFocus()
+        }
     }
 
 

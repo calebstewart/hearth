@@ -81,7 +81,6 @@ sealed interface HomeEvent {
 fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
     val drawer = rememberDrawerState()
     val gridState = rememberLazyGridState()
-    var searchFocusRequested by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -156,10 +155,7 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
             ) {
                 HomeContent(
                     vm = vm,
-                    onSearch = {
-                        searchFocusRequested = true
-                        drawer.open()
-                    },
+                    onSearch = drawer::open, // opening focuses search anyway
                     onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
                     modifier = Modifier
                         .fillMaxSize()
@@ -176,8 +172,6 @@ fun HomeScreen(vm: LauncherViewModel, events: Flow<HomeEvent>) {
                     vm = vm,
                     drawer = drawer,
                     gridState = gridState,
-                    requestSearchFocus = searchFocusRequested,
-                    onSearchFocusHandled = { searchFocusRequested = false },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
