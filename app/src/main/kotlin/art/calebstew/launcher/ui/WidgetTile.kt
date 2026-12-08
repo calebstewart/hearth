@@ -503,13 +503,16 @@ fun WidgetSelectionFrame(
         val (p, s) = proposal
         // The widget's cells and room around them for the handles: what a touch may land on
         // without deselecting. No pointer input of its own, so touches reach the widget.
+        // No room without handles, so a touch just beside the widget still deselects it.
+        val resizable = spec != null && spec.resizable
+        val room = if (resizable) HANDLE_HIT else 0.dp
         Box(
             Modifier
-                .offset(cellW * p.x - HANDLE_HIT, cellH * p.y - HANDLE_HIT)
-                .size(cellW * s.x + HANDLE_HIT * 2, cellH * s.y + HANDLE_HIT * 2)
+                .offset(cellW * p.x - room, cellH * p.y - room)
+                .size(cellW * s.x + room * 2, cellH * s.y + room * 2)
                 .onGloballyPositioned { ui.frameArea = it },
         ) {
-            if (spec != null && spec.resizable) {
+            if (resizable && spec != null) {
                 Box(Modifier.padding(HANDLE_HIT).fillMaxSize().border(2.dp, Color.White, WidgetCorner))
                 ResizeHandles(spec, pos, span, s, grid, cellW, cellH, vm, onPropose = { proposal = it })
             }
