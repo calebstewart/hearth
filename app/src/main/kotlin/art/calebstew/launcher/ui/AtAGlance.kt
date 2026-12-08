@@ -1,0 +1,191 @@
+package art.calebstew.launcher.ui
+
+import android.content.ContentResolver
+import android.database.ContentObserver
+import android.provider.CalendarContract
+import android.text.format.DateFormat
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import art.calebstew.launcher.data.glance.CalendarEvents
+import art.calebstew.launcher.data.glance.CalendarIntents
+import art.calebstew.launcher.data.glance.CurrentWeather
+import art.calebstew.launcher.data.glance.EventInstance
+import art.calebstew.launcher.data.glance.EventSelection
+import art.calebstew.launcher.data.glance.GlanceSettings
+import art.calebstew.launcher.data.glance.WeatherCachePolicy
+import art.calebstew.launcher.data.glance.WeatherRepository
+import art.calebstew.launcher.data.glance.formatTemperature
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Date
+
+/**
+ * At a Glance: the next calendar event (if any, and calendar access is granted), then the
+ * date and the weather (if a location is set in settings).
+ *
+ * Tapping the date opens the calendar app; tapping the event opens it. Everything refreshes
+ * while home is visible: a once-a-minute tick (date, event countdown), calendar changes, and
+ * the weather whenever its cache goes stale.
+ */
+@Composable
+fun AtAGlance(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val glance = remember(context) { GlanceSettings(context) }
+    val weatherRepo = remember(glance) { WeatherRepository(glance) }
+    val calendar = remember(context) { CalendarEvents(context) }
+
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var event by remember { mutableStateOf<EventInstance?>(null) }
+    val location by glance.location.collectAsStateWithLifecycle()
+    val weather by glance.weather.collectAsStateWithLifecycle()
+    val unit by glance.unit.collectAsStateWithLifecycle()
+
+    LaunchedEffect(lifecycleOwner, calendar, weatherRepo) {
+        // STARTED rather than RESUMED so it stays current in multi-window. Coming back to
+        // home re-runs this, which also picks up a calendar permission granted meanwhile.
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            launch {
+                glance.location.collectLatest { loc ->
+                    if (loc == null) return@collectLatest
+                    while (true) {
+                        weatherRepo.refreshIfStale()
+                        delay(weatherRepo.nextCheckDelay())
+                    }
+                }
+            }
+            merge(minuteTicks(), calendarChanges(context.contentResolver))
+                .onStart { emit(Unit) }
+                .conflate()
+                .collect {
+                    now = System.currentTimeMillis()
+                    event = withContext(Dispatchers.IO) { calendar.next(now) }
+                }
+        }
+    }
+
+    // Pull left by the tap targets' padding so the text lines up as before.
+    Column(modifier.offset(x = -TAP_PADDING)) {
+        event?.let { e ->
+            EventLine(e, now, onClick = { CalendarIntents.openEvent(context, e) })
+            Spacer(Modifier.size(2.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val style = if (event == null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
+            val locale = LocalConfiguration.current.locales[0]
+            val formatter = remember(locale) {
+                DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "EEEMMMd"), locale)
+            }
+            val date = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+            Text(
+                text = date.format(formatter),
+                style = style.onWallpaper(),
+                modifier = Modifier.tappable("Open calendar") { CalendarIntents.openCalendar(context) },
+            )
+            weather?.takeIf { location != null && WeatherCachePolicy.isDisplayable(it, now) }?.let { w ->
+                Spacer(Modifier.size(12.dp))
+                WeatherChip(w, fahrenheit = glance.useFahrenheit(unit), style = style)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EventLine(event: EventInstance, now: Long, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val style = MaterialTheme.typography.titleLarge.onWallpaper()
+    val time = when (val w = EventSelection.describe(event, now)) {
+        EventSelection.When.Now -> "now"
+        is EventSelection.When.InMinutes -> "in ${w.minutes} min"
+        is EventSelection.When.At -> "at " + DateFormat.getTimeFormat(context).format(Date(w.beginMillis))
+    }
+    // The title gives way (ellipsis) before the time does.
+    Row(Modifier.tappable("Open event", onClick)) {
+        Text(event.title, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Text(" $time", style = style, maxLines = 1)
+    }
+}
+
+@Composable
+private fun WeatherChip(weather: CurrentWeather, fahrenheit: Boolean, style: TextStyle) {
+    val temperature = formatTemperature(weather.temperatureC, fahrenheit)
+    Row(
+        Modifier.clearAndSetSemantics { contentDescription = "${weather.condition.label}, $temperature" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WeatherGlyph(weather.condition, weather.isDay, Modifier.size(22.dp))
+        Spacer(Modifier.size(6.dp))
+        Text(temperature, style = style.onWallpaper())
+    }
+}
+
+/** A tap target with a small rounded ripple around text. */
+private fun Modifier.tappable(label: String, onClick: () -> Unit): Modifier =
+    clip(RoundedCornerShape(8.dp))
+        .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+        .padding(horizontal = TAP_PADDING, vertical = 2.dp)
+
+private val TAP_PADDING = 4.dp
+
+/** Emits at the start of every minute. */
+private fun minuteTicks(): Flow<Unit> = flow {
+    while (true) {
+        delay(EventSelection.nextUpdateDelay(System.currentTimeMillis()))
+        emit(Unit)
+    }
+}
+
+/** Emits whenever the calendar provider's data changes (events added, moved, synced...). */
+private fun calendarChanges(resolver: ContentResolver): Flow<Unit> = callbackFlow {
+    val observer = object : ContentObserver(null) {
+        override fun onChange(selfChange: Boolean) {
+            trySend(Unit)
+        }
+    }
+    // Registering needs no permission; without READ_CALENDAR there's just nothing to read.
+    resolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer)
+    awaitClose { resolver.unregisterContentObserver(observer) }
+}

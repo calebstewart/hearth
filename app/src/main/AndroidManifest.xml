@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <!-- "Uninstall" in the app long-press menu. -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <!-- At a Glance: the next calendar event. Optional, granted from Home settings. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- At a Glance: weather from Open-Meteo, only once a location is set in Home settings. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Package visibility: every app with a launcher entry. -->
     <queries>
