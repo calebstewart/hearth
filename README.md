@@ -19,13 +19,15 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   restoring hidden suggestions, Usage access, notification dots, wallpaper and default home app.
 - Themed (monochrome) icons in your wallpaper colours, and an icon-shape choice (system,
   circle, squircle, rounded square). Older non-adaptive icons sit on a matching shape.
+- Work profile: the drawer gets **Personal** and **Work** tabs (tap or swipe), with a
+  *Pause work apps* button and a paused state that can unpause them. Search covers both
+  profiles (work apps are badged); suggestions are personal only. Private space isn't shown yet.
 - **Notification dots** on home, dock and drawer icons, tinted from each icon's main colour
   as on Pixel. The long-press menu shows the app's latest notification; tap it to open it.
   Needs notification access: Home settings → *Notification dots*. Apps or channels with
   dots turned off, ongoing notifications (music, navigation) and group summaries don't count.
   If Android says the setting is restricted (common for sideloaded apps), open Hearth's App
   info, then ⋮ → *Allow restricted settings*, and try again.
-- Personal and work-profile apps (work apps are badged). Private space isn't shown yet.
 
 ## App suggestions
 
