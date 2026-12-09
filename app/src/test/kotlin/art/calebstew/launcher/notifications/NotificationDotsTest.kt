@@ -119,4 +119,30 @@ class NotificationDotsTest {
         val many = collectDots(listOf(posted("a", number = 900), posted("b", number = 900)))
         assertEquals(999, folderDotCount(listOf("a", "b"), many))
     }
+
+    @Test
+    fun `the personal profile's notifications are never redacted`() {
+        for (visibility in listOf(PUBLIC, PRIVATE, SECRET)) {
+            for (hasPublic in listOf(false, true)) {
+                assertEquals(Redaction.NONE, menuRedaction(otherProfile = false, visibility, hasPublic))
+            }
+        }
+    }
+
+    @Test
+    fun `another profile's notifications follow their visibility`() {
+        assertEquals(Redaction.NONE, menuRedaction(otherProfile = true, PUBLIC, hasPublicVersion = false))
+        assertEquals(Redaction.PUBLIC_VERSION, menuRedaction(otherProfile = true, PRIVATE, hasPublicVersion = true))
+        assertEquals(Redaction.HIDDEN, menuRedaction(otherProfile = true, PRIVATE, hasPublicVersion = false))
+        // Secret: not even the public version.
+        assertEquals(Redaction.HIDDEN, menuRedaction(otherProfile = true, SECRET, hasPublicVersion = true))
+        assertEquals(Redaction.HIDDEN, menuRedaction(otherProfile = true, SECRET, hasPublicVersion = false))
+    }
+
+    private companion object {
+        // Notification.VISIBILITY_*
+        const val PUBLIC = 1
+        const val PRIVATE = 0
+        const val SECRET = -1
+    }
 }

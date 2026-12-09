@@ -47,6 +47,10 @@
         <item quantity="one">+%d more notification</item>
         <item quantity="other">+%d more notifications</item>
     </plurals>
+    <!-- Long-press menu: accessibility action on a notification, removing it as a swipe does. -->
+    <string name="notification_dismiss">Dismiss</string>
+    <!-- Long-press menu: in place of a work-profile notification's text, which it may not show. -->
+    <string name="notification_contents_hidden">Contents hidden</string>
     <!-- An icon's description followed by its notification count. -->
     <string name="description_with_notifications">%1$s, %2$s</string>
     <!-- Accessibility action on a folder icon. -->

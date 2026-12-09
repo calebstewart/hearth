@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.graphics.drawable.Icon
 import android.os.Bundle
+import android.os.Process
 import android.os.SystemClock
 import android.os.UserHandle
 import android.service.notification.NotificationListenerService
@@ -35,10 +36,8 @@ data class PackageUser(val packageName: String, val user: UserHandle)
 /**
  * One of an app's notifications, listed at the top of its long-press menu.
  *
- * Title and text are what the listener receives, shown whatever the notification's lock-screen
- * visibility: home is only on screen unlocked, where the shade shows them in full too. Except
- * for a work profile with its own lock while that's locked: the shade redacts its sensitive
- * notifications, but there's no public API for a launcher to know that profile is locked.
+ * Title, text and icons are what the listener receives, redacted by their visibility for
+ * notifications from another profile (e.g. work), see [menuRedaction].
  */
 data class NotificationPreview(
     val key: String,
@@ -54,6 +53,10 @@ data class NotificationPreview(
     val iconIsSmall: Boolean = false,
     /** `Notification.color`; `Notification.COLOR_DEFAULT` (0) when unset. */
     val color: Int = 0,
+    /** When it was last posted or updated: its icon is loaded once per key and post time. */
+    val postTime: Long = 0L,
+    /** Redacted ([Redaction.HIDDEN]): the menu shows "Contents hidden" under the app's name. */
+    val contentHidden: Boolean = false,
 )
 
 typealias NotificationDot = Dot<NotificationPreview>
@@ -184,11 +187,23 @@ class NotificationDotsService : NotificationListenerService() {
 
     private fun posted(sbn: StatusBarNotification, ranking: RankingMap?, tmp: Ranking): PostedNotification<PackageUser, NotificationPreview> {
         val n = sbn.notification
-        // getCharSequence returns null for a mistyped extra rather than throwing.
-        val extras: Bundle? = n.extras
-        val title = firstText(extras?.getCharSequence(Notification.EXTRA_TITLE), extras?.getCharSequence(Notification.EXTRA_TITLE_BIG))
-        val text = firstText(extras?.getCharSequence(Notification.EXTRA_TEXT), extras?.getCharSequence(Notification.EXTRA_BIG_TEXT))
-        val large: Icon? = n.getLargeIcon()
+        val (title, text) = content(n)
+        val user: UserHandle? = sbn.user
+        val public: Notification? = n.publicVersion
+        val redaction = menuRedaction(otherProfile = user != null && user != Process.myUserHandle(), n.visibility, public != null)
+        // What the menu shows: the notification itself, its public version, or none of it.
+        val shown: Notification = if (redaction == Redaction.PUBLIC_VERSION && public != null) public else n
+        val (shownTitle, shownText) = when (redaction) {
+            Redaction.NONE -> title to text
+            Redaction.PUBLIC_VERSION -> content(shown)
+            Redaction.HIDDEN -> "" to ""
+        }
+        // An empty public version hides the contents too.
+        val hidden = redaction != Redaction.NONE && shownTitle.isBlank() && shownText.isBlank()
+        // A large icon is often a sender's picture: never when hidden. A public version often
+        // has no small icon of its own; the notification's is used then.
+        val large: Icon? = if (hidden) null else shown.getLargeIcon()
+        val small: Icon? = shown.smallIcon ?: n.smallIcon
         return PostedNotification(
             owner = PackageUser(sbn.packageName, sbn.user),
             ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
@@ -200,16 +215,29 @@ class NotificationDotsService : NotificationListenerService() {
             postTime = sbn.postTime,
             preview = NotificationPreview(
                 key = sbn.key,
-                title = title,
-                text = text,
+                title = shownTitle,
+                text = shownText,
                 contentIntent = n.contentIntent,
                 autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
                 clearable = sbn.isClearable,
-                icon = large ?: n.smallIcon,
+                icon = large ?: small,
                 iconIsSmall = large == null,
-                color = n.color,
+                color = if (shown.color != Notification.COLOR_DEFAULT) shown.color else n.color,
+                postTime = sbn.postTime,
+                contentHidden = hidden,
             ),
         )
+    }
+
+    /**
+     * Title and text, trimmed ("" if none). getCharSequence returns null for a mistyped extra
+     * rather than throwing, so nothing is cast.
+     */
+    private fun content(n: Notification): Pair<String, String> {
+        val extras: Bundle? = n.extras
+        val title = firstText(extras?.getCharSequence(Notification.EXTRA_TITLE), extras?.getCharSequence(Notification.EXTRA_TITLE_BIG))
+        val text = firstText(extras?.getCharSequence(Notification.EXTRA_TEXT), extras?.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        return title to text
     }
 
     /** Running timers in the posted notifications. At a Glance checks their end again when shown. */

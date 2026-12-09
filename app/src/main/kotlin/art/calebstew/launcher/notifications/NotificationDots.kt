@@ -70,6 +70,43 @@ fun firstText(vararg candidates: CharSequence?): String {
     return ""
 }
 
+/** How much of a notification the long-press menu may show (see [menuRedaction]). */
+enum class Redaction {
+    /** Title, text and icons as posted. */
+    NONE,
+
+    /** The notification's `publicVersion` instead. */
+    PUBLIC_VERSION,
+
+    /** Only the app's name, the small icon and a "Contents hidden" line. */
+    HIDDEN,
+}
+
+/**
+ * The shade shows everything while the device is unlocked, but a work profile can have its own
+ * lock, and while that's locked SystemUI redacts the profile's sensitive notifications. No
+ * public API tells a launcher whether that lock is locked, so notifications from any profile
+ * other than the launcher's own ([otherProfile]) are always treated as if it were, following
+ * their `visibility` (`Notification.VISIBILITY_*`):
+ *  - PUBLIC (1): shown in full.
+ *  - PRIVATE (0, the default): its `publicVersion` if it has one, else contents hidden.
+ *  - SECRET (-1): contents hidden, never the public version. The row stays (app name only),
+ *    so the menu agrees with the dot's count and the notification can still be opened or
+ *    dismissed; opening it asks for the profile's lock as the shade would.
+ * The personal profile's notifications are shown in full whatever their visibility: home is
+ * only on screen unlocked, where the shade shows them in full too.
+ */
+fun menuRedaction(otherProfile: Boolean, visibility: Int, hasPublicVersion: Boolean): Redaction = when {
+    !otherProfile || visibility == VISIBILITY_PUBLIC -> Redaction.NONE
+    visibility == VISIBILITY_SECRET -> Redaction.HIDDEN
+    hasPublicVersion -> Redaction.PUBLIC_VERSION
+    else -> Redaction.HIDDEN
+}
+
+// Notification.VISIBILITY_*, repeated so the rules stay free of Android types.
+private const val VISIBILITY_PUBLIC = 1
+private const val VISIBILITY_SECRET = -1
+
 /**
  * The notification count on a folder holding the apps of [owners]: their dots summed, each
  * app counted once however often it appears. 0 means no dot.

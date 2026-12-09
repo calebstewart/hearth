@@ -153,12 +153,14 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   as on Pixel. The long-press menu lists the app's five newest notifications (icon, title,
   text), with "+N more notifications" below when there are others (tap it for the shade). It
   updates live while open. Tap a notification to open it; swipe it left or right to dismiss
-  it, as in the shade (only ones the shade could clear too). Content shows as in the unlocked
-  shade, whatever the notification's lock-screen visibility: home is only shown unlocked,
-  and Android 15+ already withholds sensitive content (e.g. one-time codes) from listeners.
-  One gap: while a work profile with its own lock is locked (not paused), the shade hides
-  its sensitive notifications but the menu shows them in full (a launcher can't tell that
-  profile's lock state through public APIs).
+  it, as in the shade (only ones the shade could clear too); with TalkBack, use its
+  *Dismiss* action. Personal notifications show as in the unlocked shade, whatever their
+  lock-screen visibility: home is only shown unlocked, and Android 15+ already withholds
+  sensitive content (e.g. one-time codes) from listeners. Notifications from another profile
+  (work) are always redacted as if that profile's own lock were locked, since a launcher
+  can't tell its lock state: private ones show their public version, or the app's name and
+  "Contents hidden"; secret ones always show just that. A small icon is tinted with the
+  app's colour, adjusted for contrast against the menu as the shade does.
   Needs notification access: Home settings → *Notification dots*. Apps or channels with
   dots turned off, ongoing notifications (music, navigation) and group summaries don't count
   (a summary's children are listed instead).
