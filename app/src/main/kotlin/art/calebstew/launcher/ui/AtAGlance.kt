@@ -166,7 +166,7 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
-    val timer = TimerDetection.pick(timers, now) { it.endsAtMillis }
+    val timer = TimerDetection.pick(timers, now, alarm?.triggerAtMillis) { it.endsAtMillis }
     val headline = Headline.pick(event?.let { EventSelection.describe(it, now) }, timer != null, nowPlaying != null)
 
     // Pull left by the tap targets' padding so the text lines up as before.

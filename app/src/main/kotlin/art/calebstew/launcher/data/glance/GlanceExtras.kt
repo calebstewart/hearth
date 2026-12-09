@@ -24,6 +24,21 @@ data class TimerNotification(
     val chronometerCountsDown: Boolean,
     /** `Notification.when`: for a counting-down chronometer, the moment it reaches zero. */
     val whenMillis: Long,
+    /** The time metrics of a `Notification.MetricStyle` notification (see [TimerMetric]). */
+    val metrics: List<TimerMetric> = emptyList(),
+)
+
+/**
+ * One time metric of a `Notification.MetricStyle` notification (Android 17), as Google Clock
+ * posts its timers: a `Notification.Metric.TimeDifference` that reaches zero at
+ * [zeroElapsedRealtime] on the `SystemClock.elapsedRealtime()` clock. [countsDown] is true for
+ * a timer (`TimeDifference.forTimer`), false for a stopwatch. Paused ones (no zero time, only
+ * a paused duration) aren't represented: see TimerMetrics.
+ */
+data class TimerMetric(
+    val label: String?,
+    val zeroElapsedRealtime: Long,
+    val countsDown: Boolean,
 )
 
 /**
@@ -34,13 +49,17 @@ data class TimerNotification(
  * - it comes from a known clock app ([CLOCK_PACKAGES]) or has `Notification.CATEGORY_ALARM`
  *   (what AOSP DeskClock and most timer apps use for timers);
  * - it is ongoing, and not a group summary;
- * - it shows a chronometer counting *down* (`setUsesChronometer` + `setChronometerCountDown`),
- *   and that chronometer's end (`when`) is still in the future. That is the only reliable
- *   place the end time is exposed; the countdown in a custom (RemoteViews) layout isn't.
+ * - and either
+ *   - it has a `MetricStyle` timer metric counting *down* to a moment still in the future
+ *     (Google Clock on Android 17, #79), or
+ *   - it shows a chronometer counting *down* (`setUsesChronometer` +
+ *     `setChronometerCountDown`) whose end (`when`) is still in the future (AOSP DeskClock
+ *     and other clock apps).
  *
- * So paused timers (no ticking chronometer), timers that already went off ("Time's up",
- * which counts up), stopwatches (`CATEGORY_STOPWATCH`, counting up) and timers drawn only in
- * a custom layout are not shown.
+ * Those are the only reliable places the end time is exposed; a countdown drawn in a custom
+ * (RemoteViews) layout isn't. So paused timers (no ticking countdown), timers that already
+ * went off ("Time's up", which counts up), stopwatches (`CATEGORY_STOPWATCH`, or counting up)
+ * and timers drawn only in a custom layout are not shown.
  */
 object TimerDetection {
     /** Clock apps whose ongoing countdown notifications are taken as timers. */
@@ -59,18 +78,40 @@ object TimerDetection {
     fun mayBeTimer(packageName: String, category: String?): Boolean =
         packageName in CLOCK_PACKAGES || category == Notification.CATEGORY_ALARM
 
-    /** When the timer in [n] goes off, or null if [n] isn't a running timer at [nowMillis]. */
-    fun endsAt(n: TimerNotification, nowMillis: Long): Long? {
+    /**
+     * When the timer in [n] goes off (wall-clock millis), or null if [n] isn't a running timer
+     * at [nowMillis]. [elapsedRealtimeMillis] is `SystemClock.elapsedRealtime()` read at the
+     * same moment, to place metric zero times on the wall clock. With several running
+     * countdowns in one notification, the earliest end wins.
+     */
+    fun endsAt(n: TimerNotification, nowMillis: Long, elapsedRealtimeMillis: Long): Long? {
         if (!mayBeTimer(n.packageName, n.category)) return null
         if (n.category == Notification.CATEGORY_STOPWATCH) return null
         if (!n.ongoing || n.groupSummary) return null
-        if (!n.showsChronometer || !n.chronometerCountsDown) return null
-        return n.whenMillis.takeIf { it > nowMillis }
+        val fromMetrics = n.metrics
+            .filter { it.countsDown && it.zeroElapsedRealtime > elapsedRealtimeMillis }
+            .minOfOrNull { nowMillis + (it.zeroElapsedRealtime - elapsedRealtimeMillis) }
+        val fromChronometer = n.whenMillis
+            .takeIf { n.showsChronometer && n.chronometerCountsDown && it > nowMillis }
+        return listOfNotNull(fromMetrics, fromChronometer).minOrNull()
     }
 
-    /** The timer to show: the one that goes off first, among those still running. */
-    fun <T> pick(timers: Iterable<T>, nowMillis: Long, endsAt: (T) -> Long): T? =
-        timers.filter { endsAt(it) > nowMillis }.minByOrNull(endsAt)
+    /**
+     * How close (either way) a countdown's end may be to the next alarm and still be taken for
+     * that alarm: a clock app's "upcoming alarm" notification counting down to it isn't a timer.
+     */
+    const val ALARM_MATCH_MS = 60_000L
+
+    /**
+     * The timer to show: the one that goes off first, among those still running. Countdowns
+     * ending within [ALARM_MATCH_MS] of [nextAlarmAtMillis] (the system's next alarm, if any)
+     * are skipped as "upcoming alarm" notifications.
+     */
+    fun <T> pick(timers: Iterable<T>, nowMillis: Long, nextAlarmAtMillis: Long? = null, endsAt: (T) -> Long): T? =
+        timers.filter { t ->
+            val end = endsAt(t)
+            end > nowMillis && (nextAlarmAtMillis == null || kotlin.math.abs(end - nextAlarmAtMillis) > ALARM_MATCH_MS)
+        }.minByOrNull(endsAt)
 }
 
 /** A countdown split for display: "4:32" or "1:02:03". */
