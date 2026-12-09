@@ -16,9 +16,11 @@ import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.PlacedTile
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 
 /*
  * The reflow preview (#74): while a dragged item hovers over occupied home cells, the items
@@ -61,7 +63,8 @@ internal fun ReflowPreviewEffect(vm: LauncherViewModel, drag: DragController, it
             }
             if (drag.reflow?.let { it.target == pos && it.basis === items } == true) return@collectLatest
             delay(REFLOW_HOVER_MS)
-            val moves = vm.reflowPreview(session.item, session.source.origin, pos, session.span)
+            // Off the main thread: the solver is bounded, but can take a few ms on a crowded page.
+            val moves = withContext(Dispatchers.Default) { vm.reflowPreview(session.item, session.source.origin, pos, session.span) }
             drag.reflow = moves?.takeIf { it.isNotEmpty() }?.let { ReflowPreview(pos, it, items) }
         }
     }

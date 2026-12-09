@@ -263,9 +263,10 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
             // Nothing is placed yet (a widget is bound first): the preview goes.
             reflow = null
             own(target)
-        } else if (!onDrop(s, target) || target !is DropTarget.Cell) {
+        } else if (!onDrop(s, target) || target !is DropTarget.Cell || reflow?.target != target.pos) {
             // Moved items stay where the preview put them until the new layout shows (see
-            // [ReflowPreviewEffect]); otherwise they go back now.
+            // [ReflowPreviewEffect]); otherwise they go back now. A preview for another cell
+            // (dropped before the debounce caught up) goes too.
             reflow = null
         }
     }
