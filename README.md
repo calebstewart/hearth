@@ -105,7 +105,15 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   not updates, apps re-enabled or back from being unavailable, a work profile being
   unpaused, or anything installed before Hearth first ran (or before a work profile was
   first seen). Hearth tells them apart by comparing each app list with the previous one and
-  checking the app was first installed after that list.
+  checking the app was first installed after that list. As on Pixel, only installs the user
+  asked for count: the system tells the default home app why each app was installed, and
+  apps restored onto a new phone, set up by the maker or carrier, pushed into a work profile
+  by its admin, or installed with `adb` are left in the drawer. (An app installed while
+  Hearth wasn't the default home app has no reason; it is still added, after waiting up to a
+  minute for one.) This
+  record isn't carried over by a backup: a restored copy is ignored. Misses, by design: an
+  install just before an app list that only partly loaded (e.g. a running but locked work
+  profile), or after the clock was set back.
 - Home stays in portrait on phones, as Pixel does, unless *Allow home screen rotation* is on
   (Home settings). On large screens (smallest width 600 dp and up) it always follows
   auto-rotate, and the option is hidden. In landscape, At a Glance and the dock move to

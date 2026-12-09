@@ -201,7 +201,7 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
                     val info = runCatching { launcherApps.getLauncherUserInfo(user) }.getOrNull()
                     val kind = profileKind(info?.userType)
                     val hidden = kind == ProfileKind.Private && info != null && isEntryPointHidden(info)
-                    ProfileInfo(user, kind, paused, hiddenWhenLocked = hidden)
+                    ProfileInfo(user, kind, paused, hiddenWhenLocked = hidden, kindKnown = info != null)
                 }
             }
         }
@@ -235,22 +235,32 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
             .sortedWith(compareBy(collator) { it.label })
     }
 
-    /**
-     * Kind of a profile other than our own, from its [type] (null before Android 15, where
-     * launchers can't see it, or if the lookup failed). Unknown profiles count as work, as in
-     * Launcher3. From 15, managed profiles are work, the private profile is private space, and
-     * any other type (e.g. a clone profile) is listed with the personal apps.
-     *
-     * The private profile is only listed at all while Hearth is the default home app, thanks to
-     * the ACCESS_HIDDEN_PROFILES permission (see the manifest).
-     */
-    private fun profileKind(type: String?): ProfileKind = when (type) {
-        UserManager.USER_TYPE_PROFILE_PRIVATE -> ProfileKind.Private
-        UserManager.USER_TYPE_PROFILE_MANAGED, null -> ProfileKind.Work
-        else -> ProfileKind.Personal
-    }
+    companion object {
+        private const val TAG = "AppRepository"
 
-    private companion object {
-        const val TAG = "AppRepository"
+        /**
+         * Kind of a profile other than our own, from its [type] (null before Android 15, where
+         * launchers can't see it, or if the lookup failed). Unknown profiles count as work, as in
+         * Launcher3. From 15, managed profiles are work, the private profile is private space, and
+         * any other type (e.g. a clone profile) is listed with the personal apps.
+         *
+         * The private profile is only listed at all while Hearth is the default home app, thanks to
+         * the ACCESS_HIDDEN_PROFILES permission (see the manifest).
+         */
+        private fun profileKind(type: String?): ProfileKind = when (type) {
+            UserManager.USER_TYPE_PROFILE_PRIVATE -> ProfileKind.Private
+            UserManager.USER_TYPE_PROFILE_MANAGED, null -> ProfileKind.Work
+            else -> ProfileKind.Personal
+        }
+
+        /**
+         * Kind of [user]'s profile, as [queryProfiles] sees it, or null if it can't be told
+         * for sure (Android 15+ and its type can't be read: it might be private space).
+         */
+        fun knownKindOf(launcherApps: LauncherApps, user: UserHandle): ProfileKind? = when {
+            user == Process.myUserHandle() -> ProfileKind.Personal
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM -> ProfileKind.Work
+            else -> runCatching { launcherApps.getLauncherUserInfo(user) }.getOrNull()?.let { profileKind(it.userType) }
+        }
     }
 }

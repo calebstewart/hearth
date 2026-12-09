@@ -48,7 +48,8 @@ import art.calebstew.launcher.data.moveInFolder
 import art.calebstew.launcher.data.removeDeep
 import art.calebstew.launcher.data.removeFromFolder
 import art.calebstew.launcher.data.ProfileKind
-import art.calebstew.launcher.data.SeenAppsStore
+import art.calebstew.launcher.data.NewInstallStore
+import art.calebstew.launcher.data.SESSION_WAIT_MS
 import art.calebstew.launcher.data.appsToAdd
 import art.calebstew.launcher.data.findNewInstalls
 import art.calebstew.launcher.data.tracksNewInstalls
@@ -64,6 +65,8 @@ import art.calebstew.launcher.predict.Predictor
 import art.calebstew.launcher.predict.UsageHistory
 import art.calebstew.launcher.system.SystemActions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -88,7 +91,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     val actions = SystemActions(app)
     private val history = UsageHistory(app)
     private val predictor = Predictor()
-    private val seenApps = SeenAppsStore(app)
+    private val newInstalls = NewInstallStore.get(app)
+
+    /** Bumped to look again at new apps still waiting for their install reason. */
+    private val newInstallRecheck = MutableStateFlow(0)
+    private var newInstallRecheckJob: Job? = null
 
     /** Apps with their profiles' states, published together. Drives the drawer. */
     val appsState: StateFlow<AppsState> = repo.state
@@ -227,13 +234,13 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
         // New installs (also those made while Hearth wasn't running) go on home if the
         // setting is on. Every listing is compared with the last one, setting on or not, so
-        // turning it on later doesn't bring a pile of apps installed meanwhile.
+        // turning it on later doesn't bring a pile of apps installed meanwhile. Looked at
+        // again when an install reason comes in, and once a waiting app has waited long enough.
         viewModelScope.launch(Dispatchers.IO) {
-            repo.state
-                .filter { it.profiles.isNotEmpty() }
+            combine(repo.state.filter { it.profiles.isNotEmpty() }, newInstalls.sessionsChanged, newInstallRecheck) { state, _, _ -> state }
                 .collect { state ->
                     try {
-                        addNewInstalls(state)
+                        if (addNewInstalls(state)) scheduleNewInstallRecheck()
                     } catch (e: Exception) {
                         // Never worth crashing home over; the next listing is compared afresh.
                         Log.w(TAG, "Can't check for new apps", e)
@@ -409,32 +416,62 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * ([findNewInstalls]) and, if *Add app icons to home screen* is on, put each newly
      * installed app in the first free home cell, unless it is already placed somewhere (in a
      * folder, in the dock, or as an entry that hasn't resolved yet). Never private space
-     * ([tracksNewInstalls]). What was seen is saved before anything is added, so a failure
-     * while adding can't make the same app come back on every start.
+     * ([tracksNewInstalls]), nor a profile whose kind isn't known. What was seen is saved
+     * before anything is added, so a failure while adding can't make the same app come back
+     * on every start.
+     *
+     * @return whether a new app is still waiting for its install reason.
      */
-    private fun addNewInstalls(state: AppsState) {
+    private fun addNewInstalls(state: AppsState): Boolean {
+        var waiting = false
         // Per profile: its newly installed packages, and its listed apps.
         val installed = state.profiles
-            .filter { tracksNewInstalls(it.kind, it.paused) }
+            .filter { tracksNewInstalls(it.kind, it.paused, it.kindKnown) }
             .mapNotNull { profile ->
                 val apps = state.apps.filter { it.key.user == profile.user }
                 val serial = repo.userSerial(profile.user)
                 // Nothing listed is a listing that failed: keep what was seen before.
                 if (apps.isEmpty() || serial < 0) return@mapNotNull null
                 val byPackage = apps.associateBy { it.packageName }
-                val check = findNewInstalls(seenApps.get(serial), byPackage.keys, state.listedAt) { pkg ->
-                    byPackage[pkg]?.let(repo::firstInstallTime)
-                }
-                seenApps.put(serial, check.seen)
+                val reasons = newInstalls.userInstalled(serial)
+                val now = System.currentTimeMillis()
+                val check = findNewInstalls(
+                    newInstalls.seen(serial),
+                    byPackage.keys,
+                    state.listedAt,
+                    now,
+                    firstInstallTime = { pkg -> byPackage[pkg]?.let(repo::firstInstallTime) },
+                    userInstalled = reasons::get,
+                )
+                newInstalls.putSeen(serial, check.seen, now)
+                if (check.seen.pending.isNotEmpty()) waiting = true
                 (check.installed to apps).takeIf { check.installed.isNotEmpty() }
             }
-        if (installed.isEmpty() || !settings.addNewApps.value) return
+        if (installed.isEmpty() || !settings.addNewApps.value || isLayoutSettling(System.currentTimeMillis())) return waiting
         prefs.updateWorkspace { start ->
             // Each package is checked against the layout as it was: adding one app can't
             // place another package's.
             installed
                 .flatMap { (packages, apps) -> appsToAdd(packages, apps, { it.packageName }) { prefs.isPlaced(WorkspaceItem.App(it.key), start) } }
                 .fold(start) { ws, app -> ws.add(WorkspaceItem.App(app.key), Container.Home, grid.value) ?: ws }
+        }
+        return waiting
+    }
+
+    /**
+     * Whether a layout restored from a backup or imported is still settling (its apps being
+     * reinstalled): new apps are then recorded as seen, but not added. Always false until
+     * the backup work (#89) exposes LauncherPrefs.isSettlingAfterTakeIn, which goes here.
+     */
+    @Suppress("UNUSED_PARAMETER", "SameReturnValue")
+    private fun isLayoutSettling(now: Long): Boolean = false
+
+    /** Look at new apps again once those waiting for their install reason have waited long enough. */
+    private fun scheduleNewInstallRecheck() {
+        newInstallRecheckJob?.cancel()
+        newInstallRecheckJob = viewModelScope.launch {
+            delay(SESSION_WAIT_MS + 1_000)
+            newInstallRecheck.value++
         }
     }
 
