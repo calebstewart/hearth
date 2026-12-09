@@ -110,12 +110,11 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   apps restored onto a new phone, set up by the maker or carrier, pushed into a work profile
   by its admin, or installed with `adb` are left in the drawer. (An app installed while
   Hearth wasn't the default home app has no reason; it is still added, after waiting up to a
-  minute for one.) This
-  record isn't carried over by a backup (a copy from another install is ignored), and for 72
-  hours after a layout is restored or imported only installs the system reported as the
-  user's own are added, since its apps are still being restored. Misses, by design: an
-  install just before an app list that only partly loaded (e.g. a running but locked work
-  profile), or after the clock was set back.
+  minute for one.) This record isn't carried over by a backup (a copy from another install
+  is ignored), and for 72 hours after a layout is restored or imported only installs the
+  system reported as the user's own are added, since its apps are still being restored.
+  Misses, by design: an install just before an app list that only partly loaded (e.g. a
+  running but locked work profile), or after the clock was set back.
 - Home stays in portrait on phones, as Pixel does, unless *Allow home screen rotation* is on
   (Home settings). On large screens (smallest width 600 dp and up) it always follows
   auto-rotate, and the option is hidden. In landscape, At a Glance and the dock move to
