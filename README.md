@@ -279,13 +279,18 @@ Each line is optional and only appears once it is set up:
   Best effort, since there's no API for other apps' timers: it reads the clock app's ongoing
   notification, and counts it when it comes from a known clock app (Google Clock, AOSP
   DeskClock, Samsung Clock, Fossify / Simple Clock) or has the *alarm* notification category,
-  *and* shows a chronometer counting down (`setUsesChronometer` + `setChronometerCountDown`,
-  whose `when` is the end time). Paused timers, timers that already went off, stopwatches and
-  timers drawn only in a custom notification layout don't show. With several, the one ending
-  first is shown.
+  *and* is ongoing with a countdown that is still running: either an Android 17
+  `Notification.MetricStyle` timer metric (`Metric.TimeDifference.forTimer`, what Google Clock
+  posts: read through the public API on Android 17, else from the notification extras), or a
+  chronometer counting down (`setUsesChronometer` + `setChronometerCountDown`, whose `when` is
+  the end time). Paused timers, timers that already went off, stopwatches and timers drawn
+  only in a custom notification layout don't show, nor does a countdown ending within a minute
+  of the next alarm (a clock app's "upcoming alarm" notification). With several, the one
+  ending first is shown.
 - **Next alarm**: a chip after the date (an alarm icon and "7:00 AM") when your next alarm
   goes off within 12 hours, from the system's next-alarm setting (no permission). Tap it to
-  open that alarm in its clock app.
+  open that alarm in its clock app (or the clock app's alarm list when the alarm didn't say
+  which screen shows it).
 - **Do Not Disturb**: a chip after the date while it's on (any mode but "all"). Tap it for the
   Do Not Disturb settings. No permission needed.
 - **Now playing**: needs notification access, as above. A music note and "Title · Artist" for

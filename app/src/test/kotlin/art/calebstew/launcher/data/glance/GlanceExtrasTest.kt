@@ -11,6 +11,7 @@ import java.io.File
 
 class GlanceExtrasTest {
     private val now = 1_000_000_000L
+    private val elapsed = 300_000_000L
 
     private fun timer(
         packageName: String = "com.google.android.deskclock",
@@ -20,32 +21,82 @@ class GlanceExtrasTest {
         chronometer: Boolean = true,
         countDown: Boolean = true,
         whenMillis: Long = now + 5 * 60_000L,
-    ) = TimerNotification(packageName, category, ongoing, groupSummary, chronometer, countDown, whenMillis)
+        metrics: List<TimerMetric> = emptyList(),
+    ) = TimerNotification(packageName, category, ongoing, groupSummary, chronometer, countDown, whenMillis, metrics)
 
     // --- Timers ---
 
     @Test
     fun `a clock app's countdown is a running timer ending at its when`() {
-        assertEquals(now + 5 * 60_000L, TimerDetection.endsAt(timer(), now))
-        assertEquals(now + 60_000L, TimerDetection.endsAt(timer(category = null, whenMillis = now + 60_000L), now))
+        assertEquals(now + 5 * 60_000L, TimerDetection.endsAt(timer(), now, elapsed))
+        assertEquals(now + 60_000L, TimerDetection.endsAt(timer(category = null, whenMillis = now + 60_000L), now, elapsed))
     }
 
     @Test
     fun `any app's alarm-category countdown counts, other apps' countdowns don't`() {
-        assertEquals(now + 5 * 60_000L, TimerDetection.endsAt(timer(packageName = "com.example.kitchentimer"), now))
-        assertNull(TimerDetection.endsAt(timer(packageName = "com.example.app", category = null), now))
-        assertNull(TimerDetection.endsAt(timer(packageName = "com.example.app", category = Notification.CATEGORY_PROGRESS), now))
+        assertEquals(now + 5 * 60_000L, TimerDetection.endsAt(timer(packageName = "com.example.kitchentimer"), now, elapsed))
+        assertNull(TimerDetection.endsAt(timer(packageName = "com.example.app", category = null), now, elapsed))
+        assertNull(TimerDetection.endsAt(timer(packageName = "com.example.app", category = Notification.CATEGORY_PROGRESS), now, elapsed))
     }
 
     @Test
     fun `paused, finished, counting up and non-ongoing notifications aren't running timers`() {
-        assertNull("paused: no chronometer", TimerDetection.endsAt(timer(chronometer = false), now))
-        assertNull("counting up (time's up, stopwatch)", TimerDetection.endsAt(timer(countDown = false), now))
-        assertNull("ended", TimerDetection.endsAt(timer(whenMillis = now), now))
-        assertNull("ended", TimerDetection.endsAt(timer(whenMillis = now - 1), now))
-        assertNull("not ongoing", TimerDetection.endsAt(timer(ongoing = false), now))
-        assertNull("group summary", TimerDetection.endsAt(timer(groupSummary = true), now))
-        assertNull("stopwatch", TimerDetection.endsAt(timer(category = Notification.CATEGORY_STOPWATCH), now))
+        assertNull("paused: no chronometer", TimerDetection.endsAt(timer(chronometer = false), now, elapsed))
+        assertNull("counting up (time's up, stopwatch)", TimerDetection.endsAt(timer(countDown = false), now, elapsed))
+        assertNull("ended", TimerDetection.endsAt(timer(whenMillis = now), now, elapsed))
+        assertNull("ended", TimerDetection.endsAt(timer(whenMillis = now - 1), now, elapsed))
+        assertNull("not ongoing", TimerDetection.endsAt(timer(ongoing = false), now, elapsed))
+        assertNull("group summary", TimerDetection.endsAt(timer(groupSummary = true), now, elapsed))
+        assertNull("stopwatch", TimerDetection.endsAt(timer(category = Notification.CATEGORY_STOPWATCH), now, elapsed))
+    }
+
+    /** Google Clock on Android 17 (#79): MetricStyle, no chronometer, no category. */
+    private fun metricTimer(vararg metrics: TimerMetric, packageName: String = "com.google.android.deskclock") =
+        timer(packageName = packageName, category = null, chronometer = false, countDown = false, whenMillis = now - 60_000L, metrics = metrics.toList())
+
+    @Test
+    fun `a MetricStyle countdown is a running timer, its zero time moved to the wall clock`() {
+        val sixHours = 6 * 60 * 60_000L
+        val metric = TimerMetric("6h Timer", zeroElapsedRealtime = elapsed + sixHours, countsDown = true)
+        assertEquals(now + sixHours, TimerDetection.endsAt(metricTimer(metric), now, elapsed))
+    }
+
+    @Test
+    fun `MetricStyle - the earliest running countdown wins, ended ones and stopwatches don't count`() {
+        val metrics = arrayOf(
+            TimerMetric("10m Timer", elapsed + 600_000L, countsDown = true),
+            TimerMetric("Ended", elapsed - 1_000L, countsDown = true),
+            TimerMetric("Stopwatch", elapsed + 1_000L, countsDown = false),
+            TimerMetric("2m Timer", elapsed + 120_000L, countsDown = true),
+        )
+        assertEquals(now + 120_000L, TimerDetection.endsAt(metricTimer(*metrics), now, elapsed))
+        assertNull("ended", TimerDetection.endsAt(metricTimer(TimerMetric(null, elapsed, true)), now, elapsed))
+        assertNull("stopwatch", TimerDetection.endsAt(metricTimer(TimerMetric(null, elapsed + 1_000L, false)), now, elapsed))
+        assertNull("no metrics", TimerDetection.endsAt(metricTimer(), now, elapsed))
+    }
+
+    @Test
+    fun `MetricStyle countdowns follow the same app, ongoing and category rules`() {
+        val metric = TimerMetric("Timer", elapsed + 60_000L, countsDown = true)
+        assertNull(TimerDetection.endsAt(metricTimer(metric, packageName = "com.example.delivery"), now, elapsed))
+        assertNull(TimerDetection.endsAt(metricTimer(metric).copy(ongoing = false), now, elapsed))
+        assertNull(TimerDetection.endsAt(metricTimer(metric).copy(category = Notification.CATEGORY_STOPWATCH), now, elapsed))
+    }
+
+    @Test
+    fun `a notification with both a chronometer and metrics ends at the earlier`() {
+        val n = timer(whenMillis = now + 300_000L, metrics = listOf(TimerMetric(null, elapsed + 90_000L, true)))
+        assertEquals(now + 90_000L, TimerDetection.endsAt(n, now, elapsed))
+        assertEquals(now + 300_000L, TimerDetection.endsAt(n.copy(metrics = listOf(TimerMetric(null, elapsed + 900_000L, true))), now, elapsed))
+    }
+
+    @Test
+    fun `a countdown to the next alarm is the upcoming-alarm notification, not a timer`() {
+        val alarmAt = now + 3_600_000L
+        val ends = listOf(alarmAt, alarmAt - 30_000L, now + 7_200_000L)
+        assertEquals(now + 7_200_000L, TimerDetection.pick(ends, now, alarmAt) { it })
+        assertEquals(alarmAt - 30_000L, TimerDetection.pick(ends, now, null) { it })
+        assertEquals(alarmAt - 61_000L, TimerDetection.pick(listOf(alarmAt - 61_000L), now, alarmAt) { it })
     }
 
     @Test
@@ -59,6 +110,7 @@ class GlanceExtrasTest {
     fun `the timer that goes off first is shown, ignoring ended ones`() {
         val ends = listOf(now + 90_000L, now - 1_000L, now + 30_000L, now + 600_000L)
         assertEquals(now + 30_000L, TimerDetection.pick(ends, now) { it })
+        assertEquals(now + 30_000L, TimerDetection.pick(ends, now, nextAlarmAtMillis = now + 12 * 3_600_000L) { it })
         assertNull(TimerDetection.pick(listOf(now - 1L, now), now) { it })
         assertNull(TimerDetection.pick(emptyList<Long>(), now) { it })
     }

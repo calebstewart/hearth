@@ -15,6 +15,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.AlarmClock
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -165,9 +166,13 @@ object GlanceSystem {
         return NowPlaying(track.title, track.artist, track.handle.packageName, track.handle.sessionActivity)
     }
 
-    /** The alarm's own screen in its clock app, or that app. */
+    /**
+     * The alarm's own screen in its clock app, or that app. An alarm set without a show
+     * intent (or one that can't be sent) opens the default clock app's alarm list instead.
+     */
     fun openAlarm(context: Context, alarm: NextAlarm) {
-        openPendingOrApp(context, alarm.showIntent, alarm.showIntent?.creatorPackage)
+        if (openPendingOrApp(context, alarm.showIntent, alarm.showIntent?.creatorPackage)) return
+        start(context, Intent(AlarmClock.ACTION_SHOW_ALARMS))
     }
 
     /** Do Not Disturb settings (Modes on Android 15+), else sound settings. */
@@ -179,9 +184,9 @@ object GlanceSystem {
     /**
      * Sends [intent] (an app's own "open" intent, e.g. a notification's or a media session's)
      * as tapping it in the shade would, else launches [packageName]. Home is visible, so it
-     * lends the PendingIntent its permission to start an activity.
+     * lends the PendingIntent its permission to start an activity. False if neither worked.
      */
-    fun openPendingOrApp(context: Context, intent: PendingIntent?, packageName: String?) {
+    fun openPendingOrApp(context: Context, intent: PendingIntent?, packageName: String?): Boolean {
         if (intent != null) {
             val options = ActivityOptions.makeBasic()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
@@ -193,10 +198,10 @@ object GlanceSystem {
             val sent = runCatching { intent.send(context, 0, null, null, null, null, options.toBundle()) }
                 .onFailure { Log.w(TAG, "can't send $intent", it) }
                 .isSuccess
-            if (sent) return
+            if (sent) return true
         }
-        val launch = packageName?.let { runCatching { context.packageManager.getLaunchIntentForPackage(it) }.getOrNull() } ?: return
-        start(context, launch)
+        val launch = packageName?.let { runCatching { context.packageManager.getLaunchIntentForPackage(it) }.getOrNull() } ?: return false
+        return start(context, launch)
     }
 
     private fun start(context: Context, intent: Intent): Boolean =

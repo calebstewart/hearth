@@ -8,11 +8,13 @@ import android.content.Context
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserHandle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import art.calebstew.launcher.data.glance.TimerDetection
+import art.calebstew.launcher.data.glance.TimerMetrics
 import art.calebstew.launcher.data.glance.TimerNotification
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -245,6 +247,7 @@ class NotificationDotsService : NotificationListenerService() {
             return emptyList()
         }
         val now = System.currentTimeMillis()
+        val elapsed = SystemClock.elapsedRealtime()
         // Per notification, so one app's odd notification can't throw out of the collector
         // (an uncaught exception there crashes the process). getBoolean already returns false
         // for a missing or mistyped extra.
@@ -260,8 +263,10 @@ class NotificationDotsService : NotificationListenerService() {
                     showsChronometer = extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) == true,
                     chronometerCountsDown = extras?.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN) == true,
                     whenMillis = n.`when`,
+                    // MetricStyle timers (Google Clock on Android 17); only for possible timers.
+                    metrics = if (TimerDetection.mayBeTimer(sbn.packageName, n.category)) TimerMetrics.read(this, n) else emptyList(),
                 )
-                TimerDetection.endsAt(facts, now)?.let { RunningTimer(sbn.key, it, sbn.packageName, n.contentIntent) }
+                TimerDetection.endsAt(facts, now, elapsed)?.let { RunningTimer(sbn.key, it, sbn.packageName, n.contentIntent) }
             }.onFailure { Log.w(TAG, "can't read ${sbn.key}", it) }.getOrNull()
         }
         timerKeys = timers.mapTo(HashSet()) { it.key }
