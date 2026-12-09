@@ -50,7 +50,12 @@ data class AppEntry(
  * reload's apps with another's profile states (e.g. an empty Work tab for a frame after
  * pausing, or a private section before its apps arrive).
  */
-data class AppsState(val apps: List<AppEntry> = emptyList(), val profiles: List<ProfileInfo> = emptyList()) {
+data class AppsState(
+    val apps: List<AppEntry> = emptyList(),
+    val profiles: List<ProfileInfo> = emptyList(),
+    /** Wall-clock time just before this was listed (0 before the first listing). */
+    val listedAt: Long = 0L,
+) {
     val work: WorkProfileState
         get() = workProfileState(profiles.filter { it.kind == ProfileKind.Work }.map { it.paused })
 
@@ -125,8 +130,9 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
 
     fun reload() {
         scope.launch(reloadDispatcher) {
+            val now = System.currentTimeMillis()
             val profiles = queryProfiles()
-            _state.value = AppsState(query(profiles), profiles)
+            _state.value = AppsState(query(profiles), profiles, now)
         }
     }
 
@@ -137,8 +143,9 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
      */
     fun refreshProfiles() {
         scope.launch(reloadDispatcher) {
+            val now = System.currentTimeMillis()
             val profiles = queryProfiles()
-            if (profiles != _state.value.profiles) _state.value = AppsState(query(profiles), profiles)
+            if (profiles != _state.value.profiles) _state.value = AppsState(query(profiles), profiles, now)
         }
     }
 
@@ -170,6 +177,15 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
     }.getOrElse { it !is PackageManager.NameNotFoundException }
 
     /**
+     * When [app]'s package was first installed in its profile, or null if that can't be read
+     * (uninstalled meanwhile, its profile went away, ...). A binder call: not on the main thread.
+     */
+    fun firstInstallTime(app: AppEntry): Long? = runCatching { app.info.firstInstallTime }
+        .onFailure { Log.w(TAG, "Can't read the install time of ${app.packageName}", it) }
+        .getOrNull()
+        ?.takeIf { it > 0 }
+
+    /**
      * Packages with an install in progress (Play restoring apps on a new phone, say), with
      * their profile, in every profile the launcher can see. Empty if they can't be listed.
      */
@@ -198,7 +214,7 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
                     val info = runCatching { launcherApps.getLauncherUserInfo(user) }.getOrNull()
                     val kind = profileKind(info?.userType)
                     val hidden = kind == ProfileKind.Private && info != null && isEntryPointHidden(info)
-                    ProfileInfo(user, kind, paused, hiddenWhenLocked = hidden)
+                    ProfileInfo(user, kind, paused, hiddenWhenLocked = hidden, kindKnown = info != null)
                 }
             }
         }
@@ -232,22 +248,32 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
             .sortedWith(compareBy(collator) { it.label })
     }
 
-    /**
-     * Kind of a profile other than our own, from its [type] (null before Android 15, where
-     * launchers can't see it, or if the lookup failed). Unknown profiles count as work, as in
-     * Launcher3. From 15, managed profiles are work, the private profile is private space, and
-     * any other type (e.g. a clone profile) is listed with the personal apps.
-     *
-     * The private profile is only listed at all while Hearth is the default home app, thanks to
-     * the ACCESS_HIDDEN_PROFILES permission (see the manifest).
-     */
-    private fun profileKind(type: String?): ProfileKind = when (type) {
-        UserManager.USER_TYPE_PROFILE_PRIVATE -> ProfileKind.Private
-        UserManager.USER_TYPE_PROFILE_MANAGED, null -> ProfileKind.Work
-        else -> ProfileKind.Personal
-    }
+    companion object {
+        private const val TAG = "AppRepository"
 
-    private companion object {
-        const val TAG = "AppRepository"
+        /**
+         * Kind of a profile other than our own, from its [type] (null before Android 15, where
+         * launchers can't see it, or if the lookup failed). Unknown profiles count as work, as in
+         * Launcher3. From 15, managed profiles are work, the private profile is private space, and
+         * any other type (e.g. a clone profile) is listed with the personal apps.
+         *
+         * The private profile is only listed at all while Hearth is the default home app, thanks to
+         * the ACCESS_HIDDEN_PROFILES permission (see the manifest).
+         */
+        private fun profileKind(type: String?): ProfileKind = when (type) {
+            UserManager.USER_TYPE_PROFILE_PRIVATE -> ProfileKind.Private
+            UserManager.USER_TYPE_PROFILE_MANAGED, null -> ProfileKind.Work
+            else -> ProfileKind.Personal
+        }
+
+        /**
+         * Kind of [user]'s profile, as [queryProfiles] sees it, or null if it can't be told
+         * for sure (Android 15+ and its type can't be read: it might be private space).
+         */
+        fun knownKindOf(launcherApps: LauncherApps, user: UserHandle): ProfileKind? = when {
+            user == Process.myUserHandle() -> ProfileKind.Personal
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM -> ProfileKind.Work
+            else -> runCatching { launcherApps.getLauncherUserInfo(user) }.getOrNull()?.let { profileKind(it.userType) }
+        }
     }
 }

@@ -94,10 +94,27 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   fit move to the nearest free cell, and dock items with no slot left move to the first
   free home cell.
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
-  grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
-  home screen rotation, restoring hidden suggestions, Usage access, notification dots,
-  calendar access, weather location and units, web search suggestions, contacts in search,
-  wallpaper and default home app.
+  grid size (4×4 to 5×6), adding new apps to home, dock and drawer suggestion toggles,
+  swipe-down for notifications, home screen rotation, restoring hidden suggestions, Usage
+  access, notification dots, calendar access, weather location and units, web search
+  suggestions, contacts in search, wallpaper and default home app.
+- **Add app icons to home screen** (on by default, as on Pixel; Home settings): a newly
+  installed personal or work app gets an icon in the first free home cell (on a new page if
+  they're all full), unless it is already on home, in the dock or in a folder. Never for
+  private space. Only real installs count, including ones made while Hearth wasn't running:
+  not updates, apps re-enabled or back from being unavailable, a work profile being
+  unpaused, or anything installed before Hearth first ran (or before a work profile was
+  first seen). Hearth tells them apart by comparing each app list with the previous one and
+  checking the app was first installed after that list. As on Pixel, only installs the user
+  asked for count: the system tells the default home app why each app was installed, and
+  apps restored onto a new phone, set up by the maker or carrier, pushed into a work profile
+  by its admin, or installed with `adb` are left in the drawer. (An app installed while
+  Hearth wasn't the default home app has no reason; it is still added, after waiting up to a
+  minute for one.) This record isn't carried over by a backup (a copy from another install
+  is ignored), and for 72 hours after a layout is restored or imported only installs the
+  system reported as the user's own are added, since its apps are still being restored.
+  Misses, by design: an install just before an app list that only partly loaded (e.g. a
+  running but locked work profile), or after the clock was set back.
 - Home stays in portrait on phones, as Pixel does, unless *Allow home screen rotation* is on
   (Home settings). On large screens (smallest width 600 dp and up) it always follows
   auto-rotate, and the option is hidden. In landscape, At a Glance and the dock move to

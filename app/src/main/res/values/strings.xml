@@ -211,6 +211,8 @@
     <string name="settings_home_screen">Home screen</string>
     <string name="settings_grid">Grid</string>
     <string name="settings_grid_summary">Apps that no longer fit move to the nearest free spot, or are removed if the grid is full.</string>
+    <string name="settings_add_new_apps">Add app icons to home screen</string>
+    <string name="settings_add_new_apps_summary">For new apps</string>
     <string name="settings_swipe_down">Swipe down for notifications</string>
     <string name="settings_swipe_down_summary">Swipe down anywhere on the home screen to open the notification shade</string>
     <string name="settings_rotation">Allow home screen rotation</string>

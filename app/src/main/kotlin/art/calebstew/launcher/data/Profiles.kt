@@ -8,13 +8,15 @@ enum class ProfileKind { Personal, Work, Private }
 /**
  * A user profile whose apps the launcher can show. [paused] is quiet mode: a paused work
  * profile, or a locked private space. [hiddenWhenLocked] is private space's "Hide private
- * space when it's locked" setting (Android 16+).
+ * space when it's locked" setting (Android 16+). [kindKnown] is false when, on Android 15+,
+ * the profile's type couldn't be read: it is then listed as work, but might be private space.
  */
 data class ProfileInfo(
     val user: UserHandle,
     val kind: ProfileKind,
     val paused: Boolean,
     val hiddenWhenLocked: Boolean = false,
+    val kindKnown: Boolean = true,
 )
 
 /** State of the work profile, as far as the drawer is concerned. */

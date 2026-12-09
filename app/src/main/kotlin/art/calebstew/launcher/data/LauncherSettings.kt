@@ -46,6 +46,14 @@ class LauncherSettings(context: Context) {
     private val _iconShape = MutableStateFlow(readIconShape())
     val iconShape: StateFlow<IconShape> = _iconShape.asStateFlow()
 
+    private val _addNewApps = MutableStateFlow(prefs.getBoolean(KEY_ADD_NEW_APPS, true))
+
+    /**
+     * Newly installed apps (personal and work, never private space) get an icon on home.
+     * On by default, as on Pixel.
+     */
+    val addNewApps: StateFlow<Boolean> = _addNewApps.asStateFlow()
+
     private val _allowRotation = MutableStateFlow(prefs.getBoolean(KEY_ALLOW_ROTATION, false))
 
     /** Home follows the device's rotation. Off, it stays in portrait, as Pixel on phones. */
@@ -88,6 +96,7 @@ class LauncherSettings(context: Context) {
             KEY_THEMED_ICONS -> _themedIcons.value = prefs.getBoolean(key, false)
             KEY_ICON_SHAPE -> _iconShape.value = readIconShape()
             KEY_ALLOW_ROTATION -> _allowRotation.value = prefs.getBoolean(key, false)
+            KEY_ADD_NEW_APPS -> _addNewApps.value = prefs.getBoolean(key, true)
             KEY_WEB_SUGGESTIONS -> _webSuggestions.value = prefs.getBoolean(key, false)
             KEY_CONTACTS_SEARCH -> _contactsSearch.value = prefs.getBoolean(key, false)
         }
@@ -106,6 +115,7 @@ class LauncherSettings(context: Context) {
     fun setThemedIcons(on: Boolean) = prefs.edit { putBoolean(KEY_THEMED_ICONS, on) }
     fun setIconShape(shape: IconShape) = prefs.edit { putString(KEY_ICON_SHAPE, shape.name) }
     fun setAllowRotation(on: Boolean) = prefs.edit { putBoolean(KEY_ALLOW_ROTATION, on) }
+    fun setAddNewApps(on: Boolean) = prefs.edit { putBoolean(KEY_ADD_NEW_APPS, on) }
     fun setWebSuggestions(on: Boolean) = prefs.edit { putBoolean(KEY_WEB_SUGGESTIONS, on) }
     fun setContactsSearch(on: Boolean) = prefs.edit { putBoolean(KEY_CONTACTS_SEARCH, on) }
 
@@ -168,6 +178,7 @@ class LauncherSettings(context: Context) {
                 KEY_THEMED_ICONS to Boolean::class,
                 KEY_ICON_SHAPE to String::class,
                 KEY_ALLOW_ROTATION to Boolean::class,
+                KEY_ADD_NEW_APPS to Boolean::class,
                 KEY_WEB_SUGGESTIONS to Boolean::class,
                 KEY_CONTACTS_SEARCH to Boolean::class,
             )
@@ -179,6 +190,7 @@ class LauncherSettings(context: Context) {
         private const val KEY_THEMED_ICONS = "themed_icons"
         private const val KEY_ICON_SHAPE = "icon_shape"
         private const val KEY_ALLOW_ROTATION = "allow_rotation"
+        private const val KEY_ADD_NEW_APPS = "add_new_apps"
         private const val KEY_WEB_SUGGESTIONS = "web_suggestions"
         private const val KEY_CONTACTS_SEARCH = "contacts_search"
         private const val KEY_CONTACTS_ASKED = "contacts_permission_asked"
