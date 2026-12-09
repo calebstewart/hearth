@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
         resumePendingWidget(savedInstanceState)
         setContent {
             LauncherTheme {
-                HomeScreen(vm, events, onAddWidget = ::addWidget)
+                HomeScreen(vm, events, onAddWidget = ::addWidget, onReAddWidget = ::reAddWidget)
             }
         }
         // Portrait unless "Allow home screen rotation" is on, following the setting live.
@@ -157,22 +157,33 @@ class MainActivity : ComponentActivity() {
      * fits. Backing out of any step frees the id.
      */
     private fun addWidget(info: AppWidgetProviderInfo, target: ItemPos?) {
-        val pending = vm.beginAddWidget(info, target) ?: return toast(R.string.add_widget_failed)
+        bind(vm.beginAddWidget(info, target) ?: return toast(R.string.add_widget_failed))
+    }
+
+    /**
+     * Add again the widget of the *Re-add widget* placeholder at [pos] (from a restored or
+     * imported layout), as [addWidget] does, into the placeholder's place.
+     */
+    private fun reAddWidget(pos: ItemPos) {
+        bind(vm.beginReAddWidget(pos) ?: return toast(R.string.add_widget_failed))
+    }
+
+    private fun bind(pending: PendingWidget) {
         val options = sizeOptions(pending.span, vm.gridCells())
         val bound = runCatching {
-            vm.widgets.manager.bindAppWidgetIdIfAllowed(pending.appWidgetId, info.profile, info.provider, options)
-        }.onFailure { Log.w(TAG, "binding ${info.provider} failed", it) }.getOrDefault(false)
+            vm.widgets.manager.bindAppWidgetIdIfAllowed(pending.appWidgetId, pending.user, pending.provider, options)
+        }.onFailure { Log.w(TAG, "binding ${pending.provider} failed", it) }.getOrDefault(false)
         if (bound) {
             afterBind(pending)
             return
         }
         val ask = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, pending.appWidgetId)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.profile)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, pending.provider)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, pending.user)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
         runCatching { bindWidget.launch(ask) }.onFailure {
-            Log.w(TAG, "can't ask to bind ${info.provider}", it)
+            Log.w(TAG, "can't ask to bind ${pending.provider}", it)
             vm.cancelAddWidget(pending)
             toast(R.string.add_widget_failed)
         }

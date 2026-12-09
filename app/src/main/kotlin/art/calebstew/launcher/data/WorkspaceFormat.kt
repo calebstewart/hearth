@@ -34,6 +34,9 @@ data class StoredLayout(val workspace: Workspace<StoredItem> = Workspace(), val 
  *    unknown to them. Items in a folder this build can't read are kept as they are (see
  *    [StoredItem.Folder]); a folder in a folder, a widget in a folder, or a folder with a
  *    span is not something this build writes, so it reads such an item as unreadable.
+ *    A widget without an `id` is one to add again ([StoredItem.PendingWidget]: its layout
+ *    came from another device). Older v3 builds keep it as an opaque entry, since they
+ *    require the id.
  *
  * In versions 1 and 2 the key is `<flattened component>#<user serial>`.
  *
@@ -86,6 +89,20 @@ object WorkspaceFormat {
         val item = runCatching { JSONObject(line).opt("item") as? JSONObject }.getOrNull() ?: return null
         if (item.string("kind") != KIND_WIDGET) return null
         return item.int("id")?.takeIf { it > 0 }
+    }
+
+    /**
+     * A v3 [line] (or a folder item kept as `{"item": ...}`) with its widget id removed, so
+     * a widget line this build can't read no longer claims an id of this device's widget
+     * host ([LayoutRestore]). Any other line is returned unchanged.
+     */
+    fun withoutWidgetId(line: String): String {
+        if (widgetIdIn(line) == null) return line
+        return runCatching {
+            val obj = JSONObject(line)
+            (obj.opt("item") as JSONObject).remove("id")
+            obj.toString()
+        }.getOrDefault(line)
     }
 
     /** The app key used by versions 1 and 2 (and the pre-v1 dock list). */
@@ -157,7 +174,7 @@ object WorkspaceFormat {
             // Spans that are there but not valid, or a widget in the dock: not something this
             // build would write, so keep the line as it is.
             ?.takeIf { obj.validSpan("spanX") && obj.validSpan("spanY") }
-            ?.takeUnless { it is StoredItem.Widget && pos.container == Container.Dock }
+            ?.takeUnless { (it is StoredItem.Widget || it is StoredItem.PendingWidget) && pos.container == Container.Dock }
             ?.takeUnless { it is StoredItem.Folder && span != Span.ONE }
             ?: StoredItem.Opaque(line, spanX = span.x, spanY = span.y)
         return PlacedItem(item, pos, span)
@@ -192,6 +209,11 @@ object WorkspaceFormat {
             .put("id", item.appWidgetId)
             .put("provider", item.provider)
             .put("user", item.userSerial)
+        // A widget without an id: one to add again.
+        is StoredItem.PendingWidget -> JSONObject()
+            .put("kind", KIND_WIDGET)
+            .put("provider", item.provider)
+            .put("user", item.userSerial)
         is StoredItem.Folder -> JSONObject()
             .put("kind", KIND_FOLDER)
             .put("id", item.id)
@@ -205,7 +227,7 @@ object WorkspaceFormat {
         is StoredItem.Opaque -> runCatching { JSONObject(child.line).opt("item") }.getOrNull()
         is StoredItem.App, is StoredItem.Shortcut -> encodeItem(child)
         // Never put in a folder; if one is, it can't be written there.
-        is StoredItem.Widget, is StoredItem.Folder -> null
+        is StoredItem.Widget, is StoredItem.PendingWidget, is StoredItem.Folder -> null
     }
 
     private fun decodeItem(obj: JSONObject): StoredItem? {
@@ -222,9 +244,11 @@ object WorkspaceFormat {
                 StoredItem.Shortcut(packageName, id, user)
             }
             KIND_WIDGET -> {
+                val provider = obj.string("provider")?.takeIf { '/' in it } ?: return null
+                // No id: a widget to add again (restored from another device).
+                if (!obj.has("id")) return StoredItem.PendingWidget(provider, user)
                 // AppWidgetManager.INVALID_APPWIDGET_ID is 0; real ids are positive.
                 val id = obj.int("id")?.takeIf { it > 0 } ?: return null
-                val provider = obj.string("provider")?.takeIf { '/' in it } ?: return null
                 StoredItem.Widget(id, provider, user)
             }
             else -> null

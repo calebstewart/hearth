@@ -2,9 +2,14 @@ package art.calebstew.launcher.data
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import androidx.core.content.edit
+import art.calebstew.launcher.backup.Backup
+import art.calebstew.launcher.backup.InstallId
 import art.calebstew.launcher.safemode.SafeModeLayout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,7 +28,16 @@ import kotlinx.coroutines.flow.asStateFlow
  * ([reconcileProfiles]), or by the user.
  */
 class LauncherPrefs private constructor(context: Context) {
-    private val prefs = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+    private val appContext = context
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * When the layout was last taken in, and which of its apps were installed since
+     * ([LayoutRestore.Settling]). Kept on this device (a prefs file that isn't backed up):
+     * it is about this install's take-in, not part of the layout. Before [_workspace]:
+     * loading writes it.
+     */
+    private val settlingPrefs = context.getSharedPreferences(SETTLING_PREFS, Context.MODE_PRIVATE)
     private val userManager = context.getSystemService(UserManager::class.java)
 
     /** Stored lines that have no usable position; written back after the layout on save. */
@@ -62,10 +76,67 @@ class LauncherPrefs private constructor(context: Context) {
         return true
     }
 
-    /** Forget items (apps, shortcuts and widgets, in folders too) whose package is no longer installed. */
-    fun pruneUninstalled(isInstalled: (packageName: String, user: UserHandle) -> Boolean) {
-        updateWorkspace { ws -> ws.removeDeep(folders) { it is WorkspaceItem.Resolved && !isInstalled(it.packageName, it.user) } }
+    /**
+     * Forget items (apps, shortcuts and widgets, in folders too) whose package is no longer
+     * installed. Not those with an install in progress ([installing]), nor, for a while after
+     * a layout was taken in, those whose app hasn't been installed yet: on a new phone the
+     * restored apps are still arriving ([LayoutRestore.mayPrune]). They show as missing
+     * meanwhile, and become normal icons once their app is installed.
+     */
+    fun pruneUninstalled(isInstalled: (packageName: String, user: UserHandle) -> Boolean, installing: Set<Pair<String, UserHandle>> = emptySet()) {
+        val now = System.currentTimeMillis()
+        val settling = settling()?.takeIf { it.isActive(now) }
+        updateWorkspace { ws ->
+            val packages = ws.entries(folders).mapNotNullTo(HashSet()) { entry ->
+                (entry.key as? WorkspaceItem.Resolved)?.let { it.packageName to it.user }
+            }
+            val installed = packages.filterTo(HashSet()) { (pkg, user) -> isInstalled(pkg, user) }
+            val seen = settling?.let { s -> s.seen + installed.map { (pkg, user) -> packageKey(pkg, user) } }
+            if (settling != null && seen != settling.seen) settlingPrefs.edit { putStringSet(KEY_SEEN, seen) }
+            val current = settling?.copy(seen = seen.orEmpty())
+            ws.removeDeep(folders) { item ->
+                item is WorkspaceItem.Resolved && LayoutRestore.mayPrune(
+                    key = packageKey(item.packageName, item.user),
+                    installed = (item.packageName to item.user) in installed,
+                    installing = (item.packageName to item.user) in installing,
+                    settling = current,
+                    now = now,
+                )
+            }
+        }
     }
+
+    private fun packageKey(packageName: String, user: UserHandle) =
+        LayoutRestore.packageKey(packageName, userManager.getSerialNumberForUser(user))
+
+    private fun settling(): LayoutRestore.Settling? {
+        if (!settlingPrefs.contains(KEY_TAKEN_IN_AT)) return null
+        return LayoutRestore.Settling(
+            since = settlingPrefs.getLong(KEY_TAKEN_IN_AT, 0L),
+            seen = settlingPrefs.getStringSet(KEY_SEEN, emptySet())!!.toSet(),
+        )
+    }
+
+    /** A layout is being taken in now: its apps may still be on their way. Written before the layout. */
+    private fun markTakenIn() =
+        settlingPrefs.edit(commit = true) { putLong(KEY_TAKEN_IN_AT, System.currentTimeMillis()).remove(KEY_SEEN) }
+
+    /**
+     * When the layout was last taken in from another install (restored from a backup, or
+     * imported from a file), in ms since the epoch; null if it never was. Persisted, and
+     * kept on this device only.
+     */
+    fun layoutTakenInAt(): Long? = settling()?.since
+
+    /**
+     * Whether a layout was taken in less than [LayoutRestore.SETTLE_MS] ago: apps of a
+     * restore may still be installing. Things that react to new installs (adding new apps
+     * to home, say) should hold back meanwhile, or every restored app looks new.
+     */
+    fun isSettlingAfterTakeIn(now: Long = System.currentTimeMillis()): Boolean = settling()?.isActive(now) == true
+
+    /** The profile with stored serial number [serial], or null if there is none. */
+    fun userFor(serial: Long): UserHandle? = runCatching { userManager.getUserForSerialNumber(serial) }.getOrNull()
 
     /**
      * Resolve entries whose profile is available again, and drop those of profiles that were
@@ -129,43 +200,144 @@ class LauncherPrefs private constructor(context: Context) {
     }
 
     // Must not touch _workspace: also called from its initializer (migration).
-    private fun persist(ws: Workspace<WorkspaceItem>) {
+    // [also] goes in the same edit: a migration's or a take-in's other changes, so a process
+    // killed in between never leaves the new layout with the old bookkeeping.
+    private fun persist(ws: Workspace<WorkspaceItem>, also: SharedPreferences.Editor.() -> Unit = {}) {
         val text = WorkspaceFormat.encode(ws.mapKeysNotNull(::toStored), unplaced)
-        prefs.edit { putString(workspaceKey(WorkspaceFormat.CURRENT), text) }
+        prefs.edit {
+            putString(workspaceKey(WorkspaceFormat.CURRENT), text)
+            also()
+        }
     }
 
     /**
      * Load the newest stored layout. An older format is migrated: re-saved in the current
-     * format, then the old entry is removed.
+     * format, then the old entry is removed. A layout written by another install (restored
+     * from a backup, see [isForeign]) is first taken in ([LayoutRestore]) and re-saved.
+     * Either way the stored layout is this install's from then on ([claim]).
      */
     private fun loadWorkspace(): Workspace<WorkspaceItem> {
+        val foreign = isForeign()
+        if (foreign) {
+            Log.i(TAG, "taking in a layout from another install")
+            // Before the layout: killed in between, the next start takes it in again anyway.
+            markTakenIn()
+        }
+        val ws = loadStored(foreign)
+        // Usually done already, with the re-saved layout; not when there was none to load.
+        prefs.edit { claim(foreign) }
+        return ws
+    }
+
+    private fun loadStored(foreign: Boolean): Workspace<WorkspaceItem> {
         for (version in WorkspaceFormat.CURRENT downTo 1) {
             val saved = prefs.getString(workspaceKey(version), null) ?: continue
-            val layout = WorkspaceFormat.decode(saved, version)
+            val layout = WorkspaceFormat.decode(saved, version).let { if (foreign) adopt(it) else it }
             unplaced = layout.unplaced
             val ws = layout.workspace.mapKeysNotNull(::fromStored).collapseFolders(folders).removeEmptyPages()
-            if (version != WorkspaceFormat.CURRENT) {
-                persist(ws)
-                prefs.edit { remove(workspaceKey(version)) }
+            // The taken-in layout and the claim go in one edit: taking in a layout that was
+            // already taken in would map its serials a second time.
+            if (version != WorkspaceFormat.CURRENT || foreign) {
+                persist(ws) {
+                    if (version != WorkspaceFormat.CURRENT) remove(workspaceKey(version))
+                    claim(foreign)
+                }
             }
             return ws
         }
-        return migrateLegacyDock()
+        return migrateLegacyDock(foreign)
     }
 
     /** v0.0.1 stored the dock as an ordered list under "dock"; map it onto slots 0..n. */
-    private fun migrateLegacyDock(): Workspace<WorkspaceItem> {
+    private fun migrateLegacyDock(foreign: Boolean): Workspace<WorkspaceItem> {
         val legacy = prefs.getString(KEY_LEGACY_DOCK, null) ?: return Workspace()
+        val from = storedMainSerial()
         val items = legacy.lineSequence()
             .filter { it.isNotBlank() }
-            .mapNotNull { line -> WorkspaceFormat.decodeLegacyKey(line)?.let(::fromStored) }
+            .mapNotNull { line -> WorkspaceFormat.decodeLegacyKey(line) }
+            .map { if (foreign) LayoutRestore.adoptItem(it, from, mainSerial) else it }
+            .map(::fromStored)
             .mapIndexed { i, item -> PlacedItem(item, ItemPos(Container.Dock, i)) }
             .toList()
         val ws = Workspace(items)
-        persist(ws)
-        prefs.edit { remove(KEY_LEGACY_DOCK) }
+        persist(ws) {
+            remove(KEY_LEGACY_DOCK)
+            claim(foreign)
+        }
         return ws
     }
+
+    // Layouts from other installs (Android Backup, or a file).
+
+    /** This install's main profile (the one Hearth runs in), as a serial number. */
+    private val mainSerial: Long get() = userManager.getSerialNumberForUser(Process.myUserHandle())
+
+    /** The main profile's serial recorded with the stored layout, or null if none is. */
+    private fun storedMainSerial(): Long? = if (prefs.contains(KEY_MAIN_SERIAL)) prefs.getLong(KEY_MAIN_SERIAL, 0L) else null
+
+    /**
+     * Whether the stored layout was written by another install: it says whose it is, and
+     * that isn't this install. A layout written before installs were recorded is taken to
+     * be this install's, unless a restore marked it ([Backup.onRestoreFinished]).
+     */
+    private fun isForeign(): Boolean {
+        val origin = prefs.getString(KEY_ORIGIN, null) ?: return false
+        return origin != InstallId.get(appContext)
+    }
+
+    /**
+     * Record the stored layout as this install's, with this install's main profile serial.
+     * If it was [foreign], safe mode's copy of an earlier layout goes too: it is the other
+     * install's, and its widget ids would be another widget's here, so it can't be put back.
+     */
+    private fun SharedPreferences.Editor.claim(foreign: Boolean) {
+        if (foreign) remove(SafeModeLayout.KEY_BACKUP)
+        val install = InstallId.get(appContext)
+        val serial = mainSerial
+        if (prefs.getString(KEY_ORIGIN, null) == install && storedMainSerial() == serial) return
+        putString(KEY_ORIGIN, install).putLong(KEY_MAIN_SERIAL, serial)
+    }
+
+    /**
+     * [layout] from another install, for this one ([LayoutRestore.adopt]); [from] is that
+     * install's main profile serial, if known. If taking it in fails, which it shouldn't, its
+     * widgets are left out rather than ever used with ids that belong to another device.
+     */
+    private fun adopt(layout: StoredLayout, from: Long? = storedMainSerial()): StoredLayout =
+        runCatching { LayoutRestore.adopt(layout, from, mainSerial) }.getOrElse { e ->
+            Log.w(TAG, "taking in the layout failed; leaving its widgets out", e)
+            StoredLayout(
+                Workspace(layout.workspace.items.filterNot { hasWidgetId(it.key) }),
+                layout.unplaced.filter { WorkspaceFormat.widgetIdIn(it) == null },
+            )
+        }
+
+    /** Whether [item] (or an item in it) claims a widget id: a widget, or an unreadable widget line. */
+    private fun hasWidgetId(item: StoredItem): Boolean = when (item) {
+        is StoredItem.Widget -> true
+        is StoredItem.Opaque -> WorkspaceFormat.widgetIdIn(item.line) != null
+        is StoredItem.Folder -> item.children.any(::hasWidgetId)
+        else -> false
+    }
+
+    /**
+     * Replace the layout with [layout], written by another install (or an earlier one)
+     * whose main profile had serial [mainSerial] (null if unknown): an imported file. Its
+     * widgets become *Re-add widget* placeholders. Widgets of the current layout are freed
+     * as they leave it, as with any removal.
+     */
+    @Synchronized
+    fun replaceWithForeign(layout: StoredLayout, mainSerial: Long?) {
+        val adopted = adopt(layout, mainSerial)
+        // Its apps may not all be installed here yet.
+        markTakenIn()
+        unplaced = adopted.unplaced
+        saveWorkspace(adopted.workspace.mapKeysNotNull(::fromStored).collapseFolders(folders).removeEmptyPages())
+    }
+
+    /** The layout in the current stored format, with this install's main profile serial: for export. */
+    fun exportLayout(): Pair<String, Long> =
+        WorkspaceFormat.encode(_workspace.value.mapKeysNotNull(::toStored), unplaced) to mainSerial
 
     private fun toStored(item: WorkspaceItem): StoredItem = when (item) {
         is WorkspaceItem.App -> StoredItem.App(item.key.component.flattenToString(), serialOf(item.user))
@@ -201,7 +373,8 @@ class LauncherPrefs private constructor(context: Context) {
             if (provider != null && user != null) WorkspaceItem.Widget(item.appWidgetId, provider, user) else null
         }
         // Folders are never unresolved (fromStored); unreadable entries never resolve.
-        is StoredItem.Folder, is StoredItem.Opaque -> null
+        // A widget to add again only becomes a widget once re-added (with a new id).
+        is StoredItem.Folder, is StoredItem.Opaque, is StoredItem.PendingWidget -> null
     }
 
     companion object {
@@ -211,6 +384,24 @@ class LauncherPrefs private constructor(context: Context) {
          */
         private fun workspaceKey(version: Int) = "workspace_v$version"
         private const val KEY_LEGACY_DOCK = "dock"
+        private const val TAG = "LauncherPrefs"
+
+        /** The layout's prefs file: backed up ([Backup]). */
+        const val PREFS = "launcher"
+
+        /**
+         * The install that wrote the stored layout ([InstallId]), or [Backup.RESTORED] once a
+         * restore put it there. Absent before installs were recorded.
+         */
+        const val KEY_ORIGIN = "layout_origin"
+
+        /** The serial number of the main profile of the install that wrote the stored layout. */
+        private const val KEY_MAIN_SERIAL = "layout_main_user"
+
+        /** [settlingPrefs]' file: not backed up (not in data_extraction_rules.xml). */
+        private const val SETTLING_PREFS = "layout_settling"
+        private const val KEY_TAKEN_IN_AT = "taken_in_at"
+        private const val KEY_SEEN = "seen_installed"
 
         @Volatile private var instance: LauncherPrefs? = null
 
