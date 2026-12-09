@@ -65,7 +65,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.DockSlot
 import art.calebstew.launcher.FolderDrop
@@ -154,8 +153,8 @@ fun HomeScreen(
         drag.edgeWidthPx = PAGE_EDGE_WIDTH.toPx()
         drag.widgetInsetPx = WidgetInset.toPx()
         drag.iconRadiusPx = FOLDER_HOVER_RADIUS.toPx()
-        // An icon sits above its cell's centre by half its label (6 dp gap + a 12 sp line).
-        drag.iconOffsetYPx = -(6.dp.toPx() + 16.sp.toPx()) / 2
+        // An icon sits above its cell's centre by half its label (the gap and one line).
+        drag.iconOffsetYPx = -(IconLabelGap.toPx() + IconLabelLineHeight.toPx()) / 2
     }
     val folderUi = remember { FolderUi() }
 
@@ -241,7 +240,7 @@ fun HomeScreen(
     // Back deselects a selected widget (the drawer's handler below takes over while it shows).
     BackHandler(enabled = widgetUi.selection is WidgetSelection.Selected) { widgetUi.deselect() }
     // Back closes an open folder.
-    BackHandler(enabled = folderUi.openId != null) { folderUi.close() }
+    BackHandler(enabled = folderUi.openId != null) { folderUi.animateClose() }
 
     // Predictive back: the drawer sinks slightly with the back gesture, then closes or
     // springs back if the gesture is cancelled.
@@ -352,6 +351,7 @@ fun HomeScreen(
                 )
 
                 FolderPanel(vm, folderUi)
+                FolderChooser(vm, folderUi)
 
                 // In this window rather than a dialog's, so a widget can be dragged out of it
                 // onto home (it stays composed, unseen, until that drag ends).
@@ -621,6 +621,7 @@ private fun HomeGrid(
                         is Tile.App -> AppIcon(
                             app = tile.app,
                             vm = vm,
+                            modifier = Modifier.placedItemActions(vm, WorkspaceItem.App(tile.app.key), pos, remove),
                             onWallpaper = true,
                             showLabel = icon.showLabel,
                             iconSize = icon.size,
@@ -632,6 +633,7 @@ private fun HomeGrid(
                             shortcut = tile.shortcut,
                             dragSource = DragSource.Placed(pos),
                             vm = vm,
+                            modifier = Modifier.placedItemActions(vm, WorkspaceItem.Shortcut(tile.shortcut.key), pos, remove),
                             showLabel = icon.showLabel,
                             iconSize = icon.size,
                             hidden = drag.isDragSource(pos),
@@ -652,7 +654,7 @@ private fun HomeGrid(
                             tile = tile,
                             pos = pos,
                             vm = vm,
-                            onOpen = { folderUi.open(tile.folder.id) },
+                            onOpen = { anchor -> folderUi.open(tile.folder.id, anchor) },
                             showLabel = icon.showLabel,
                             iconSize = icon.size,
                             hidden = drag.isDragSource(pos),
@@ -714,14 +716,16 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
             return
         }
         is Tile.Shortcut -> {
+            val actions = listOf(IconMenuAction(R.string.remove_from_dock) { vm.remove(slot.pos) })
             ShortcutIcon(
                 shortcut = tile.shortcut,
                 dragSource = DragSource.Placed(slot.pos),
                 vm = vm,
+                modifier = Modifier.placedItemActions(vm, WorkspaceItem.Shortcut(tile.shortcut.key), slot.pos, actions),
                 showLabel = false,
                 iconSize = iconSize,
                 hidden = hidden,
-                menuActions = listOf(IconMenuAction(R.string.remove_from_dock) { vm.remove(slot.pos) }),
+                menuActions = actions,
             )
             return
         }
@@ -741,7 +745,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
                 tile = tile,
                 pos = slot.pos,
                 vm = vm,
-                onOpen = { folderUi.open(tile.folder.id) },
+                onOpen = { anchor -> folderUi.open(tile.folder.id, anchor) },
                 showLabel = false,
                 iconSize = iconSize,
                 hidden = hidden,
@@ -751,24 +755,30 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
         }
         is Tile.App -> tile.app
     }
+    val menuActions = if (slot.pinned) {
+        listOf(IconMenuAction(R.string.remove_from_dock) { vm.remove(slot.pos) })
+    } else {
+        listOf(
+            IconMenuAction(R.string.pin_to_dock) { vm.drop(WorkspaceItem.App(app.key), ItemOrigin.New, slot.pos) },
+            IconMenuAction(R.string.add_to_home_screen) { vm.addToHome(app.key) },
+            IconMenuAction(R.string.dont_suggest_app) { vm.dontSuggest(app) },
+        )
+    }
     AppIcon(
         app = app,
         vm = vm,
+        modifier = if (slot.pinned) {
+            Modifier.placedItemActions(vm, WorkspaceItem.App(app.key), slot.pos, menuActions)
+        } else {
+            Modifier.iconActions(menuActions, menuActions.map { stringResource(it.label) })
+        },
         onWallpaper = true,
         showLabel = false,
         iconSize = iconSize,
         // Dragging a suggestion pins a new placement; a pinned app moves.
         dragSource = if (slot.pinned) DragSource.Placed(slot.pos) else DragSource.New,
         hidden = hidden,
-        menuActions = if (slot.pinned) {
-            listOf(IconMenuAction(R.string.remove_from_dock) { vm.remove(slot.pos) })
-        } else {
-            listOf(
-                IconMenuAction(R.string.pin_to_dock) { vm.drop(WorkspaceItem.App(app.key), ItemOrigin.New, slot.pos) },
-                IconMenuAction(R.string.add_to_home_screen) { vm.addToHome(app.key) },
-                IconMenuAction(R.string.dont_suggest_app) { vm.dontSuggest(app) },
-            )
-        },
+        menuActions = menuActions,
     )
 }
 
