@@ -208,6 +208,80 @@ class NewInstallsTest {
         assertEquals(listOf("slack"), result.installed)
     }
 
+    /** [count] apps `app0`, `app1`, ... first installed at 5_000, 5_001, ... */
+    private fun batch(count: Int): Map<String, Long> = (0 until count).associate { "app$it" to 5_000L + it }
+
+    @Test
+    fun `up to the batch limit, apps without a reason are all added`() {
+        val apps = batch(MAX_FALLBACK_BATCH)
+        val result = findNewInstalls(before, before.packages + apps.keys, 90_000, NOW, apps::get, reasons())
+        assertEquals(apps.keys.toList(), result.installed)
+        assertEquals(emptyList<String>(), result.skippedBatch)
+    }
+
+    @Test
+    fun `more apps without a reason than the batch limit at once adds none of them, and they aren't retried`() {
+        val apps = batch(MAX_FALLBACK_BATCH + 1)
+        val result = findNewInstalls(before, before.packages + apps.keys, 90_000, NOW, apps::get, reasons())
+        assertEquals(emptyList<String>(), result.installed)
+        assertEquals(apps.keys.sorted(), result.skippedBatch)
+        // Remembered as seen, not waiting: the next check doesn't add them either.
+        assertTrue(result.seen.packages.containsAll(apps.keys))
+        assertEquals(emptySet<String>(), result.seen.pending)
+        val again = findNewInstalls(result.seen, result.seen.packages, 91_000, NOW + 1_000, apps::get, reasons())
+        assertEquals(emptyList<String>(), again.installed)
+        assertEquals(emptyList<String>(), again.skippedBatch)
+    }
+
+    @Test
+    fun `a batch of apps without a reason doesn't stop the user's own installs`() {
+        val apps = batch(20) + ("slack" to 6_000L)
+        val result = findNewInstalls(before, before.packages + apps.keys, 90_000, NOW, apps::get, reasons("slack" to true))
+        assertEquals(listOf("slack"), result.installed)
+        assertEquals(20, result.skippedBatch.size)
+    }
+
+    @Test
+    fun `waiting apps decided together count towards the batch limit`() {
+        val apps = batch(MAX_FALLBACK_BATCH + 2)
+        val waiting = SeenApps(before.packages + apps.keys, 4_900, pending = apps.keys)
+        val result = findNewInstalls(waiting, waiting.packages, 4_900, 5_010 + SESSION_WAIT_MS, apps::get, reasons())
+        assertEquals(emptyList<String>(), result.installed)
+        assertEquals(apps.keys.sorted(), result.skippedBatch)
+        assertEquals(emptySet<String>(), result.seen.pending)
+    }
+
+    @Test
+    fun `apps still waiting for a reason don't count towards the batch limit`() {
+        // Two have waited long enough; the rest were installed just now and keep waiting.
+        val old = mapOf("a" to 5_000L, "b" to 5_001L)
+        val recent = (0 until 10).associate { "new$it" to 100_000L }
+        val all = old + recent
+        val result = findNewInstalls(before, before.packages + all.keys, 90_000, 100_010, all::get, reasons())
+        assertEquals(listOf("a", "b"), result.installed)
+        assertEquals(recent.keys, result.seen.pending)
+        assertEquals(emptyList<String>(), result.skippedBatch)
+    }
+
+    @Test
+    fun `while settling, a batch is neither added nor reported as skipped`() {
+        val apps = batch(10)
+        val result = findNewInstalls(before, before.packages + apps.keys, 90_000, NOW, apps::get, reasons(), addWithoutReason = false)
+        assertEquals(emptyList<String>(), result.installed)
+        assertEquals(emptyList<String>(), result.skippedBatch)
+    }
+
+    @Test
+    fun `only profiles known to be removed are forgotten`() {
+        val gone = mapOf(10L to false, 11L to true, 12L to null)
+        // 0 is live; 10 has no user any more; 11 still exists (e.g. hidden from the lists); 12 can't be told.
+        assertEquals(setOf(10L), removedProfileSerials(setOf(0L, 10L, 11L, 12L), setOf(0L), gone::get))
+        // A live serial is kept even if the user lookup says otherwise.
+        assertEquals(emptySet<Long>(), removedProfileSerials(setOf(0L), setOf(0L)) { false })
+        // The profile list couldn't be read: nothing is forgotten.
+        assertEquals(emptySet<Long>(), removedProfileSerials(setOf(0L, 10L), null) { false })
+    }
+
     @Test
     fun `while a restored layout settles, only the user's own installs are added`() {
         val result = findNewInstalls(

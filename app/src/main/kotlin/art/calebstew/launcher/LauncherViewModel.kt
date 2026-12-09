@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.os.SystemClock
 import android.os.UserHandle
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import art.calebstew.launcher.data.AppEntry
@@ -55,7 +56,6 @@ import art.calebstew.launcher.data.SESSION_WAIT_MS
 import art.calebstew.launcher.data.appsToAdd
 import art.calebstew.launcher.data.findNewInstalls
 import art.calebstew.launcher.data.tracksNewInstalls
-import android.util.Log
 import art.calebstew.launcher.data.mayPlaceOnHome
 import art.calebstew.launcher.data.mayRecordLaunch
 import art.calebstew.launcher.data.mayShowLastKnown
@@ -232,7 +232,16 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 .map { state -> state.profiles.map { it.user } }
                 .filter { it.isNotEmpty() }
                 .distinctUntilChanged()
-                .collect { users -> prefs.reconcileProfiles(users) }
+                .collect { users ->
+                    prefs.reconcileProfiles(users)
+                    // And forget the new-app records of removed profiles.
+                    try {
+                        val live = repo.profileSerials()?.plus(users.map(repo::userSerial).filter { it >= 0 })
+                        newInstalls.forgetRemovedProfiles(live, repo::userExists)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Can't tidy new-app records", e)
+                    }
+                }
         }
         // New installs (also those made while Hearth wasn't running) go on home if the
         // setting is on. Every listing is compared with the last one, setting on or not, so
@@ -473,6 +482,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     addWithoutReason = !settling,
                 )
                 newInstalls.putSeen(serial, check.seen, now)
+                if (check.skippedBatch.isNotEmpty()) {
+                    Log.i(TAG, "Not adding ${check.skippedBatch.size} apps without an install reason, a bulk install: ${check.skippedBatch}")
+                }
                 if (check.seen.pending.isNotEmpty()) waiting = true
                 (check.installed to apps).takeIf { check.installed.isNotEmpty() }
             }

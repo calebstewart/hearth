@@ -117,7 +117,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   apps restored onto a new phone, set up by the maker or carrier, pushed into a work profile
   by its admin, or installed with `adb` are left in the drawer. (An app installed while
   Hearth wasn't the default home app has no reason; it is still added, after waiting up to a
-  minute for one.) This record isn't carried over by a backup (a copy from another install
+  minute for one, unless more than five such apps turn up at once: that's a bulk install,
+  such as a restore that ran before Hearth was made home, and none of them is added.) This record isn't carried over by a backup (a copy from another install
   is ignored), and for 72 hours after a layout is restored or imported only installs the
   system reported as the user's own are added, since its apps are still being restored.
   Misses, by design: an install just before an app list that only partly loaded (e.g. a

@@ -202,6 +202,14 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
 
     fun userForSerial(serial: Long): UserHandle? = userManager.getUserForSerialNumber(serial)
 
+    /** Serials of the system's profiles of this user, or null if they can't be read. */
+    fun profileSerials(): Set<Long>? = runCatching {
+        userManager.userProfiles.mapTo(HashSet(), userManager::getSerialNumberForUser).apply { remove(-1L) }
+    }.onFailure { Log.w(TAG, "Can't list profiles", it) }.getOrNull()
+
+    /** Whether the system has a user with [serial], or null if that can't be told. */
+    fun userExists(serial: Long): Boolean? = runCatching { userManager.getUserForSerialNumber(serial) != null }.getOrNull()
+
     private fun queryProfiles(): List<ProfileInfo> {
         val me = Process.myUserHandle()
         return launcherApps.profiles.map { user ->
