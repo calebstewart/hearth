@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android Backup (cloud backup, and device-to-device transfer to a new phone) copies:
+     only these prefs files. Everything else is left out, which an include list does:
+       - launcher.xml: the home layout (and safe mode's copy of the previous one);
+       - settings.xml: Home settings;
+       - glance.xml: At a Glance settings, with the weather location.
+     Not backed up: the widget host's state (widget_host.xml: in-flight adds, measured cells),
+     safe mode's crash record (crash_guard.xml), this install's id (install.xml) and take-in state (layout_settling.xml), the apps
+     already seen by "add new apps to home" (seen_apps.xml: restored, every app reinstalled
+     on the new phone would look newly installed and be added to home), the launch history
+     that suggestions learn from (files/launches.tsv), and caches.
+     After a restore, the layout is taken in on first load: see backup/Backup.kt. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="launcher.xml" />
+        <include domain="sharedpref" path="settings.xml" />
+        <include domain="sharedpref" path="glance.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="launcher.xml" />
+        <include domain="sharedpref" path="settings.xml" />
+        <include domain="sharedpref" path="glance.xml" />
+    </device-transfer>
+</data-extraction-rules>

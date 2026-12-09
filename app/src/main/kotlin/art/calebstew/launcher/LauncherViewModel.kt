@@ -2,6 +2,7 @@ package art.calebstew.launcher
 
 import android.app.Application
 import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.os.SystemClock
 import android.os.UserHandle
 import androidx.lifecycle.AndroidViewModel
@@ -204,7 +205,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             repo.apps.collect { apps ->
                 refreshSuggestions(force = true)
                 // Also covers uninstalls that happened while the launcher wasn't running.
-                if (apps.isNotEmpty()) launch(Dispatchers.IO) { prefs.pruneUninstalled(repo::isInstalled) }
+                if (apps.isNotEmpty()) launch(Dispatchers.IO) { prefs.pruneUninstalled(repo::isInstalled, repo.installingPackages()) }
                 // Profiles unpaused or apps updated: shortcut states may have changed too.
                 pinned.refreshAll()
             }
@@ -495,6 +496,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         val item = WorkspaceItem.Widget(pending.appWidgetId, pending.provider, pending.user)
         var page: Int? = null
         val ok = mayPlace(item.user) && prefs.updateWorkspace { ws ->
+            // Re-added: in its placeholder's place, if that is still there.
+            val placeholder = pending.replaces?.let { pos -> ws.items.firstOrNull { it.pos == pos && isPlaceholderFor(it.key, pending) } }
+            if (placeholder != null) {
+                page = placeholder.pos.page
+                return@updateWorkspace Workspace(ws.items.map { if (it === placeholder) it.copy(key = item) else it })
+            }
             val size = grid.value
             val out = pending.target?.let { ws.addNear(item, it, size, pending.span) }
                 ?: ws.add(item, Container.Home, size, size.clamp(pending.span))
@@ -503,6 +510,30 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         // Placed: the layout holds the id now. Otherwise nothing does.
         if (ok) widgets.finishedInFlight(pending.appWidgetId) else widgets.delete(pending.appWidgetId)
         return page.takeIf { ok }
+    }
+
+    /**
+     * Start adding again the widget a *Re-add widget* placeholder at [pos] stands for (from
+     * a restored or imported layout): allocates a new id for its provider, at the
+     * placeholder's span. Continue as for [beginAddWidget]; [finishAddWidget] puts it in the
+     * placeholder's place. Null if it can't be added (its app isn't installed in that
+     * profile, or the profile may not be on home).
+     */
+    fun beginReAddWidget(pos: ItemPos): PendingWidget? {
+        val placed = prefs.workspace.value.items.firstOrNull { it.pos == pos } ?: return null
+        val stored = (placed.key as? WorkspaceItem.Unresolved)?.stored as? StoredItem.PendingWidget ?: return null
+        val provider = ComponentName.unflattenFromString(stored.provider) ?: return null
+        val user = prefs.userFor(stored.userSerial) ?: return null
+        if (!mayPlace(user) || widgets.providerInfo(provider, user) == null) return null
+        widgets.pending?.let(::cancelAddWidget)
+        val id = runCatching { widgets.allocate() }.getOrNull() ?: return null
+        return PendingWidget(id, provider, user, placed.span, replaces = pos).also { widgets.pending = it }
+    }
+
+    /** Whether [key] is a *Re-add widget* placeholder for [pending]'s provider. */
+    private fun isPlaceholderFor(key: WorkspaceItem, pending: PendingWidget): Boolean {
+        val stored = (key as? WorkspaceItem.Unresolved)?.stored as? StoredItem.PendingWidget ?: return false
+        return ComponentName.unflattenFromString(stored.provider) == pending.provider && prefs.userFor(stored.userSerial) == pending.user
     }
 
     /** The user backed out of binding or configuring: free the id, place nothing. */
@@ -561,6 +592,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     ): Tile {
         val resolved = when (item) {
             is WorkspaceItem.Unresolved -> {
+                restoredWidgetTile(item, span, state)?.let { return it }
                 val reason = if (item.stored is StoredItem.Opaque) UnavailableReason.Unreadable else UnavailableReason.Hidden
                 return Tile.Unavailable(item, reason, spanX = span.x, spanY = span.y)
             }
@@ -585,6 +617,23 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 Tile.Unavailable(item, reason, spanX = span.x, spanY = span.y)
             }
         }
+    }
+
+    /**
+     * A *Re-add widget* placeholder for [item], if it is a widget to add again of a personal
+     * or work profile here; otherwise null (shown as any unresolved entry: a generic
+     * placeholder, which says nothing of private space). [Tile.Unavailable.widget] is its
+     * provider if installed there (and the profile isn't paused).
+     */
+    private fun restoredWidgetTile(item: WorkspaceItem.Unresolved, span: Span, state: AppsState): Tile.Unavailable? {
+        val stored = item.stored as? StoredItem.PendingWidget ?: return null
+        val user = prefs.userFor(stored.userSerial) ?: return null
+        val profile = state.profileOf(user) ?: return null
+        if (!mayPlaceOnHome(profile.kind)) return null
+        val info = ComponentName.unflattenFromString(stored.provider)
+            ?.takeUnless { profile.paused }
+            ?.let { widgets.providerInfo(it, user) }
+        return Tile.Unavailable(item, UnavailableReason.RestoredWidget, spanX = span.x, spanY = span.y, widget = info)
     }
 
     /** [apps] that may be shown on the home grid or dock, by key ([mayPlaceOnHome]). */
@@ -679,6 +728,8 @@ sealed interface Tile {
         val shortcut: PinnedShortcut? = null,
         val spanX: Int = 1,
         val spanY: Int = 1,
+        /** For [UnavailableReason.RestoredWidget]: its provider, if it can be added again now. */
+        val widget: AppWidgetProviderInfo? = null,
     ) : Tile {
         override val itemKey: Any get() = item
 

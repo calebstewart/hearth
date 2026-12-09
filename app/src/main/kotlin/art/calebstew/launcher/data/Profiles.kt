@@ -87,6 +87,13 @@ enum class UnavailableReason {
 
     /** Stored by a newer version of Hearth, or otherwise not readable by this one. */
     Unreadable,
+
+    /**
+     * A widget from a restored or imported layout, of a personal or work profile here
+     * ([StoredItem.PendingWidget]): widget ids don't carry over, so it has to be added
+     * again. Shown in the widget's area, offering *Re-add widget*.
+     */
+    RestoredWidget,
 }
 
 /**

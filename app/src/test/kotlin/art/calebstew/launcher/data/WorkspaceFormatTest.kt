@@ -224,7 +224,7 @@ class WorkspaceFormatTest {
             """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":0,"provider":"p/.W","user":0}}""",
             """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":-3,"provider":"p/.W","user":0}}""",
             """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":"6","provider":"p/.W","user":0}}""",
-            """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","provider":"p/.W","user":0}}""",
+            // (No id at all is a widget to add again: LayoutRestoreTest.)
             """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":6,"provider":"no-slash","user":0}}""",
             """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":6,"user":0}}""",
             """{"container":"Home","page":0,"x":0,"y":2,"item":{"kind":"widget","id":6,"provider":"p/.W"}}""",
