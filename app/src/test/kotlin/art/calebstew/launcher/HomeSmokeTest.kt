@@ -307,6 +307,11 @@ class HomeSmokeTest(private val env: Env) {
         compose.waitForIdle()
         assertShown("Contents hidden", compose.onAllNodesWithText(string(R.string.notification_contents_hidden)))
         assertGone("Private title", compose.onAllNodesWithText(FakeDevice.PRIVATE_TITLE, substring = true))
+        // Back, delivered to the focused window (the menu's popup) as on a device, closes it.
+        backToPopup()
+        assertGone("Menu after back", compose.onAllNodesWithText(string(R.string.notification_contents_hidden)))
+        compose.onNodeWithText("com.example.mail").performTouchInput { longClick() }
+        compose.waitForIdle()
         // Tapped: the menu closes and it opens (the app here: it has no content intent).
         compose.onNodeWithText(string(R.string.notification_contents_hidden)).performClick()
         compose.waitForIdle()
@@ -324,6 +329,21 @@ class HomeSmokeTest(private val env: Env) {
 
     private fun back(scenario: ActivityScenario<MainActivity>) {
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
+    /**
+     * Back as the system delivers it while a popup (a long-press menu) is open: to the popup's
+     * own focused window, not the activity's dispatcher ([back]), which never sees it.
+     */
+    private fun backToPopup() {
+        compose.runOnIdle {
+            val global = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+            val views = global.javaClass.getDeclaredField("mViews").apply { isAccessible = true }.get(global) as List<*>
+            val popup = views.filterIsInstance<android.view.View>().last { it.javaClass.simpleName == "PopupLayout" }
+            popup.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
+            popup.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK))
+        }
         compose.waitForIdle()
     }
 
