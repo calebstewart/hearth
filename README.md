@@ -320,6 +320,13 @@ Lint fails on hard-coded text in XML, and `HardcodedTextTest` fails on literals 
 `Text(…)`, content descriptions, click labels, toasts, settings titles and menu actions in
 Kotlin. Log messages and other developer-only strings stay in code.
 
+`HomeSmokeTest` starts `MainActivity` under Robolectric on a fake phone (`FakeDevice`: apps in
+each profile, pinned shortcuts, widgets, a stored layout, grants) and walks through home: pages,
+dock (with folders), a selected widget, an open folder, the drawer and its shortcut search,
+stop/start and recreation. Its cases vary calendar, notification and usage access, the work
+profile, private space and At a Glance's extras. A new system service or
+permission that home uses at startup belongs in `FakeDevice`, set both ways in the cases.
+
 ### Release builds
 
 **One-time setup** (inside the dev shell, with `gh` logged in):
