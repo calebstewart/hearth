@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.jar binary
 gradlew.bat text eol=crlf
+# Machine-generated baseline profile (see README "Baseline profile"): collapsed in GitHub
+# diffs and excluded from language and line statistics.
+app/src/main/generated/** linguist-generated=true
