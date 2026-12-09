@@ -223,6 +223,8 @@ fun isFolderInReach(pos: ItemPos, other: ItemPos, homePage: Int): Boolean = when
     other.container == Container.Dock -> true
     else -> other.page == if (pos.container == Container.Home) pos.page else homePage
 }
+
+/**
  * The reflow [dropItem] would do for [key], dragged from [origin], dropped at [to] (not into
  * a folder): which items move aside, and where. Null if there's no reflow (see
  * [Workspace.reflow]). Doesn't check whether the drop is allowed. For the preview while the
