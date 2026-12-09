@@ -52,7 +52,7 @@
 
       # The emulator and a system image (~2.5 GB unpacked), only in the `emulator` shell: the
       # release smoke test and baseline profile generation (scripts/emulator.sh). x86_64 only,
-      # since the emulator needs KVM. A google_apis image so that `adb root` works.
+      # since the emulator needs KVM. A google_atd image: small, and `adb root` works.
       # Keep EMULATOR_IMAGE in sync with the package.
       emulatorPackages = sdkPkgs: [
         sdkPkgs.emulator

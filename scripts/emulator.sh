@@ -184,6 +184,11 @@ problems() {
 smoke() {
   local apk=${1:?usage: emulator.sh smoke APK [R8_MAPPING]} mapping=${2:-}
   rm -rf "$out"; mkdir -p "$out"
+  # Never on a phone: ANDROID_SERIAL and the separate adb server already point at the
+  # emulator, but refuse anything that isn't one before installing over the app.
+  local qemu
+  qemu=$(adb shell 'getprop ro.boot.qemu; getprop ro.kernel.qemu' 2>/dev/null | tr -d '\r' || true)
+  grep -qx 1 <<<"$qemu" || die "$ANDROID_SERIAL is not an emulator: refusing to install $pkg on it"
   local w h
   read -r w h < <(screen_size)
 

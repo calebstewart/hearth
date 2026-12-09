@@ -1,9 +1,11 @@
 name: Emulator
 
 # The release (R8) build on an Android emulator: installed as home with a seeded layout,
-# used for ~20 s, and failed on any crash or ANR (scripts/emulator.sh smoke). It runs next to
-# CI rather than in it, so CI's own result stays as fast as before; releases run the same
-# smoke test on the APK they publish (release.yml).
+# used for ~20 s, and failed on any crash or ANR (scripts/emulator.sh smoke). Releases always
+# run this smoke test on the APK they publish (release.yml). On pull requests it is opt-in:
+# label the PR `smoke-test` and it runs then and on every push after that (remove the label
+# to stop), or run this workflow by hand. It runs next to CI rather than in it, so CI's own
+# result stays as fast as before.
 #
 # Label a pull request `baseline-profile`, or run this workflow by hand with
 # baseline-profile, to regenerate the baseline profile on the emulator. The new
@@ -33,15 +35,28 @@ on:
 permissions:
   contents: read
 
+# One smoke run and one profile run per PR; a newer push replaces a running one. Adding any
+# other label gets a group of its own (both jobs skip), so it doesn't cancel a running test.
 concurrency:
-  group: emulator-${{ github.ref }}-${{ github.event.label.name == 'baseline-profile' || inputs.baseline-profile }}
+  group: >-
+    emulator-${{ github.ref }}-${{
+      (github.event.action == 'labeled' && github.event.label.name != 'smoke-test'
+        && github.event.label.name != 'baseline-profile') && github.run_id
+      || (github.event.label.name == 'baseline-profile' || inputs.baseline-profile) && 'profile'
+      || 'smoke' }}
   cancel-in-progress: true
 
 jobs:
   smoke:
-    # Labelling only reruns for the baseline-profile label (the job below).
-    if: github.event.action != 'labeled' && !inputs.baseline-profile
+    # Pull requests labelled smoke-test (on each push, or when that label is added; other
+    # labels don't rerun it), or by hand.
+    if: >-
+      github.event_name == 'workflow_dispatch' && !inputs.baseline-profile
+      || github.event_name == 'pull_request'
+        && contains(github.event.pull_request.labels.*.name, 'smoke-test')
+        && (github.event.action != 'labeled' || github.event.label.name == 'smoke-test')
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -57,6 +72,7 @@ jobs:
   baseline-profile:
     if: github.event.label.name == 'baseline-profile' || inputs.baseline-profile
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup

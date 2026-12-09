@@ -487,9 +487,11 @@ included) on any branch or tag without touching the signing secrets or publishin
 ### Emulator smoke test
 
 Unit tests and debug builds can pass while the minified release build crashes on start, so
-the release build also runs on an Android emulator: [`emulator.yml`](.github/workflows/emulator.yml)
-on pull requests that touch the app or the build (next to CI, so CI's own result isn't
-slower), and `release.yml` on the APK it is about to publish. The smoke test
+the release build also runs on an Android emulator. `release.yml` always runs it on the APK
+it is about to publish. On a pull request it is opt-in: add the `smoke-test` label and
+[`emulator.yml`](.github/workflows/emulator.yml) runs it then and on every later push (next
+to CI, so CI's own result isn't slower; remove the label to stop), or run the Emulator
+workflow by hand. It takes about 6 minutes of runner time. The smoke test
 ([`scripts/emulator.sh`](scripts/emulator.sh) `smoke`):
 
 - installs the APK, grants its runtime permissions, notification and usage access, and

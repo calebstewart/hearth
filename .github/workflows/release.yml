@@ -171,7 +171,9 @@ jobs:
 
       # The APK being published, on an emulator as home for ~20 s: R8 problems only show up
       # here, after unit tests and debug builds have passed.
+      # A hung emulator or adb fails the release here rather than holding it for hours.
       - uses: ./.github/actions/emulator-smoke
+        timeout-minutes: 20
         with:
           apk: ${{ runner.temp }}/hearth-${{ env.TAG }}.apk
           mapping: ${{ steps.mapping.outputs.path }}
