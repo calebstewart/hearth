@@ -42,7 +42,12 @@ val DragSource.origin: ItemOrigin
     }
 
 sealed interface DropTarget {
-    data class Cell(val pos: ItemPos) : DropTarget
+    /**
+     * On the home or dock cell [pos] (a widget's top-left cell). With [reflow], items in the
+     * way on a home page move aside ([DragController.reflow]); not while the finger is on an
+     * icon a folder could be made with ([DragController.folderCandidate]).
+     */
+    data class Cell(val pos: ItemPos, val reflow: Boolean = true) : DropTarget
 
     /**
      * Into a folder at [pos]: the folder there, or a new one made with the icon there. Only
@@ -94,6 +99,13 @@ class DragSession(
  */
 class FolderDropZone(val folderId: Long, val coords: () -> LayoutCoordinates?, val slotAt: (Offset) -> Int?)
 
+/**
+ * Items moved aside to make room at [target] while a drag hovers there: old top-left cell to
+ * new ([moves]), as worked out against the home items [basis] (only shown while those are
+ * still what's on screen).
+ */
+class ReflowPreview(val target: ItemPos, val moves: Map<ItemPos, ItemPos>, val basis: Any?)
+
 /** The home or dock cell under the dragged icon, and whether the finger is over its middle (where its icon is). */
 data class Hover(val pos: ItemPos, val overIcon: Boolean)
 
@@ -102,8 +114,9 @@ data class Hover(val pos: ItemPos, val overIcon: Boolean)
  *
  * Icons start and update a [DragSession]. Drop zones register their layout
  * coordinates, so the target is just a lookup from the finger position (root coordinates).
+ * [onDrop] handles a drop and says whether anything happened.
  */
-class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarget?) -> Unit) {
+class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarget?) -> Boolean) {
     /** Updated from composition when the grid size setting changes. */
     var grid: GridSize = grid
 
@@ -148,6 +161,20 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
      * [DropTarget.IntoFolder]. Cleared when the finger leaves that cell.
      */
     var folderArmed by mutableStateOf<ItemPos?>(null)
+
+    /**
+     * The cell whose icon the finger is on, where a folder could be made (or added to) once
+     * [folderArmed]: set by the home screen. Folders take precedence there, so nothing
+     * reflows for a drop on it ([DropTarget.Cell.reflow]).
+     */
+    var folderCandidate by mutableStateOf<ItemPos?>(null)
+
+    /**
+     * The items moved aside for the current target, shown while hovering (set by the home
+     * screen, debounced). Kept after a drop until the layout catches up, so the moved items
+     * don't jump back for a frame.
+     */
+    var reflow by mutableStateOf<ReflowPreview?>(null)
 
     /** Current drop target, recomputed as the finger moves. */
     val target: DropTarget? get() = session?.let(::targetOf)
@@ -216,6 +243,8 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
         content: (@Composable () -> Unit)? = null,
     ) {
         folderArmed = null
+        folderCandidate = null
+        reflow = null
         session = DragSession(item, source, icon, span, grab, content, onDropped).also { it.pointer = pointer }
     }
 
@@ -228,13 +257,24 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
         val target = targetOf(s)
         session = null
         folderArmed = null
+        folderCandidate = null
         val own = s.onDropped
-        if (own != null) own(target) else onDrop(s, target)
+        if (own != null) {
+            // Nothing is placed yet (a widget is bound first): the preview goes.
+            reflow = null
+            own(target)
+        } else if (!onDrop(s, target) || target !is DropTarget.Cell) {
+            // Moved items stay where the preview put them until the new layout shows (see
+            // [ReflowPreviewEffect]); otherwise they go back now.
+            reflow = null
+        }
     }
 
     fun cancel() {
         session = null
         folderArmed = null
+        folderCandidate = null
+        reflow = null
         iconHeld = false
     }
 
@@ -264,7 +304,8 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
         }
     }
 
-    private fun cellTarget(pos: ItemPos): DropTarget = if (pos == folderArmed) DropTarget.IntoFolder(pos) else DropTarget.Cell(pos)
+    private fun cellTarget(pos: ItemPos): DropTarget =
+        if (pos == folderArmed) DropTarget.IntoFolder(pos) else DropTarget.Cell(pos, reflow = pos != folderCandidate)
 
     /**
      * The top-left cell for a widget whose top-left corner is at [corner]: the nearest cell
@@ -294,7 +335,7 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
 val LocalDragController = staticCompositionLocalOf<DragController> { error("No DragController provided") }
 
 @Composable
-fun rememberDragController(grid: GridSize, onDrop: (DragSession, DropTarget?) -> Unit): DragController {
+fun rememberDragController(grid: GridSize, onDrop: (DragSession, DropTarget?) -> Boolean): DragController {
     val latest by rememberUpdatedState(onDrop)
     // One controller for the screen's lifetime: drop zones register with it during layout,
     // so replacing it would lose them until the next layout pass.
