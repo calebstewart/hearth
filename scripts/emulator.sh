@@ -65,7 +65,12 @@ EOF
     sleep 2
   done
   # Root, for seeding the app's data in the smoke test (google_atd images allow it).
-  adb root > /dev/null
+  # adbd can still drop the connection right after boot; try again.
+  local tries=0
+  until adb root > /dev/null 2>&1; do
+    ((++tries < 10)) || die "adb root failed"
+    sleep 2
+  done
   adb wait-for-device
   until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do sleep 1; done
   # No animations: steadier UI timings and faster runs.
