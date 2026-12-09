@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.content.edit
+import art.calebstew.launcher.backup.InstallId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,7 +31,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * install reason of each new install ([InstallSessionReceiver]); a new app with an
  * install reason other than "user" is never added. One without any (the broadcast hasn't
  * come yet) waits for up to [SESSION_WAIT_MS] after its install; after that it is taken to
- * have been installed while Hearth wasn't the default home app, and is added.
+ * have been installed while Hearth wasn't the default home app, and is added, except while
+ * a restored or imported layout is settling (LauncherPrefs.isSettlingAfterTakeIn).
  */
 data class SeenApps(
     val packages: Set<String>,
@@ -50,7 +52,9 @@ const val SESSION_WAIT_MS = 60_000L
  * with what was seen before ([previous], null for a profile not seen yet). [now] is the
  * current time. [firstInstallTime] is a package's first install time, or null if it can't
  * be read (it is then not added). [userInstalled] is whether the system reported the
- * package's install as one the user asked for, or null if it reported nothing.
+ * package's install as one the user asked for, or null if it reported nothing. With
+ * [addWithoutReason] false (a restored or imported layout is settling, and its apps are
+ * still being restored) an app without a reason is never added once it has waited.
  */
 fun findNewInstalls(
     previous: SeenApps?,
@@ -59,6 +63,7 @@ fun findNewInstalls(
     now: Long,
     firstInstallTime: (String) -> Long?,
     userInstalled: (String) -> Boolean?,
+    addWithoutReason: Boolean = true,
 ): NewInstalls {
     if (previous == null) return NewInstalls(emptyList(), SeenApps(listed, listedAt))
     val fresh = (listed - previous.packages)
@@ -71,7 +76,7 @@ fun findNewInstalls(
             when (userInstalled(pkg)) {
                 true -> true
                 false -> false
-                null -> (now - time >= SESSION_WAIT_MS).also { late -> if (!late) pending += pkg }
+                null -> (now - time >= SESSION_WAIT_MS).also { late -> if (!late) pending += pkg } && addWithoutReason
             }
         }
         .sortedWith(compareBy({ it.second }, { it.first }))
@@ -141,8 +146,8 @@ fun isOwnRecord(stored: String?, marker: String?): Boolean = marker != null && s
  *
  * Everything is tied to this install of Hearth: a copy restored from a backup (onto another
  * phone, or this one after reinstalling Hearth) is thrown away, so it starts from a fresh
- * record instead of adding every app that phone has that the old one didn't. The marker is
- * Hearth's own first install time, which a reinstall changes and an update doesn't.
+ * record instead of adding every app that phone has that the old one didn't. (The file isn't
+ * backed up either; this holds whatever the backup rules.) The marker is [InstallId].
  */
 class NewInstallStore private constructor(context: Context) {
     private val appContext = context.applicationContext
@@ -219,9 +224,8 @@ class NewInstallStore private constructor(context: Context) {
 
     private var cachedMarker: String? = null
 
-    private fun marker(): String? = cachedMarker ?: runCatching {
-        appContext.packageManager.getPackageInfo(appContext.packageName, 0).firstInstallTime.toString()
-    }.onFailure { Log.w(TAG, "Can't read Hearth's install time", it) }.getOrNull()?.also { cachedMarker = it }
+    private fun marker(): String? = cachedMarker ?: runCatching { InstallId.get(appContext) }
+        .onFailure { Log.w(TAG, "Can't read the install id", it) }.getOrNull()?.also { cachedMarker = it }
 
     private fun packagesKey(serial: Long) = "packages_$serial"
     private fun listedAtKey(serial: Long) = "listed_at_$serial"

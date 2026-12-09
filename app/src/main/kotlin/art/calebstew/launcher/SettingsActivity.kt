@@ -264,6 +264,8 @@ private fun SettingsScreen(
             }
             item(key = "contacts-search") { ContactsSearchItem(settings) }
 
+            backupSection()
+
             section(R.string.settings_system)
             item(key = "default-home") {
                 LinkItem(stringResource(R.string.settings_default_home), onClick = actions::openHomeSettings)

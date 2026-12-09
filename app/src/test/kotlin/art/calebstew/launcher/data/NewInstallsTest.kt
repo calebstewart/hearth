@@ -209,6 +209,33 @@ class NewInstallsTest {
     }
 
     @Test
+    fun `while a restored layout settles, only the user's own installs are added`() {
+        val result = findNewInstalls(
+            before, setOf("maps", "chrome", "slack", "docs", "restored"), 90_000, NOW,
+            times("slack" to 5_000, "docs" to 6_000, "restored" to 7_000),
+            reasons("slack" to true, "docs" to false),
+            addWithoutReason = false,
+        )
+        assertEquals(listOf("slack"), result.installed)
+        assertEquals(emptySet<String>(), result.seen.pending)
+    }
+
+    @Test
+    fun `while settling, a recent app without a reason still waits for one`() {
+        val now = 1_500L + 10
+        val result = findNewInstalls(
+            before, setOf("maps", "chrome", "slack"), 1_400, now, times("slack" to 1_500), reasons(),
+            addWithoutReason = false,
+        )
+        assertEquals(setOf("slack"), result.seen.pending)
+        val later = findNewInstalls(
+            result.seen, result.seen.packages, 1_400, now + 1_000, times("slack" to 1_500), reasons("slack" to true),
+            addWithoutReason = false,
+        )
+        assertEquals(listOf("slack"), later.installed)
+    }
+
+    @Test
     fun `a reason doesn't make an old app new`() {
         val result = findNewInstalls(before, setOf("maps", "chrome", "tool"), 2_000, NOW, times("tool" to 10), reasons("tool" to true))
         assertEquals(emptyList<String>(), result.installed)

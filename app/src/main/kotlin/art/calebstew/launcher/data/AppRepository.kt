@@ -185,6 +185,19 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
         .getOrNull()
         ?.takeIf { it > 0 }
 
+    /**
+     * Packages with an install in progress (Play restoring apps on a new phone, say), with
+     * their profile, in every profile the launcher can see. Empty if they can't be listed.
+     */
+    fun installingPackages(): Set<Pair<String, UserHandle>> = runCatching {
+        launcherApps.allPackageInstallerSessions.mapNotNullTo(HashSet()) { session ->
+            session.appPackageName?.let { it to session.user }
+        }
+    }.getOrElse {
+        Log.w(TAG, "Can't list install sessions", it)
+        emptySet()
+    }
+
     fun userSerial(user: UserHandle): Long = userManager.getSerialNumberForUser(user)
 
     fun userForSerial(serial: Long): UserHandle? = userManager.getUserForSerialNumber(serial)

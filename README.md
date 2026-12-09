@@ -111,7 +111,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   by its admin, or installed with `adb` are left in the drawer. (An app installed while
   Hearth wasn't the default home app has no reason; it is still added, after waiting up to a
   minute for one.) This
-  record isn't carried over by a backup: a restored copy is ignored. Misses, by design: an
+  record isn't carried over by a backup (a copy from another install is ignored), and for 72
+  hours after a layout is restored or imported only installs the system reported as the
+  user's own are added, since its apps are still being restored. Misses, by design: an
   install just before an app list that only partly loaded (e.g. a running but locked work
   profile), or after the clock was set back.
 - Home stays in portrait on phones, as Pixel does, unless *Allow home screen rotation* is on
@@ -137,6 +139,10 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   dots turned off, ongoing notifications (music, navigation) and group summaries don't count.
   If Android says the setting is restricted (common for sideloaded apps), open Hearth's App
   info, then ⋮ → *Allow restricted settings*, and try again.
+- **Backup** (see below): the home layout and Home settings are backed up with Android
+  Backup and come back on a new phone or after a reinstall. Widgets come back as
+  *Re-add widget* placeholders. Home settings → *Export* / *Import layout and settings*
+  saves them to a file and reads one back.
 
 ## App suggestions
 
@@ -309,6 +315,64 @@ adb shell am start -S -n art.calebstew.launcher.debug/art.calebstew.launcher.Mai
 ```
 
 The extra is ignored by release builds.
+
+## Backup
+
+Android Backup (cloud backup, and transfer to a new phone during setup) copies only three
+prefs files (`res/xml/data_extraction_rules.xml`):
+
+- `launcher`: the home layout (pages, dock, folders, widgets' places);
+- `settings`: Home settings (grid, suggestions, icons, hidden suggestions, search options);
+- `glance`: At a Glance settings, including the weather location.
+
+Nothing else is backed up: the widget host's state (adds in progress, measured cell sizes),
+safe mode's crash record, the apps already seen by auto-add (`seen_apps`: restored, every
+app reinstalled on the new phone would look new and be added to home), the launch history
+suggestions learn from (it stays on the phone), and caches. On restore, the cached weather
+reading and the "permission already asked" flags (calendar, contacts) are cleared too: they
+describe the old phone.
+
+**A restored layout is taken in on first start** (`data/LayoutRestore.kt`). Each install of
+Hearth has a random id that isn't backed up; the layout records the install that wrote it
+and that install's main-profile serial number (the backup agent also marks a restored
+layout, for backups made before this was recorded). When home loads a layout from another
+install:
+
+- **Profiles**: user serial numbers differ between phones. Items of the old main profile
+  move to this phone's main profile. Work-profile items keep their serial: if a profile
+  here has it they resolve, otherwise they are dropped once the profiles are known, as for
+  a removed profile. (An old work item whose serial is this phone's main profile's is
+  dropped rather than turned into a personal item.)
+- **Widgets**: widget ids belong to the phone's widget host, so they can't be restored.
+  Each widget becomes a placeholder in its place and size that keeps its provider: tap it
+  to **Re-add widget** (the usual bind permission and setup screen; it goes back in the
+  same place). If the app isn't installed yet (on a new phone apps are still being
+  restored), it says so; long-press to remove it. No restored id is ever used, and the
+  start-up orphan sweep only frees ids this phone's host holds.
+- Safe mode's copy of an earlier layout is dropped (its widget ids are the old phone's).
+- **Apps still on their way**: on a new phone, Play restores apps for a while after setup.
+  For 72 hours after a layout is taken in (restored or imported), an app or shortcut whose
+  app isn't installed yet stays, as a greyed *Unavailable* placeholder, and becomes a
+  normal icon once the app is installed. Apps with an install in progress are kept too.
+  An app that was installed since and is then uninstalled goes as usual, and after 72
+  hours apps that never arrived go. `LauncherPrefs.layoutTakenInAt()` /
+  `isSettlingAfterTakeIn()` tell other features (auto-adding new apps) that a restore is
+  settling. The rule is `LayoutRestore.mayPrune`.
+
+**Export / Import** (Home settings → *Backup*) saves the layout and settings to a JSON file
+with the system file picker, and reads one back (after a confirmation). An imported layout
+is taken in the same way: widgets come back as *Re-add widget* placeholders.
+
+To try a backup and restore of the debug build (with the phone's backup transport):
+
+```sh
+adb shell bmgr backupnow art.calebstew.launcher.debug
+adb shell bmgr list sets                      # this phone's restore set token
+adb shell bmgr restore <token> art.calebstew.launcher.debug
+```
+
+A restore clears the app's data first, so everything not backed up (launch history, crash
+record, ...) is gone afterwards, as on a new phone.
 
 ## Development (NixOS)
 
