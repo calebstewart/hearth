@@ -8,7 +8,7 @@ import org.junit.runner.RunWith
 
 /**
  * Records the classes and methods home uses on start-up and in everyday use, which become
- * app/src/main/baselineProfiles/baseline-prof.txt (compiled ahead of time on install).
+ * app/src/main/generated/baselineProfiles/baseline-prof.txt (compiled ahead of time on install).
  *
  * Run on the emulator (see "Baseline profile" in the README):
  * `scripts/emulator.sh profile`, i.e. `./gradlew :app:generateBaselineProfile`.

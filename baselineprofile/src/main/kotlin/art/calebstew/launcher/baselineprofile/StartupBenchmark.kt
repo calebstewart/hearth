@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 /**
  * Cold start-up and the home journey's frame timings, without and with the baseline profile,
  * to see what it buys. Run on the emulator or a device (benchmarkRelease build):
- * `./gradlew :baselineprofile:connectedBenchmarkReleaseAndroidTest`. Numbers from the
+ * `scripts/emulator.sh benchmark`. Numbers from the
  * emulator are only comparable with each other.
  */
 @RunWith(AndroidJUnit4::class)

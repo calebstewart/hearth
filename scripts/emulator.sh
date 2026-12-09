@@ -7,13 +7,14 @@
 #   scripts/emulator.sh smoke APK [MAPPING]
 #                                      install APK as home, seed a layout, use it for ~20 s and
 #                                      fail on any crash or ANR (retraced with R8's MAPPING)
-#   scripts/emulator.sh profile        regenerate the baseline profile on it (README: Baseline profile)
 #   scripts/emulator.sh stop           shut the emulator down
-#   scripts/emulator.sh env            print the exports that point adb and Gradle at it
+#   scripts/emulator.sh env            print the exports that point adb at it
+#   scripts/emulator.sh profile        regenerate the baseline profile on a fresh emulator
+#   scripts/emulator.sh benchmark      run StartupBenchmark on a fresh emulator
 #
-# The emulator gets its own adb server (port 5039, not the default 5037), so adb and Gradle
-# run with `eval "$(scripts/emulator.sh env)"` only see the emulator, never a phone that is
-# connected to your usual adb server.
+# The emulator gets its own adb server (port 5039, not the default 5037), so adb run with
+# `eval "$(scripts/emulator.sh env)"`, and the Gradle runs of profile and benchmark, only see
+# the emulator, never a phone that is connected to your usual adb server.
 #
 # State (AVD, logs, smoke-test output) goes to $HEARTH_EMU_DIR (default build/emulator).
 set -euo pipefail
@@ -40,9 +41,9 @@ start() {
     log "creating AVD ($EMULATOR_IMAGE)"
     echo no | avdmanager --silent create avd --name "$avd" --package "$EMULATOR_IMAGE" \
       --device pixel_6 --force > /dev/null
-    # More RAM than the default 2 GB keeps Compose and R8'd code from being memory-starved.
+    # A little more RAM than the default 2 GB, so the system doesn't kill home under pressure.
     cat >> "$ANDROID_AVD_HOME/$avd.avd/config.ini" <<'EOF'
-hw.ramSize=4096
+hw.ramSize=3072
 disk.dataPartition.size=4G
 hw.keyboard=yes
 EOF
@@ -267,10 +268,10 @@ smoke() {
   log "no crashes in $((SECONDS - start)) s; $steps_failed UI step(s) couldn't run"
 }
 
-# Regenerate app/src/main/baselineProfiles (BaselineProfileGenerator) on the emulator.
-profile() {
+# Run Gradle tasks that use a device (connected tests) on a fresh emulator, and only on it.
+gradle_on_emulator() {
   if [[ -f "$emu_dir/emulator.pid" ]] && kill -0 "$(cat "$emu_dir/emulator.pid")" 2>/dev/null; then
-    die "an emulator from 'start' is running: stop it first (profile boots a fresh one)"
+    die "an emulator from 'start' is running: stop it first (this boots a fresh one)"
   fi
   # AGP runs the generator from Gradle worker processes, which call adb without our
   # ANDROID_ADB_SERVER_PORT, i.e. on the default server (and its phone). Hand Gradle an SDK
@@ -293,8 +294,7 @@ profile() {
   devices=$("$shim/platform-tools/adb" devices | sed -n 's/\tdevice$//p')
   [[ "$devices" == "$ANDROID_SERIAL" ]] || die "expected only $ANDROID_SERIAL, found: ${devices:-nothing}"
   # --no-daemon: a running daemon has its own idea of the SDK and adb.
-  ANDROID_HOME=$shim ANDROID_SDK_ROOT=$shim "$repo_root/gradlew" -p "$repo_root" --no-daemon \
-    :app:generateBaselineProfile "$@"
+  ANDROID_HOME=$shim ANDROID_SDK_ROOT=$shim "$repo_root/gradlew" -p "$repo_root" --no-daemon "$@"
 }
 
 env_exports() {
@@ -305,7 +305,8 @@ case "${1:-}" in
   start) start ;;
   stop) stop ;;
   smoke) shift; smoke "$@" ;;
-  profile) shift; profile "$@" ;;
+  profile) shift; gradle_on_emulator :app:generateBaselineProfile "$@" ;;
+  benchmark) shift; gradle_on_emulator :baselineprofile:connectedBenchmarkReleaseAndroidTest "$@" ;;
   env) env_exports ;;
-  *) sed -n '2,18p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,20p' "$0" >&2; exit 2 ;;
 esac

@@ -1,0 +1,55 @@
+name: Emulator smoke test
+description: >-
+  Boot the flake's emulator (KVM), install an APK as home, seed a layout, use it for ~20 s and
+  fail on any crash or ANR of the app (scripts/emulator.sh smoke). Run after ./.github/actions/setup.
+
+inputs:
+  apk:
+    description: The APK to test (the release build).
+    required: true
+  mapping:
+    description: R8's mapping for it, to retrace a crash in the log.
+    required: false
+    default: ""
+  artifact-name:
+    description: Name of the artifact with the logs and UI dumps, uploaded on failure.
+    required: false
+    default: emulator-smoke
+
+runs:
+  using: composite
+  steps:
+    # Let the runner user open /dev/kvm (GitHub's documented recipe for hardware acceleration).
+    - name: Enable KVM
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+          | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+
+    # The emulator and system image (~1.2 GB download) come from the flake's emulator shell.
+    # Not cached: the Nix cache only holds the default shell, and Google's CDN is about as fast.
+    - name: Fetch the emulator
+      shell: bash
+      run: nix develop .#emulator --command true
+
+    - name: Smoke test
+      shell: bash
+      env:
+        APK: ${{ inputs.apk }}
+        MAPPING: ${{ inputs.mapping }}
+        HEARTH_EMU_DIR: ${{ runner.temp }}/emulator
+      run: |
+        nix develop .#emulator --command bash -c \
+          'scripts/emulator.sh start && scripts/emulator.sh smoke "$APK" "$MAPPING"; s=$?; scripts/emulator.sh stop; exit $s'
+
+    - name: Upload smoke test output
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          ${{ runner.temp }}/emulator/smoke/
+          ${{ runner.temp }}/emulator/emulator.log
+        if-no-files-found: ignore

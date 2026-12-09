@@ -7,9 +7,11 @@ name: Release
 # the tagged commit (waiting for it if it's still running) and only builds the release APK.
 # If CI didn't run for that commit (docs-only changes are skipped) or was cancelled, the
 # checks run here instead. Run this workflow by hand on a tag with full-checks to force them.
+# Before publishing, the signed APK runs on an emulator as home (./.github/actions/emulator-smoke)
+# and any crash fails the release.
 #
 # Run it by hand with dry-run (the default) on any branch or tag to build and verify a
-# release APK without the signing secrets and without publishing anything.
+# release APK, smoke test included, without the signing secrets and without publishing anything.
 #
 # Required repository secrets:
 #   RELEASE_KEYSTORE_BASE64   base64 of the PKCS12 (.p12) keystore
@@ -166,6 +168,14 @@ jobs:
           mapping="$RUNNER_TEMP/hearth-$TAG-mapping.txt"
           cp app/build/outputs/mapping/release/mapping.txt "$mapping"
           echo "path=$mapping" >> "$GITHUB_OUTPUT"
+
+      # The APK being published, on an emulator as home for ~20 s: R8 problems only show up
+      # here, after unit tests and debug builds have passed.
+      - uses: ./.github/actions/emulator-smoke
+        with:
+          apk: ${{ runner.temp }}/hearth-${{ env.TAG }}.apk
+          mapping: ${{ steps.mapping.outputs.path }}
+          artifact-name: hearth-${{ env.TAG }}-emulator-smoke
 
       - name: Wait for CI
         if: steps.ci.outputs.wait

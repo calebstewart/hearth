@@ -109,7 +109,7 @@ baselineProfile {
     // a device.
     automaticGenerationDuringBuild = false
     saveInSrc = true
-    // One merged profile for every variant: src/main/baselineProfiles/baseline-prof.txt.
+    // One merged profile for every variant: src/main/generated/baselineProfiles/baseline-prof.txt.
     mergeIntoMain = true
 }
 
@@ -135,7 +135,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.compose.ui.tooling.preview)
-    // Installs the baseline profile (src/main/baselineProfiles) on devices whose app store
+    // Installs the baseline profile (src/main/generated/baselineProfiles) on devices whose app store
     // doesn't (sideloads, Obtainium), so its code is compiled ahead of time from the first run.
     implementation(libs.androidx.profileinstaller)
     baselineProfile(project(":baselineprofile"))
