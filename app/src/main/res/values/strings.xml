@@ -42,6 +42,11 @@
         <item quantity="one">%d notification</item>
         <item quantity="other">%d notifications</item>
     </plurals>
+    <!-- Long-press menu: the app's notifications that aren't listed there. Opens the shade. -->
+    <plurals name="notifications_more">
+        <item quantity="one">+%d more notification</item>
+        <item quantity="other">+%d more notifications</item>
+    </plurals>
     <!-- An icon's description followed by its notification count. -->
     <string name="description_with_notifications">%1$s, %2$s</string>
     <!-- Accessibility action on a folder icon. -->
@@ -143,6 +148,12 @@
     <string name="widget_shorter">Make shorter</string>
     <string name="widget_settings_failed">Couldn\'t open the widget\'s settings</string>
     <string name="add_widget_failed">Couldn\'t add the widget</string>
+    <!-- A widget from a restored backup or imported layout: widgets have to be added again
+         on a new phone. Shown in its place; a tap adds it again. -->
+    <string name="re_add_widget">Re-add widget</string>
+    <!-- The same, when the widget's app isn't installed (yet): on the placeholder, and on tap. -->
+    <string name="restored_widget_missing">App not installed</string>
+    <string name="restored_widget_unavailable">Install its app to add this widget again. Touch &amp; hold to remove it.</string>
     <string name="configure_widget_failed">Couldn\'t set up the widget</string>
 
     <!-- Pin confirmation (shortcuts and widgets from other apps) -->
@@ -205,6 +216,8 @@
     <string name="settings_home_screen">Home screen</string>
     <string name="settings_grid">Grid</string>
     <string name="settings_grid_summary">Apps that no longer fit move to the nearest free spot, or are removed if the grid is full.</string>
+    <string name="settings_add_new_apps">Add app icons to home screen</string>
+    <string name="settings_add_new_apps_summary">For new apps</string>
     <string name="settings_swipe_down">Swipe down for notifications</string>
     <string name="settings_swipe_down_summary">Swipe down anywhere on the home screen to open the notification shade</string>
     <string name="settings_rotation">Allow home screen rotation</string>
@@ -239,6 +252,21 @@
     <string name="settings_hidden_suggestions_summary">These apps are never suggested.</string>
     <string name="settings_restore_all">Restore all</string>
     <string name="settings_restore">Restore</string>
+    <!-- Settings > Backup. The layout and settings are also backed up with Android Backup. -->
+    <string name="settings_backup">Backup</string>
+    <string name="settings_export">Export layout and settings</string>
+    <string name="settings_export_summary">Save your home screen and Home settings to a file. They\'re also backed up with your phone\'s backup.</string>
+    <!-- Suggested name of the exported file. -->
+    <string name="settings_export_file_name">hearth-layout.json</string>
+    <string name="settings_export_done">Layout and settings saved</string>
+    <string name="settings_export_failed">Couldn\'t save the file</string>
+    <string name="settings_import">Import layout and settings</string>
+    <string name="settings_import_summary">Replace your home screen and Home settings with ones saved to a file. Widgets have to be added again.</string>
+    <string name="settings_import_confirm_title">Replace your home screen?</string>
+    <string name="settings_import_confirm">Your current home screen layout and Home settings will be replaced with the file\'s. Widgets show as placeholders: tap one to add it again.</string>
+    <string name="settings_import_replace">Replace</string>
+    <string name="settings_import_done">Layout and settings imported</string>
+    <string name="settings_import_failed">This file isn\'t a Hearth layout</string>
     <string name="settings_system">System</string>
     <string name="settings_default_home">Default home app</string>
     <string name="settings_version">Version</string>

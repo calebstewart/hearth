@@ -2,6 +2,7 @@ package art.calebstew.launcher
 
 import android.app.Application
 import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.os.SystemClock
 import android.os.UserHandle
 import androidx.lifecycle.AndroidViewModel
@@ -42,12 +43,19 @@ import art.calebstew.launcher.data.unpinAfterChange
 import art.calebstew.launcher.data.ItemOrigin
 import art.calebstew.launcher.data.addsDockDuplicate
 import art.calebstew.launcher.data.dropItem
+import art.calebstew.launcher.data.reflowFor
 import art.calebstew.launcher.data.entries
 import art.calebstew.launcher.data.folderAt
 import art.calebstew.launcher.data.moveInFolder
 import art.calebstew.launcher.data.removeDeep
 import art.calebstew.launcher.data.removeFromFolder
 import art.calebstew.launcher.data.ProfileKind
+import art.calebstew.launcher.data.NewInstallStore
+import art.calebstew.launcher.data.SESSION_WAIT_MS
+import art.calebstew.launcher.data.appsToAdd
+import art.calebstew.launcher.data.findNewInstalls
+import art.calebstew.launcher.data.tracksNewInstalls
+import android.util.Log
 import art.calebstew.launcher.data.mayPlaceOnHome
 import art.calebstew.launcher.data.mayRecordLaunch
 import art.calebstew.launcher.data.mayShowLastKnown
@@ -59,6 +67,8 @@ import art.calebstew.launcher.predict.Predictor
 import art.calebstew.launcher.predict.UsageHistory
 import art.calebstew.launcher.system.SystemActions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -83,6 +93,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     val actions = SystemActions(app)
     private val history = UsageHistory(app)
     private val predictor = Predictor()
+    private val newInstalls = NewInstallStore.get(app)
+
+    /** Bumped to look again at new apps still waiting for their install reason. */
+    private val newInstallRecheck = MutableStateFlow(0)
+    private var newInstallRecheckJob: Job? = null
 
     /** Apps with their profiles' states, published together. Drives the drawer. */
     val appsState: StateFlow<AppsState> = repo.state
@@ -204,7 +219,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             repo.apps.collect { apps ->
                 refreshSuggestions(force = true)
                 // Also covers uninstalls that happened while the launcher wasn't running.
-                if (apps.isNotEmpty()) launch(Dispatchers.IO) { prefs.pruneUninstalled(repo::isInstalled) }
+                if (apps.isNotEmpty()) launch(Dispatchers.IO) { prefs.pruneUninstalled(repo::isInstalled, repo.installingPackages()) }
                 // Profiles unpaused or apps updated: shortcut states may have changed too.
                 pinned.refreshAll()
             }
@@ -218,6 +233,21 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 .filter { it.isNotEmpty() }
                 .distinctUntilChanged()
                 .collect { users -> prefs.reconcileProfiles(users) }
+        }
+        // New installs (also those made while Hearth wasn't running) go on home if the
+        // setting is on. Every listing is compared with the last one, setting on or not, so
+        // turning it on later doesn't bring a pile of apps installed meanwhile. Looked at
+        // again when an install reason comes in, and once a waiting app has waited long enough.
+        viewModelScope.launch(Dispatchers.IO) {
+            combine(repo.state.filter { it.profiles.isNotEmpty() }, newInstalls.sessionsChanged, newInstallRecheck) { state, _, _ -> state }
+                .collect { state ->
+                    try {
+                        if (addNewInstalls(state)) scheduleNewInstallRecheck()
+                    } catch (e: Exception) {
+                        // Never worth crashing home over; the next listing is compared afresh.
+                        Log.w(TAG, "Can't check for new apps", e)
+                    }
+                }
         }
         // Fit the layout whenever the grid size changes (including at start-up).
         viewModelScope.launch { grid.collect { size -> prefs.updateWorkspace { it.fitTo(size) { placed -> minSpan(placed, size) } } } }
@@ -298,15 +328,17 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Drop [item], dragged from [origin], at [to]; with [intoFolder], into a folder there (an
-     * existing one, or a new one made with the item there). See [dropItem].
+     * existing one, or a new one made with the item there). With [reflow], items in the way
+     * on a home page move aside if they can, worked out again here against the layout as it
+     * is now (not the preview's). See [dropItem].
      *
      * @return [to] with its page renumbered for any empty page the move removed (the page
      *   to show afterwards), or null if the drop was rejected.
      */
-    fun drop(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean = false): ItemPos? {
+    fun drop(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean = false, reflow: Boolean = false): ItemPos? {
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
-            dropResult(ws, item, origin, to, intoFolder)
+            dropResult(ws, item, origin, to, intoFolder, reflow = reflow)
                 // A shortcut dragged out of an app's menu is pinned now that it has somewhere
                 // to go; if it can't be, it isn't placed (it would only be dropped again as
                 // no longer pinned).
@@ -340,6 +372,19 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * The items that would move aside if [item] (of [span], if new) were dropped at [to] with
+     * reflow: old top-left cell to new. Null if nothing would move, or the drop would be
+     * refused. For the preview while it hovers; never throws.
+     */
+    fun reflowPreview(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, span: Span): Map<ItemPos, ItemPos>? = runCatching {
+        val ws = prefs.workspace.value
+        val size = grid.value
+        val reflow = ws.reflowFor(item, origin, to, size, prefs.folders, span) ?: return@runCatching null
+        // Only if the drop itself would be allowed (and would reflow the same way).
+        reflow.moves.takeIf { dropResult(ws, item, origin, to, intoFolder = false, span = span, reflow = true) != null }
+    }.getOrNull()
+
+    /**
      * The layout after a drop, or null if it is refused: [item] may not be placed (private
      * space; a widget outside home pages), or the drop would put a second copy of something
      * in the dock. Like [pinToDock], an app already in the dock isn't pinned there again,
@@ -347,7 +392,15 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * copy), out of a folder, or inside a folder ([addsDockDuplicate]). Called under the
      * layout's lock.
      */
-    private fun dropResult(ws: Workspace<WorkspaceItem>, item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean): Workspace<WorkspaceItem>? {
+    private fun dropResult(
+        ws: Workspace<WorkspaceItem>,
+        item: WorkspaceItem,
+        origin: ItemOrigin,
+        to: ItemPos,
+        intoFolder: Boolean,
+        span: Span = Span.ONE,
+        reflow: Boolean = false,
+    ): Workspace<WorkspaceItem>? {
         when (item) {
             is WorkspaceItem.Resolved -> if (!mayPlace(item.user)) return null
             // A folder only ever moves; its items were checked when they went in.
@@ -356,7 +409,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Widgets only go on home pages.
         if (item is WorkspaceItem.Widget && to.container != Container.Home) return null
-        val out = ws.dropItem(item, origin, to, grid.value, prefs.folders, intoFolder) ?: return null
+        val out = ws.dropItem(item, origin, to, grid.value, prefs.folders, intoFolder, span, reflow) ?: return null
         return out.takeUnless { ws.addsDockDuplicate(it, prefs.folders) }
     }
 
@@ -383,6 +436,66 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
     }
+    /**
+     * Compare [state]'s listing with the last one of each personal and work profile
+     * ([findNewInstalls]) and, if *Add app icons to home screen* is on, put each newly
+     * installed app in the first free home cell, unless it is already placed somewhere (in a
+     * folder, in the dock, or as an entry that hasn't resolved yet). Never private space
+     * ([tracksNewInstalls]), nor a profile whose kind isn't known. What was seen is saved
+     * before anything is added, so a failure while adding can't make the same app come back
+     * on every start.
+     *
+     * @return whether a new app is still waiting for its install reason.
+     */
+    private fun addNewInstalls(state: AppsState): Boolean {
+        var waiting = false
+        // While a restored or imported layout settles its apps are still being restored: only
+        // installs the system reported as the user's own are added then.
+        val settling = prefs.isSettlingAfterTakeIn()
+        // Per profile: its newly installed packages, and its listed apps.
+        val installed = state.profiles
+            .filter { tracksNewInstalls(it.kind, it.paused, it.kindKnown) }
+            .mapNotNull { profile ->
+                val apps = state.apps.filter { it.key.user == profile.user }
+                val serial = repo.userSerial(profile.user)
+                // Nothing listed is a listing that failed: keep what was seen before.
+                if (apps.isEmpty() || serial < 0) return@mapNotNull null
+                val byPackage = apps.associateBy { it.packageName }
+                val reasons = newInstalls.userInstalled(serial)
+                val now = System.currentTimeMillis()
+                val check = findNewInstalls(
+                    newInstalls.seen(serial),
+                    byPackage.keys,
+                    state.listedAt,
+                    now,
+                    firstInstallTime = { pkg -> byPackage[pkg]?.let(repo::firstInstallTime) },
+                    userInstalled = reasons::get,
+                    addWithoutReason = !settling,
+                )
+                newInstalls.putSeen(serial, check.seen, now)
+                if (check.seen.pending.isNotEmpty()) waiting = true
+                (check.installed to apps).takeIf { check.installed.isNotEmpty() }
+            }
+        if (installed.isEmpty() || !settings.addNewApps.value) return waiting
+        prefs.updateWorkspace { start ->
+            // Each package is checked against the layout as it was: adding one app can't
+            // place another package's.
+            installed
+                .flatMap { (packages, apps) -> appsToAdd(packages, apps, { it.packageName }) { prefs.isPlaced(WorkspaceItem.App(it.key), start) } }
+                .fold(start) { ws, app -> ws.add(WorkspaceItem.App(app.key), Container.Home, grid.value) ?: ws }
+        }
+        return waiting
+    }
+
+    /** Look at new apps again once those waiting for their install reason have waited long enough. */
+    private fun scheduleNewInstallRecheck() {
+        newInstallRecheckJob?.cancel()
+        newInstallRecheckJob = viewModelScope.launch {
+            delay(SESSION_WAIT_MS + 1_000)
+            newInstallRecheck.value++
+        }
+    }
+
     fun addToHome(key: AppKey) =
         mayPlace(key.user) && prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Home, grid.value) }
     /** Pin [key] to the first free dock slot, unless it is already there ([isInDock]). */
@@ -495,14 +608,44 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         val item = WorkspaceItem.Widget(pending.appWidgetId, pending.provider, pending.user)
         var page: Int? = null
         val ok = mayPlace(item.user) && prefs.updateWorkspace { ws ->
+            // Re-added: in its placeholder's place, if that is still there.
+            val placeholder = pending.replaces?.let { pos -> ws.items.firstOrNull { it.pos == pos && isPlaceholderFor(it.key, pending) } }
+            if (placeholder != null) {
+                page = placeholder.pos.page
+                return@updateWorkspace Workspace(ws.items.map { if (it === placeholder) it.copy(key = item) else it })
+            }
             val size = grid.value
-            val out = pending.target?.let { ws.addNear(item, it, size, pending.span) }
+            val out = pending.target?.let { ws.addNear(item, it, size, pending.span, reflow = true) }
                 ?: ws.add(item, Container.Home, size, size.clamp(pending.span))
             out?.also { page = it.items.last().pos.page.let(it::pageAfterRemovingEmpty) }
         }
         // Placed: the layout holds the id now. Otherwise nothing does.
         if (ok) widgets.finishedInFlight(pending.appWidgetId) else widgets.delete(pending.appWidgetId)
         return page.takeIf { ok }
+    }
+
+    /**
+     * Start adding again the widget a *Re-add widget* placeholder at [pos] stands for (from
+     * a restored or imported layout): allocates a new id for its provider, at the
+     * placeholder's span. Continue as for [beginAddWidget]; [finishAddWidget] puts it in the
+     * placeholder's place. Null if it can't be added (its app isn't installed in that
+     * profile, or the profile may not be on home).
+     */
+    fun beginReAddWidget(pos: ItemPos): PendingWidget? {
+        val placed = prefs.workspace.value.items.firstOrNull { it.pos == pos } ?: return null
+        val stored = (placed.key as? WorkspaceItem.Unresolved)?.stored as? StoredItem.PendingWidget ?: return null
+        val provider = ComponentName.unflattenFromString(stored.provider) ?: return null
+        val user = prefs.userFor(stored.userSerial) ?: return null
+        if (!mayPlace(user) || widgets.providerInfo(provider, user) == null) return null
+        widgets.pending?.let(::cancelAddWidget)
+        val id = runCatching { widgets.allocate() }.getOrNull() ?: return null
+        return PendingWidget(id, provider, user, placed.span, replaces = pos).also { widgets.pending = it }
+    }
+
+    /** Whether [key] is a *Re-add widget* placeholder for [pending]'s provider. */
+    private fun isPlaceholderFor(key: WorkspaceItem, pending: PendingWidget): Boolean {
+        val stored = (key as? WorkspaceItem.Unresolved)?.stored as? StoredItem.PendingWidget ?: return false
+        return ComponentName.unflattenFromString(stored.provider) == pending.provider && prefs.userFor(stored.userSerial) == pending.user
     }
 
     /** The user backed out of binding or configuring: free the id, place nothing. */
@@ -561,6 +704,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     ): Tile {
         val resolved = when (item) {
             is WorkspaceItem.Unresolved -> {
+                restoredWidgetTile(item, span, state)?.let { return it }
                 val reason = if (item.stored is StoredItem.Opaque) UnavailableReason.Unreadable else UnavailableReason.Hidden
                 return Tile.Unavailable(item, reason, spanX = span.x, spanY = span.y)
             }
@@ -585,6 +729,23 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 Tile.Unavailable(item, reason, spanX = span.x, spanY = span.y)
             }
         }
+    }
+
+    /**
+     * A *Re-add widget* placeholder for [item], if it is a widget to add again of a personal
+     * or work profile here; otherwise null (shown as any unresolved entry: a generic
+     * placeholder, which says nothing of private space). [Tile.Unavailable.widget] is its
+     * provider if installed there (and the profile isn't paused).
+     */
+    private fun restoredWidgetTile(item: WorkspaceItem.Unresolved, span: Span, state: AppsState): Tile.Unavailable? {
+        val stored = item.stored as? StoredItem.PendingWidget ?: return null
+        val user = prefs.userFor(stored.userSerial) ?: return null
+        val profile = state.profileOf(user) ?: return null
+        if (!mayPlaceOnHome(profile.kind)) return null
+        val info = ComponentName.unflattenFromString(stored.provider)
+            ?.takeUnless { profile.paused }
+            ?.let { widgets.providerInfo(it, user) }
+        return Tile.Unavailable(item, UnavailableReason.RestoredWidget, spanX = span.x, spanY = span.y, widget = info)
     }
 
     /** [apps] that may be shown on the home grid or dock, by key ([mayPlaceOnHome]). */
@@ -629,6 +790,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
+        const val TAG = "LauncherViewModel"
         const val REFRESH_THROTTLE_MS = 20_000L
         // Two weeks: long enough for weekly patterns, short enough that habits can change.
         const val HISTORY_WINDOW_MS = 14L * 24 * 60 * 60 * 1000
@@ -679,6 +841,8 @@ sealed interface Tile {
         val shortcut: PinnedShortcut? = null,
         val spanX: Int = 1,
         val spanY: Int = 1,
+        /** For [UnavailableReason.RestoredWidget]: its provider, if it can be added again now. */
+        val widget: AppWidgetProviderInfo? = null,
     ) : Tile {
         override val itemKey: Any get() = item
 

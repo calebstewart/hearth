@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.reflect.KClass
 
 /** Home grid presets offered in settings (columns x rows); the dock has one slot per column. */
 enum class GridPreset(val columns: Int, val rows: Int) {
@@ -25,7 +26,7 @@ enum class GridPreset(val columns: Int, val rows: Int) {
  * settings activity straight away (same process, separate instances).
  */
 class LauncherSettings(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private val _grid = MutableStateFlow(readGrid())
     val grid: StateFlow<GridPreset> = _grid.asStateFlow()
@@ -44,6 +45,14 @@ class LauncherSettings(context: Context) {
 
     private val _iconShape = MutableStateFlow(readIconShape())
     val iconShape: StateFlow<IconShape> = _iconShape.asStateFlow()
+
+    private val _addNewApps = MutableStateFlow(prefs.getBoolean(KEY_ADD_NEW_APPS, true))
+
+    /**
+     * Newly installed apps (personal and work, never private space) get an icon on home.
+     * On by default, as on Pixel.
+     */
+    val addNewApps: StateFlow<Boolean> = _addNewApps.asStateFlow()
 
     private val _allowRotation = MutableStateFlow(prefs.getBoolean(KEY_ALLOW_ROTATION, false))
 
@@ -87,6 +96,7 @@ class LauncherSettings(context: Context) {
             KEY_THEMED_ICONS -> _themedIcons.value = prefs.getBoolean(key, false)
             KEY_ICON_SHAPE -> _iconShape.value = readIconShape()
             KEY_ALLOW_ROTATION -> _allowRotation.value = prefs.getBoolean(key, false)
+            KEY_ADD_NEW_APPS -> _addNewApps.value = prefs.getBoolean(key, true)
             KEY_WEB_SUGGESTIONS -> _webSuggestions.value = prefs.getBoolean(key, false)
             KEY_CONTACTS_SEARCH -> _contactsSearch.value = prefs.getBoolean(key, false)
         }
@@ -105,6 +115,7 @@ class LauncherSettings(context: Context) {
     fun setThemedIcons(on: Boolean) = prefs.edit { putBoolean(KEY_THEMED_ICONS, on) }
     fun setIconShape(shape: IconShape) = prefs.edit { putString(KEY_ICON_SHAPE, shape.name) }
     fun setAllowRotation(on: Boolean) = prefs.edit { putBoolean(KEY_ALLOW_ROTATION, on) }
+    fun setAddNewApps(on: Boolean) = prefs.edit { putBoolean(KEY_ADD_NEW_APPS, on) }
     fun setWebSuggestions(on: Boolean) = prefs.edit { putBoolean(KEY_WEB_SUGGESTIONS, on) }
     fun setContactsSearch(on: Boolean) = prefs.edit { putBoolean(KEY_CONTACTS_SEARCH, on) }
 
@@ -139,17 +150,49 @@ class LauncherSettings(context: Context) {
         prefs.getString(KEY_GRID, null)?.let { name -> GridPreset.entries.firstOrNull { it.name == name } }
             ?: GridPreset.G5x5
 
-    private companion object {
-        const val KEY_GRID = "grid"
-        const val KEY_DOCK_SUGGESTIONS = "dock_suggestions"
-        const val KEY_DRAWER_SUGGESTIONS = "drawer_suggestions"
-        const val KEY_SWIPE_DOWN = "swipe_down_notifications"
-        const val KEY_BLOCKED = "blocked_suggestions"
-        const val KEY_THEMED_ICONS = "themed_icons"
-        const val KEY_ICON_SHAPE = "icon_shape"
-        const val KEY_ALLOW_ROTATION = "allow_rotation"
-        const val KEY_WEB_SUGGESTIONS = "web_suggestions"
-        const val KEY_CONTACTS_SEARCH = "contacts_search"
-        const val KEY_CONTACTS_ASKED = "contacts_permission_asked"
+    companion object {
+        /**
+         * Forget what was true of the device these settings came from (a restore) rather
+         * than a choice of the user's: whether contacts access was asked for.
+         */
+        fun forgetDeviceState(context: Context) =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) { DEVICE_KEYS.forEach(::remove) }
+
+        /** The prefs file: backed up (`Backup`). */
+        const val PREFS = "settings"
+
+        /** Keys that describe this device rather than the user's settings: not exported or imported. */
+        val DEVICE_KEYS: Set<String> get() = setOf(KEY_CONTACTS_ASKED)
+
+        /**
+         * The user's settings, with the type each is stored as: what an exported file holds,
+         * and all an import may write (a value of another type would throw when read).
+         */
+        val USER_KEYS: Map<String, KClass<*>>
+            get() = mapOf(
+                KEY_GRID to String::class,
+                KEY_DOCK_SUGGESTIONS to Boolean::class,
+                KEY_DRAWER_SUGGESTIONS to Boolean::class,
+                KEY_SWIPE_DOWN to Boolean::class,
+                KEY_BLOCKED to Set::class,
+                KEY_THEMED_ICONS to Boolean::class,
+                KEY_ICON_SHAPE to String::class,
+                KEY_ALLOW_ROTATION to Boolean::class,
+                KEY_ADD_NEW_APPS to Boolean::class,
+                KEY_WEB_SUGGESTIONS to Boolean::class,
+                KEY_CONTACTS_SEARCH to Boolean::class,
+            )
+        private const val KEY_GRID = "grid"
+        private const val KEY_DOCK_SUGGESTIONS = "dock_suggestions"
+        private const val KEY_DRAWER_SUGGESTIONS = "drawer_suggestions"
+        private const val KEY_SWIPE_DOWN = "swipe_down_notifications"
+        private const val KEY_BLOCKED = "blocked_suggestions"
+        private const val KEY_THEMED_ICONS = "themed_icons"
+        private const val KEY_ICON_SHAPE = "icon_shape"
+        private const val KEY_ALLOW_ROTATION = "allow_rotation"
+        private const val KEY_ADD_NEW_APPS = "add_new_apps"
+        private const val KEY_WEB_SUGGESTIONS = "web_suggestions"
+        private const val KEY_CONTACTS_SEARCH = "contacts_search"
+        private const val KEY_CONTACTS_ASKED = "contacts_permission_asked"
     }
 }

@@ -78,6 +78,16 @@ sealed interface StoredItem {
     data class Widget(val appWidgetId: Int, val provider: String, val userSerial: Long) : StoredItem
 
     /**
+     * A widget to add again: its place and [provider] (a flattened `ComponentName`) came from
+     * another device or install (a restored backup or an imported layout, see
+     * [LayoutRestore]), but not its id, since widget ids belong to the widget host that
+     * allocated them. It never resolves: it stays a [WorkspaceItem.Unresolved] placeholder
+     * offering *Re-add widget* until the user re-adds or removes it, or its profile is gone.
+     * Its span is the placement's, as for [Widget].
+     */
+    data class PendingWidget(val provider: String, val userSerial: Long) : StoredItem
+
+    /**
      * A folder ([WorkspaceItem.Folder]). An item in it that this build can't read is an
      * [Opaque] whose line is `{"item": <the item as stored>}`: it is written back unchanged,
      * and if the folder collapses around it, it becomes an ordinary unreadable line.
@@ -100,6 +110,7 @@ val StoredItem.userSerial: Long?
         is StoredItem.App -> userSerial
         is StoredItem.Shortcut -> userSerial
         is StoredItem.Widget -> userSerial
+        is StoredItem.PendingWidget -> userSerial
         is StoredItem.Folder, is StoredItem.Opaque -> null
     }
 

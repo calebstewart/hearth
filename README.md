@@ -10,8 +10,14 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   the next few hours (tap to open it), the current weather, a running timer, the next alarm,
   Do Not Disturb, and what's playing.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
-  place it on the home grid or dock. Dropping on an occupied cell swaps. An app dragged from
-  the drawer into the dock when it is already there is not pinned a second time.
+  place it on the home grid or dock. **Reflow**, as on Pixel: hold it over occupied home
+  cells (anywhere but an icon's middle, which is for folders) and, after a moment, the items
+  in the way slide aside to the nearest free cells on that page, keeping their size; let go
+  and it lands where it was dropped. Moving away puts them back. If they can't all fit
+  elsewhere on the page, the old rules apply: two same-size items swap, otherwise the
+  dropped item goes to the nearest free area. In the dock, dropping on an occupied slot
+  swaps. An app dragged from the drawer into the dock when it is already there is not
+  pinned a second time.
 - Drop targets at the top while dragging, as on Pixel: *Remove* takes an already-placed
   item off home (*Cancel* instead for something new from the drawer, a suggestion or an
   app's menu). Apps also get *App info* and, unless they're system apps or the profile's
@@ -66,8 +72,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   the first home area it fits (a new page if none has room), or touch & hold it and drag
   it to a chosen spot: the picker steps aside, an outline shows the widget's footprint,
   and holding at the edge turns the page. Only after a drop on a home cell is the widget
-  bound, set up and placed there (or in the nearest free area if that spot was taken
-  meanwhile); letting go elsewhere adds nothing. The first time, Android asks
+  bound, set up and placed there, with what's in the way moved aside as previewed (or in
+  the nearest free area if they can't be any more); letting go elsewhere adds nothing. The first time, Android asks
   whether Hearth may add widgets; widgets that need setting up open their setup screen,
   and backing out adds nothing. Apps can also ask to pin a widget (e.g. from their own
   settings); Hearth confirms with the same sheet as shortcuts. Widgets respond to taps and
@@ -78,8 +84,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   limits) and, if it has them, a *Widget settings* menu; touching anywhere else, Home or
   back ends that. Screen readers get actions to move it a cell, make it bigger or smaller, open
   its settings and remove it.
-  Dropping an icon on a widget puts it in the nearest free cell; a widget dropped on icons
-  goes to the nearest area with room. If the grid gets smaller, a widget that no longer
+  Widgets reflow like icons: a widget dropped on icons pushes them aside, and a widget in
+  the way moves as a whole; with no room for that, an icon dropped on a widget goes to the
+  nearest free cell and a widget dropped on icons to the nearest area with room. If the grid gets smaller, a widget that no longer
   fits shrinks (not below its minimum size) or moves to a page with room. Widgets are told
   their size in both portrait and landscape (as on Pixel), and are redrawn when dark theme
   or display size changes.
@@ -94,10 +101,27 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   fit move to the nearest free cell, and dock items with no slot left move to the first
   free home cell.
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
-  grid size (4×4 to 5×6), dock and drawer suggestion toggles, swipe-down for notifications,
-  home screen rotation, restoring hidden suggestions, Usage access, notification dots,
-  calendar access, weather location and units, web search suggestions, contacts in search,
-  wallpaper and default home app.
+  grid size (4×4 to 5×6), adding new apps to home, dock and drawer suggestion toggles,
+  swipe-down for notifications, home screen rotation, restoring hidden suggestions, Usage
+  access, notification dots, calendar access, weather location and units, web search
+  suggestions, contacts in search, wallpaper and default home app.
+- **Add app icons to home screen** (on by default, as on Pixel; Home settings): a newly
+  installed personal or work app gets an icon in the first free home cell (on a new page if
+  they're all full), unless it is already on home, in the dock or in a folder. Never for
+  private space. Only real installs count, including ones made while Hearth wasn't running:
+  not updates, apps re-enabled or back from being unavailable, a work profile being
+  unpaused, or anything installed before Hearth first ran (or before a work profile was
+  first seen). Hearth tells them apart by comparing each app list with the previous one and
+  checking the app was first installed after that list. As on Pixel, only installs the user
+  asked for count: the system tells the default home app why each app was installed, and
+  apps restored onto a new phone, set up by the maker or carrier, pushed into a work profile
+  by its admin, or installed with `adb` are left in the drawer. (An app installed while
+  Hearth wasn't the default home app has no reason; it is still added, after waiting up to a
+  minute for one.) This record isn't carried over by a backup (a copy from another install
+  is ignored), and for 72 hours after a layout is restored or imported only installs the
+  system reported as the user's own are added, since its apps are still being restored.
+  Misses, by design: an install just before an app list that only partly loaded (e.g. a
+  running but locked work profile), or after the clock was set back.
 - Home stays in portrait on phones, as Pixel does, unless *Allow home screen rotation* is on
   (Home settings). On large screens (smallest width 600 dp and up) it always follows
   auto-rotate, and the option is hidden. In landscape, At a Glance and the dock move to
@@ -116,11 +140,24 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   unlocked, are never suggested or logged for suggestions, and can't be placed on home or
   the dock (as on Pixel).
 - **Notification dots** on home, dock and drawer icons, tinted from each icon's main colour
-  as on Pixel. The long-press menu shows the app's latest notification; tap it to open it.
+  as on Pixel. The long-press menu lists the app's five newest notifications (icon, title,
+  text), with "+N more notifications" below when there are others (tap it for the shade). It
+  updates live while open. Tap a notification to open it; swipe it left or right to dismiss
+  it, as in the shade (only ones the shade could clear too). Content shows as in the unlocked
+  shade, whatever the notification's lock-screen visibility: home is only shown unlocked,
+  and Android 15+ already withholds sensitive content (e.g. one-time codes) from listeners.
+  One gap: while a work profile with its own lock is locked (not paused), the shade hides
+  its sensitive notifications but the menu shows them in full (a launcher can't tell that
+  profile's lock state through public APIs).
   Needs notification access: Home settings → *Notification dots*. Apps or channels with
-  dots turned off, ongoing notifications (music, navigation) and group summaries don't count.
+  dots turned off, ongoing notifications (music, navigation) and group summaries don't count
+  (a summary's children are listed instead).
   If Android says the setting is restricted (common for sideloaded apps), open Hearth's App
   info, then ⋮ → *Allow restricted settings*, and try again.
+- **Backup** (see below): the home layout and Home settings are backed up with Android
+  Backup and come back on a new phone or after a reinstall. Widgets come back as
+  *Re-add widget* placeholders. Home settings → *Export* / *Import layout and settings*
+  saves them to a file and reads one back.
 
 ## App suggestions
 
@@ -293,6 +330,64 @@ adb shell am start -S -n art.calebstew.launcher.debug/art.calebstew.launcher.Mai
 ```
 
 The extra is ignored by release builds.
+
+## Backup
+
+Android Backup (cloud backup, and transfer to a new phone during setup) copies only three
+prefs files (`res/xml/data_extraction_rules.xml`):
+
+- `launcher`: the home layout (pages, dock, folders, widgets' places);
+- `settings`: Home settings (grid, suggestions, icons, hidden suggestions, search options);
+- `glance`: At a Glance settings, including the weather location.
+
+Nothing else is backed up: the widget host's state (adds in progress, measured cell sizes),
+safe mode's crash record, the apps already seen by auto-add (`seen_apps`: restored, every
+app reinstalled on the new phone would look new and be added to home), the launch history
+suggestions learn from (it stays on the phone), and caches. On restore, the cached weather
+reading and the "permission already asked" flags (calendar, contacts) are cleared too: they
+describe the old phone.
+
+**A restored layout is taken in on first start** (`data/LayoutRestore.kt`). Each install of
+Hearth has a random id that isn't backed up; the layout records the install that wrote it
+and that install's main-profile serial number (the backup agent also marks a restored
+layout, for backups made before this was recorded). When home loads a layout from another
+install:
+
+- **Profiles**: user serial numbers differ between phones. Items of the old main profile
+  move to this phone's main profile. Work-profile items keep their serial: if a profile
+  here has it they resolve, otherwise they are dropped once the profiles are known, as for
+  a removed profile. (An old work item whose serial is this phone's main profile's is
+  dropped rather than turned into a personal item.)
+- **Widgets**: widget ids belong to the phone's widget host, so they can't be restored.
+  Each widget becomes a placeholder in its place and size that keeps its provider: tap it
+  to **Re-add widget** (the usual bind permission and setup screen; it goes back in the
+  same place). If the app isn't installed yet (on a new phone apps are still being
+  restored), it says so; long-press to remove it. No restored id is ever used, and the
+  start-up orphan sweep only frees ids this phone's host holds.
+- Safe mode's copy of an earlier layout is dropped (its widget ids are the old phone's).
+- **Apps still on their way**: on a new phone, Play restores apps for a while after setup.
+  For 72 hours after a layout is taken in (restored or imported), an app or shortcut whose
+  app isn't installed yet stays, as a greyed *Unavailable* placeholder, and becomes a
+  normal icon once the app is installed. Apps with an install in progress are kept too.
+  An app that was installed since and is then uninstalled goes as usual, and after 72
+  hours apps that never arrived go. `LauncherPrefs.layoutTakenInAt()` /
+  `isSettlingAfterTakeIn()` tell other features (auto-adding new apps) that a restore is
+  settling. The rule is `LayoutRestore.mayPrune`.
+
+**Export / Import** (Home settings → *Backup*) saves the layout and settings to a JSON file
+with the system file picker, and reads one back (after a confirmation). An imported layout
+is taken in the same way: widgets come back as *Re-add widget* placeholders.
+
+To try a backup and restore of the debug build (with the phone's backup transport):
+
+```sh
+adb shell bmgr backupnow art.calebstew.launcher.debug
+adb shell bmgr list sets                      # this phone's restore set token
+adb shell bmgr restore <token> art.calebstew.launcher.debug
+```
+
+A restore clears the app's data first, so everything not backed up (launch history, crash
+record, ...) is gone afterwards, as on a new phone.
 
 ## Development (NixOS)
 

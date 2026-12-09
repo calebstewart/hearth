@@ -76,6 +76,36 @@ class NotificationDotsTest {
             ),
         )
         assertEquals("new", dots.getValue("chat").latest)
+        assertEquals(listOf("new", "middle", "old"), dots.getValue("chat").recent)
+        assertEquals(0, dots.getValue("chat").more)
+    }
+
+    @Test
+    fun `the menu lists the newest few, the rest as more`() {
+        val posted = (1..8).map { posted("chat", preview = "n$it", postTime = it.toLong()) } +
+            posted("chat", preview = "ongoing", postTime = 99, ongoing = true) +
+            posted("mail", preview = "mail", postTime = 50)
+        val chat = collectDots(posted.shuffled(java.util.Random(1))).getValue("chat")
+        assertEquals(listOf("n8", "n7", "n6", "n5", "n4"), chat.recent)
+        assertEquals(MAX_SHOWN, chat.recent.size)
+        assertEquals(3, chat.more)
+        // The count still weighs every notification.
+        assertEquals(8, chat.count)
+    }
+
+    @Test
+    fun `same-time notifications keep their order`() {
+        val dots = collectDots(listOf(posted("a", preview = "first"), posted("a", preview = "second")))
+        assertEquals(listOf("first", "second"), dots.getValue("a").recent)
+    }
+
+    @Test
+    fun `first text skips missing and blank extras`() {
+        assertEquals("", firstText())
+        assertEquals("", firstText(null, "  ", ""))
+        assertEquals("Hi", firstText(null, " Hi \n", "later"))
+        // Any CharSequence, not only String (apps mostly post spanned text), read as plain text.
+        assertEquals("Builder", firstText(StringBuilder("Builder")))
     }
 
     @Test

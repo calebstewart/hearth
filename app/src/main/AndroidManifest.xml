@@ -51,8 +51,14 @@
         <package android:name="com.google.ar.lens" />
     </queries>
 
+    <!-- Android Backup: the home layout and settings only (data_extraction_rules). The agent
+         only marks a restored layout as another install's (backup/Backup.kt). -->
     <application
         android:name=".HearthApplication"
+        android:allowBackup="true"
+        android:backupAgent=".backup.HearthBackupAgent"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupOnly="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
@@ -122,5 +128,16 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Why each new app was installed, for "Add app icons to home screen". Sent
+             explicitly by the system to the default home app only; the system server may
+             reach a receiver that isn't exported. -->
+        <receiver
+            android:name=".data.InstallSessionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.content.pm.action.SESSION_COMMITTED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
