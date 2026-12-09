@@ -48,6 +48,26 @@
     <string name="open_folder">Open folder</string>
     <!-- Accessibility action on the dimmed home screen behind an open folder. -->
     <string name="close_folder">Close folder</string>
+    <!-- Accessibility action on an app or shortcut on home or in the dock: choose a folder to put it in. -->
+    <string name="add_to_folder">Add to folder…</string>
+    <!-- Accessibility action on an app or shortcut on home or in the dock: choose an icon next to it to make a folder with. -->
+    <string name="create_folder_with">Create folder with…</string>
+    <!-- Title of the list of folders an item can be added to. -->
+    <string name="add_to_folder_title">Add to folder</string>
+    <!-- Title of the list of neighbouring icons an item can make a folder with. -->
+    <string name="create_folder_with_title">Create folder with</string>
+    <!-- An item in the dock, in those lists. -->
+    <string name="folder_choice_in_dock">%1$s, in the dock</string>
+    <!-- When no folder on the page or in the dock can take the item. -->
+    <string name="add_to_folder_none">No folder on this page or in the dock can take it.</string>
+    <!-- When none of the icons next to the item can make a folder with it. -->
+    <string name="create_folder_with_none">None of the icons next to it can make a folder with it.</string>
+    <!-- Accessibility actions on an item in an open folder. -->
+    <string name="move_to_home_screen">Move to home screen</string>
+    <string name="move_earlier">Move earlier</string>
+    <string name="move_later">Move later</string>
+    <!-- Page dots of an open folder with several pages, for screen readers. -->
+    <string name="folder_page">Page %1$d of %2$d</string>
 
     <!-- App drawer -->
     <!-- Accessibility pane title announced when the app drawer opens. -->

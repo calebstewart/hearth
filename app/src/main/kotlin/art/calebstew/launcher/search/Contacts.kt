@@ -197,19 +197,34 @@ class Contacts(context: Context) {
             }
         }
         if (work.isNotEmpty()) {
-            // The enterprise provider takes no selection, so look the numbers up the way the
-            // contacts were found: the same filter, over phone rows.
+            // The enterprise provider takes no selection (and has no phone rows by contact
+            // id), so look the numbers up the way the contacts were found: the same filter,
+            // over phone rows, kept by contact id.
+            val ids = work.mapTo(HashSet()) { it.id }
             guarded("work numbers") {
-                val uri = Phone.ENTERPRISE_CONTENT_FILTER_URI.buildUpon()
-                    .appendPath(text)
-                    .appendQueryParameter(ContactsContract.DIRECTORY_PARAM_KEY, ContactsContract.Directory.ENTERPRISE_DEFAULT.toString())
-                    .build()
-                val ids = work.mapTo(HashSet()) { it.id }
-                val rows = resolver.query(uri, projection, null, null, null, signal)?.use(::phoneRows).orEmpty()
+                val rows = workPhoneRows(text, projection, signal)
                 ContactSearch.bestNumbers(rows.filter { it.contactId in ids }).forEach { (id, number) -> out[true to id] = number }
+            }
+            // The phone filter only matches names and numbers: a contact found by something
+            // else (a nickname, say) is looked up again by its own name, and only its rows
+            // (by contact id) are kept. Where policy blocks this, it just has no buttons.
+            work.filter { (true to it.id) !in out }.forEach { contact ->
+                guarded("work numbers") {
+                    val rows = workPhoneRows(contact.name, projection, signal).filter { it.contactId == contact.id }
+                    ContactSearch.bestNumbers(rows)[contact.id]?.let { out[true to contact.id] = it }
+                }
             }
         }
         return out
+    }
+
+    /** Work profile phone rows matching [filter] (a name or number), through the enterprise filter. */
+    private fun workPhoneRows(filter: String, projection: Array<String>, signal: CancellationSignal): List<PhoneRow> {
+        val uri = Phone.ENTERPRISE_CONTENT_FILTER_URI.buildUpon()
+            .appendPath(filter)
+            .appendQueryParameter(ContactsContract.DIRECTORY_PARAM_KEY, ContactsContract.Directory.ENTERPRISE_DEFAULT.toString())
+            .build()
+        return resolver.query(uri, projection, null, null, null, signal)?.use(::phoneRows).orEmpty()
     }
 
     private fun phoneRows(c: Cursor): List<PhoneRow> {

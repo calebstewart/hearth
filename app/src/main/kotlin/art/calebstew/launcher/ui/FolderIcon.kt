@@ -29,7 +29,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -43,7 +45,6 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.R
@@ -63,7 +64,7 @@ internal fun folderBackground(): Color = MaterialTheme.colorScheme.surfaceContai
 /**
  * A folder on the home grid or in the dock, at [pos].
  *
- *  - Tap opens it ([onOpen]).
+ *  - Tap opens it ([onOpen], given the icon's bounds in root coordinates for the panel to grow out of).
  *  - Long-press shows [menuActions] (Remove); long-press then move drags it, like an app.
  *  - Its apps' notification dots show as one dot, counted together.
  *  - A screen reader hears its name, how many items it holds and how many notifications;
@@ -74,7 +75,7 @@ fun FolderIcon(
     tile: Tile.Folder,
     pos: ItemPos,
     vm: LauncherViewModel,
-    onOpen: () -> Unit,
+    onOpen: (anchor: Rect?) -> Unit,
     modifier: Modifier = Modifier,
     showLabel: Boolean = true,
     iconSize: Dp = IconSize,
@@ -87,7 +88,9 @@ fun FolderIcon(
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val current by rememberUpdatedState(tile)
     val currentPos by rememberUpdatedState(pos)
-    val open by rememberUpdatedState(onOpen)
+    val openWith by rememberUpdatedState(onOpen)
+    val iconCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val open = { openWith(iconCoords[0]?.takeIf { it.isAttached }?.let { runCatching { it.boundsInRoot() }.getOrNull() }) }
 
     val dots = vm.notificationDots.collectAsStateWithLifecycle()
     val owners = remember(tile.children) {
@@ -146,7 +149,7 @@ fun FolderIcon(
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.size(iconSize)) {
+        Box(Modifier.size(iconSize).onGloballyPositioned { iconCoords[0] = it }) {
             FolderPreview(tile, vm, iconSize)
             NotificationDot(dotCount > 0, { dotColor }, Modifier.size(iconSize))
             if (menuOpen) {
@@ -249,9 +252,9 @@ fun FolderDropPreview(showLabel: Boolean, modifier: Modifier = Modifier, iconSiz
                 .background(color, shape),
         )
         if (showLabel) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(IconLabelGap))
             // Same text metrics as the real label, so the shape sits at the icon's height.
-            Text(" ", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), maxLines = 1)
+            Text(" ", style = MaterialTheme.typography.bodySmall.copy(fontSize = IconLabelFontSize, lineHeight = IconLabelLineHeight), maxLines = 1)
         }
     }
 }

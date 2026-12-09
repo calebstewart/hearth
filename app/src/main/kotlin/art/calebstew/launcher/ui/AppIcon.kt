@@ -51,7 +51,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.data.AppEntry
@@ -189,8 +188,8 @@ fun AppIcon(
 /** The one-line label under an icon. */
 @Composable
 internal fun IconLabel(text: String, onWallpaper: Boolean) {
-    Spacer(Modifier.height(6.dp))
-    val base = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, textAlign = TextAlign.Center)
+    Spacer(Modifier.height(IconLabelGap))
+    val base = MaterialTheme.typography.bodySmall.copy(fontSize = IconLabelFontSize, lineHeight = IconLabelLineHeight, textAlign = TextAlign.Center)
     Text(
         text = text,
         style = if (onWallpaper) base.onWallpaper() else base.copy(color = MaterialTheme.colorScheme.onSurface),

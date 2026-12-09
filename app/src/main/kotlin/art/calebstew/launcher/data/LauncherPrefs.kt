@@ -187,6 +187,28 @@ class LauncherPrefs private constructor(context: Context) {
     }
 
     /**
+     * Every pinned shortcut [ws] places, in folders too, including those inside entries this
+     * build can't read (and stored lines without a position) whose profile resolves: a newer
+     * version's entry may hold shortcuts, which must stay pinned so they're still there when
+     * that version reads the line again.
+     */
+    fun placedShortcuts(ws: Workspace<WorkspaceItem>): List<ShortcutKey> {
+        val out = ArrayList<ShortcutKey>()
+        fun addStored(line: String) = WorkspaceFormat.shortcutsIn(line).forEach { stored ->
+            (resolve(stored) as? WorkspaceItem.Shortcut)?.let { out += it.key }
+        }
+        ws.entries(folders).forEach { entry ->
+            when (val key = entry.key) {
+                is WorkspaceItem.Shortcut -> out += key.key
+                is WorkspaceItem.Unresolved -> (key.stored as? StoredItem.Opaque)?.let { addStored(it.line) }
+                else -> Unit
+            }
+        }
+        unplaced.forEach(::addStored)
+        return out
+    }
+
+    /**
      * Whether [item] is already in [ws] (in [container], or anywhere if null), in a folder
      * or not, including as an unresolved entry that will become it once its profile
      * resolves ([holds]).

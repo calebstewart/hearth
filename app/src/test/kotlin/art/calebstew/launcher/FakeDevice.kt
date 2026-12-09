@@ -98,10 +98,12 @@ class FakeDevice(private val app: Application) {
 
     /**
      * Installs [pkg] in [user] with one launcher activity, `<pkg>/<pkg>.Main`. [listed] false
-     * leaves it installed but without a launcher entry (disabled, or mid-update).
+     * leaves it installed but without a launcher entry (disabled, or mid-update). [category]
+     * is its `ApplicationInfo.category` (none by default).
      */
-    fun install(pkg: String, user: UserHandle = me, listed: Boolean = true): ComponentName {
+    fun install(pkg: String, user: UserHandle = me, listed: Boolean = true, category: Int = ApplicationInfo.CATEGORY_UNDEFINED): ComponentName {
         val appInfo = ApplicationInfo().apply {
+            this.category = category
             packageName = pkg
             uid = userId(user) * PER_USER_RANGE + 10_000 + pkg.hashCode().mod(10_000)
             enabled = true

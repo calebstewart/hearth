@@ -320,4 +320,19 @@ class WorkspaceFormatTest {
         val ws = Workspace(listOf(PlacedItem("1", home(0, 0)), PlacedItem("x", home(1, 0)), PlacedItem("3", dock(0))))
         assertEquals(mapOf(home(0, 0) to 1, dock(0) to 3), ws.mapKeysNotNull { it.toIntOrNull() }.items.associate { it.pos to it.key })
     }
+
+    @Test
+    fun `shortcuts are found anywhere in a line this build can't read`() {
+        val line = """{"container":"Home","page":0,"x":1,"y":2,"item":{"kind":"stack","items":[""" +
+            """{"kind":"shortcut","package":"com.example.chat","id":"alice","user":0},""" +
+            """{"kind":"app","component":"com.example.a/.Main","user":0},""" +
+            """{"kind":"group","items":[{"kind":"shortcut","package":"com.example.maps","id":"home","user":10}]},""" +
+            """{"kind":"shortcut","package":"","id":"bad","user":0}]}}"""
+        assertEquals(
+            listOf(StoredItem.Shortcut("com.example.chat", "alice", 0), StoredItem.Shortcut("com.example.maps", "home", 10)),
+            WorkspaceFormat.shortcutsIn(line),
+        )
+        assertEquals(emptyList<StoredItem.Shortcut>(), WorkspaceFormat.shortcutsIn("not json"))
+        assertEquals(emptyList<StoredItem.Shortcut>(), WorkspaceFormat.shortcutsIn("""{"item":{"kind":"stack"}}"""))
+    }
 }

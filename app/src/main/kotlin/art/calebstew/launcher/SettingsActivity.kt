@@ -285,7 +285,9 @@ private fun SettingsScreen(
  * Contacts in drawer search (opt-in). On only while both the setting and READ_CONTACTS are:
  * turning it on asks for the permission and only switches on once it's granted. If the
  * system won't ask any more (denied for good), it opens App info instead, where contacts
- * access can be allowed; the setting is then on and takes effect once access is granted.
+ * access can be allowed: the setting stays on if access was granted there, and goes off
+ * when Hearth comes back without it. It also goes off whenever access is found missing
+ * (here, or on home), so the switch always shows what's stored and can be turned off.
  */
 @Composable
 private fun ContactsSearchItem(settings: LauncherSettings) {
@@ -298,6 +300,9 @@ private fun ContactsSearchItem(settings: LauncherSettings) {
     var granted by remember { mutableStateOf(hasPermission()) }
     LifecycleResumeEffect(Unit) {
         granted = hasPermission()
+        // Without access (revoked, or not granted in App info) the setting goes off, so it
+        // can be turned on again from here and doesn't silently come back with the permission.
+        if (!granted && settings.contactsSearch.value) settings.setContactsSearch(false)
         onPauseOrDispose { }
     }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
