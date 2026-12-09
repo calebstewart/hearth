@@ -2,6 +2,11 @@ package art.calebstew.launcher
 
 import android.os.UserHandle
 import android.os.UserManager
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.semantics.AccessibilityAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
@@ -11,6 +16,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -187,7 +194,7 @@ class HomeSmokeTest(private val env: Env) {
         assertEquals(if (env.dockFull) 5 else 2, vm.dock.value.count { it.pinned })
         assertGone("Drawer tabs", compose.onAllNodesWithText(string(R.string.tab_personal)))
         checkGlance()
-        if (env.notifications) checkNotificationMenu()
+        if (env.notifications) checkNotificationMenu(scenario)
 
         // A folder opened, then closed with back.
         compose.onNodeWithContentDescription(folderDescription(HOME_FOLDER, 3)).performClick()
@@ -259,7 +266,8 @@ class HomeSmokeTest(private val env: Env) {
      * The camera's long-press menu lists its newest notifications ([CAMERA_NOTIFICATIONS],
      * some with a mistyped text extra), the rest as "+N more"; tapping that closes the menu.
      */
-    private fun checkNotificationMenu() {
+    @OptIn(ExperimentalTestApi::class)
+    private fun checkNotificationMenu(scenario: ActivityScenario<MainActivity>) {
         compose.onAllNodesWithText("com.example.camera")[0].performTouchInput { longClick() }
         compose.waitForIdle()
         // Posted as "Message 1" (oldest) to "Message $CAMERA_NOTIFICATIONS"; "Message 0" is another app's.
@@ -272,11 +280,44 @@ class HomeSmokeTest(private val env: Env) {
         compose.waitForIdle()
         assertGone("Dismissed notification", compose.onAllNodesWithText(newest[0]))
         assertTrue("Not cancelled", dots!!.get().activeNotifications.none { it.id == CAMERA_NOTIFICATIONS })
+        // TalkBack's way: the row's Dismiss action.
+        compose.onNodeWithText(newest[1]).performCustomAccessibilityActionWithLabel(string(R.string.notification_dismiss))
+        compose.waitForIdle()
+        assertGone("Notification dismissed by its action", compose.onAllNodesWithText(newest[1]))
+        assertTrue("Not cancelled by the action", dots!!.get().activeNotifications.none { it.id == CAMERA_NOTIFICATIONS - 1 })
+        // Personal notifications are shown in full, though private (the default visibility).
+        assertGone("Contents hidden", compose.onAllNodesWithText(string(R.string.notification_contents_hidden)))
         val more = CAMERA_NOTIFICATIONS - MAX_SHOWN
         val footer = app.resources.getQuantityString(R.plurals.notifications_more, more, more)
         compose.onNodeWithText(footer).performClick()
         compose.waitForIdle()
         assertGone("Notification menu", compose.onAllNodesWithText(footer))
+        if (env.work == Work.Running) checkWorkNotification()
+    }
+
+    /** The work mail app's private notification: listed, with its contents hidden. */
+    private fun checkWorkNotification() {
+        val previews = NotificationDotsService.dots.value.filterKeys { it.packageName == "com.example.mail" }.values.flatMap { it.recent }
+        assertEquals(1, previews.size)
+        assertTrue("Work notification not redacted: ${previews[0]}", previews[0].contentHidden && previews[0].title.isEmpty() && previews[0].text.isEmpty())
+        // On the second page: paged there (as TalkBack would), and back after.
+        pages(SemanticsActions.PageRight)
+        compose.waitForIdle()
+        compose.onNodeWithText("com.example.mail").performTouchInput { longClick() }
+        compose.waitForIdle()
+        assertShown("Contents hidden", compose.onAllNodesWithText(string(R.string.notification_contents_hidden)))
+        assertGone("Private title", compose.onAllNodesWithText(FakeDevice.PRIVATE_TITLE, substring = true))
+        // Tapped: the menu closes and it opens (the app here: it has no content intent).
+        compose.onNodeWithText(string(R.string.notification_contents_hidden)).performClick()
+        compose.waitForIdle()
+        assertGone("Work notification menu", compose.onAllNodesWithText(string(R.string.notification_contents_hidden)))
+        pages(SemanticsActions.PageLeft)
+        compose.waitForIdle()
+    }
+
+    /** Home's pager turned a page ([SemanticsActions.PageLeft] or PageRight). */
+    private fun pages(action: SemanticsPropertyKey<AccessibilityAction<() -> Boolean>>) {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(action))[0].performSemanticsAction(action)
     }
 
     private fun folderDescription(name: String, items: Int) = app.resources.getQuantityString(R.plurals.folder_description, items, name, items)
@@ -327,7 +368,9 @@ class HomeSmokeTest(private val env: Env) {
         device.playMedia("com.example.music", TRACK, "Neil Young")
         if (env.notifications) {
             val timer = if (env.extras) now + 5 * 60_000L else null
-            dots = device.grantNotificationAccess(listOf("com.example.messages") + List(CAMERA_NOTIFICATIONS) { "com.example.camera" }, timerEndsAt = timer)
+            // A work notification, for the menu to redact (only while the profile runs: a paused one posts nothing).
+            val private = work?.takeIf { env.work == Work.Running }?.let { listOf("com.example.mail" to it) }.orEmpty()
+            dots = device.grantNotificationAccess(listOf("com.example.messages") + List(CAMERA_NOTIFICATIONS) { "com.example.camera" }, timerEndsAt = timer, private = private)
         }
         if (env.extras) device.setNextAlarm(now + 2 * 60 * 60_000L)
         device.setDoNotDisturb(env.extras)

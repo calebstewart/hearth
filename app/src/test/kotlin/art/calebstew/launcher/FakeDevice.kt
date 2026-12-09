@@ -217,9 +217,14 @@ class FakeDevice(private val app: Application) {
      * Notification access: the system binds [NotificationDotsService], which reads the
      * notifications posted by [posters] (one each: a package listed twice posts two), titled
      * "Message <index>" and posted in that order (the last is the newest). Disconnect it when
-     * done: its dots are static.
+     * done: its dots are static. With [private], each (package, profile) there posts a
+     * private notification (the default visibility) titled [PRIVATE_TITLE].
      */
-    fun grantNotificationAccess(posters: List<String>, timerEndsAt: Long? = null): ServiceController<NotificationDotsService> {
+    fun grantNotificationAccess(
+        posters: List<String>,
+        timerEndsAt: Long? = null,
+        private: List<Pair<String, UserHandle>> = emptyList(),
+    ): ServiceController<NotificationDotsService> {
         shadowOf(app.getSystemService(NotificationManager::class.java))
             .setNotificationListenerAccessGranted(NotificationDotsService.component(app), true)
         val controller = Robolectric.buildService(NotificationDotsService::class.java).create()
@@ -233,6 +238,12 @@ class FakeDevice(private val app: Application) {
             // posts as UserHandle.CURRENT (-2), matching no app.
             @Suppress("DEPRECATION")
             val sbn = StatusBarNotification(pkg, pkg, i, null, 0, 0, 0, n, me, start + i * 1000L)
+            shadowOf(service).addActiveNotification(sbn)
+        }
+        private.forEachIndexed { i, (pkg, user) ->
+            val n = Notification.Builder(app, "default").setContentTitle(PRIVATE_TITLE).setContentText("Salary review").build()
+            @Suppress("DEPRECATION")
+            val sbn = StatusBarNotification(pkg, pkg, 200 + i, null, 0, 0, 0, n, user, start + i * 1000L)
             shadowOf(service).addActiveNotification(sbn)
         }
         // A running countdown in the clock app, as Google Clock posts it.
@@ -299,6 +310,9 @@ class FakeDevice(private val app: Application) {
 
     companion object {
         private const val PER_USER_RANGE = 100_000
+
+        /** The title of [grantNotificationAccess]'s private notifications. */
+        const val PRIVATE_TITLE = "Confidential: reorg"
         private const val SHORTCUT_FLAG_DYNAMIC = 1 shl 0 // ShortcutInfo.FLAG_DYNAMIC
         private const val SHORTCUT_FLAG_PINNED = 1 shl 1 // ShortcutInfo.FLAG_PINNED
         private const val SHORTCUT_FLAG_DISABLED = 1 shl 6 // ShortcutInfo.FLAG_DISABLED
