@@ -1,6 +1,5 @@
 package art.calebstew.launcher.baselineprofile
 
-import android.graphics.Point
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -70,7 +69,7 @@ fun MacrobenchmarkScope.useHome() {
     device.waitForIdle()
 
     // The home menu (long-press an empty spot above the apps), then the widget picker.
-    device.swipe(arrayOf(Point(w / 2, h / 5), Point(w / 2, h / 5)), 150)
+    device.executeShellCommand("input swipe ${w / 2} ${h / 5} ${w / 2} ${h / 5} 1200")
     device.wait(Until.findObject(By.pkg(packageName).text(WIDGETS)), TIMEOUT_MS)?.let { item ->
         item.click()
         device.wait(Until.hasObject(By.pkg(packageName).text(WIDGETS)), TIMEOUT_MS)

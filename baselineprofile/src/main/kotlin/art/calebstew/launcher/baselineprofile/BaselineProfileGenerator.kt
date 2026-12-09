@@ -21,8 +21,6 @@ class BaselineProfileGenerator {
     @Test
     fun generate() = rule.collect(
         packageName = targetPackage,
-        // Also the startup profile, which orders the start-up classes first in the dex.
-        includeInStartupProfile = true,
     ) {
         startHome()
         useHome()

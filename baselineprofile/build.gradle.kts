@@ -1,4 +1,4 @@
-// Generates app/src/main/generated/baselineProfiles/baseline-prof.txt (and the startup profile) by
+// Generates app/src/main/generated/baselineProfiles/baseline-prof.txt by
 // running BaselineProfileGenerator's journeys on a device, and measures start-up with
 // StartupBenchmark. See "Baseline profile" in the README: run it on the emulator
 // (scripts/emulator.sh profile, or the baseline-profile label in CI).
