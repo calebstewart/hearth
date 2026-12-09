@@ -470,6 +470,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * order, the dock last.
      */
     fun folderChoices(item: WorkspaceItem, pos: ItemPos, create: Boolean, homePage: Int): List<PlacedTile> {
+        if (!isPlacedAt(item, pos)) return emptyList()
         val origin = ItemOrigin.Placed(pos)
         val wanted = if (create) FolderDrop.Create else FolderDrop.Add
         return placedTiles.value
@@ -477,6 +478,17 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             .filter { runCatching { folderDrop(item, origin, it.pos) }.getOrNull() == wanted }
             .sortedWith(compareBy({ it.pos.container == Container.Dock }, { it.pos.y }, { it.pos.x }))
     }
+
+    /**
+     * Put [item], placed at [pos], into the folder (or a new folder with the icon) at [to],
+     * as a [folderChoices] pick. Refused if [item] is no longer at [pos]: the layout changed
+     * while the list showed, and [drop] would otherwise place it as a new copy.
+     */
+    fun dropChosenFolder(item: WorkspaceItem, pos: ItemPos, to: ItemPos): ItemPos? =
+        if (isPlacedAt(item, pos)) drop(item, ItemOrigin.Placed(pos), to, intoFolder = true) else null
+
+    private fun isPlacedAt(item: WorkspaceItem, pos: ItemPos): Boolean =
+        prefs.workspace.value.items.any { it.pos == pos && it.key == item }
 
     /**
      * Take item [index] ([item]) out of the folder at [folderPos] and put it on home: in the

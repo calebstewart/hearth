@@ -27,7 +27,6 @@ import art.calebstew.launcher.PlacedTile
 import art.calebstew.launcher.R
 import art.calebstew.launcher.Tile
 import art.calebstew.launcher.data.Container
-import art.calebstew.launcher.data.ItemOrigin
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.data.isFolderInReach
@@ -131,7 +130,7 @@ fun FolderChooser(vm: LauncherViewModel, ui: FolderUi) {
                                 .fillMaxWidth()
                                 .clickable {
                                     ui.choose(null)
-                                    vm.drop(request.item, ItemOrigin.Placed(request.pos), choice.pos, intoFolder = true)
+                                    vm.dropChosenFolder(request.item, request.pos, choice.pos)
                                 }
                                 .padding(vertical = 12.dp),
                         )
