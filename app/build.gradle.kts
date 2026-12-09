@@ -82,6 +82,8 @@ android {
     testOptions { unitTests { isIncludeAndroidResources = true } }
 
     lint {
+        // Lint main sources only: analysing the test source sets was ~16 s of each CI run.
+        ignoreTestSources = true
         // User-visible text lives in res/values/strings.xml. These only see XML, Views and
         // the resources themselves; Compose Text("...") is caught by HardcodedTextTest.
         error += listOf(

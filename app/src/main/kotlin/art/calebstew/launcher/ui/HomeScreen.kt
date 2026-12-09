@@ -61,6 +61,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -80,6 +81,8 @@ import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.data.ItemOrigin
 import art.calebstew.launcher.data.WorkspaceItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -98,8 +101,9 @@ sealed interface HomeEvent {
 }
 
 /**
- * @param onAddWidget called with the widget the user picked in the widget picker; the
- *   activity binds, configures and places it.
+ * @param onAddWidget called with the widget the user picked in the widget picker, and the
+ *   home cell it was dragged to (null when tapped); the activity binds, configures and
+ *   places it.
  * @param onReAddWidget called with the home position of a *Re-add widget* placeholder the
  *   user tapped ([RestoredWidget]); the activity adds that widget again in its place.
  */
@@ -107,7 +111,7 @@ sealed interface HomeEvent {
 fun HomeScreen(
     vm: LauncherViewModel,
     events: Flow<HomeEvent>,
-    onAddWidget: (AppWidgetProviderInfo) -> Unit,
+    onAddWidget: (AppWidgetProviderInfo, ItemPos?) -> Unit,
     onReAddWidget: (ItemPos) -> Unit = {},
 ) {
     val drawer = rememberDrawerState()
@@ -132,8 +136,13 @@ fun HomeScreen(
             DropTarget.Remove -> when (source) {
                 is DragSource.Placed -> vm.remove(source.pos)
                 is DragSource.InFolder -> vm.removeFromFolder(source.folderPos, source.index, session.item)
+                // Cancel: nothing was placed yet.
                 DragSource.New -> false
             }
+            // The icon goes back to its place either way; an uninstalled app's icons go
+            // once the system reports it gone.
+            DropTarget.AppInfo -> (session.item as? WorkspaceItem.App)?.let(vm::appInfo) ?: false
+            DropTarget.Uninstall -> (session.item as? WorkspaceItem.App)?.let(vm::uninstall) ?: false
             null -> false
         }
         if (dropped) haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
@@ -187,6 +196,9 @@ fun HomeScreen(
             keyboard?.hide()
             drawer.close()
             widgetUi.deselect()
+            // A shortcut dragged out of the menu of an app in the open folder goes to home
+            // too: the folder steps aside (and closes when the drag ends).
+            if (drag.session?.source == DragSource.New && folderUi.openId != null) folderUi.hideForDrag()
         }
     }
 
@@ -287,7 +299,7 @@ fun HomeScreen(
                         isIconHeld = {
                             drag.iconHeld || drag.session != null ||
                                 widgetUi.selection != WidgetSelection.None || drag.scrollableWidgetTouched ||
-                                folderUi.openId != null
+                                folderUi.openId != null || pickerOpen
                         },
                         shadeTriggerPx = shadeTrigger,
                         onDrawerDragStart = {
@@ -307,7 +319,7 @@ fun HomeScreen(
                     onWidgets = { pickerOpen = true },
                     modifier = Modifier
                         .fillMaxSize()
-                        .hiddenFromAccessibility(drawerShowing || folderUi.isShowing)
+                        .hiddenFromAccessibility(drawerShowing || folderUi.isShowing || pickerOpen)
                         .graphicsLayer {
                             val p = drawer.progress
                             alpha = 1f - p
@@ -330,23 +342,25 @@ fun HomeScreen(
                     drawer = drawer,
                     content = drawerContent,
                     pill = pill,
-                    modifier = Modifier.fillMaxSize().hiddenFromAccessibility(folderUi.isShowing),
+                    modifier = Modifier.fillMaxSize().hiddenFromAccessibility(folderUi.isShowing || pickerOpen),
                 )
 
                 FolderPanel(vm, folderUi)
 
-                DragOverlay(drag)
-
+                // In this window rather than a dialog's, so a widget can be dragged out of it
+                // onto home (it stays composed, unseen, until that drag ends).
                 if (pickerOpen) {
                     WidgetPicker(
                         vm,
-                        onPick = { info ->
+                        onPick = { info, target ->
                             pickerOpen = false
-                            onAddWidget(info)
+                            onAddWidget(info, target)
                         },
                         onDismiss = { pickerOpen = false },
                     )
                 }
+
+                DragOverlay(drag)
             }
         }
     }
@@ -430,7 +444,7 @@ private fun HomeContent(
                     BoxWithConstraints(Modifier.fillMaxHeight().fillMaxWidth(LANDSCAPE_SIDE_FRACTION)) {
                         val dockIcon = fitIcon((maxWidth - 16.dp) / grid.dockSlots, IconSize + IconPadding * 2).size
                         Column(Modifier.fillMaxSize()) {
-                            TopArea(onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
+                            TopArea(vm, onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
                             Spacer(Modifier.weight(1f))
                             Dock(vm, dockModifier, iconSize = dockIcon)
                         }
@@ -445,7 +459,7 @@ private fun HomeContent(
                     }
                 }
             } else {
-                TopArea(onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
+                TopArea(vm, onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
 
                 HomePager(
                     vm,
@@ -732,19 +746,33 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
 
 /**
  * Top of the home screen: At a Glance normally; long-pressing its text opens the home menu
- * ([onLongPress]), like the background. While an already-placed item (or one from a folder)
- * is being dragged, the date fades out and a Remove target takes its place, as on Pixel.
+ * ([onLongPress]), like the background. While something is dragged, the date fades out and
+ * drop targets take its place, as on Pixel ([topTargets]): *Remove* (or *Cancel* for a new
+ * placement), and for an app *App info* and, if it can be uninstalled, *Uninstall*. Each
+ * takes an equal share of the area; the one under the finger is highlighted, with a tick.
  */
 @Composable
-private fun TopArea(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
+private fun TopArea(vm: LauncherViewModel, onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     val drag = LocalDragController.current
     val haptics = LocalHapticFeedback.current
-    val removing by remember(drag) { derivedStateOf { drag.session.let { it != null && it.source !is DragSource.New } } }
-    val hovered by remember(drag) { derivedStateOf { drag.target == DropTarget.Remove } }
-    val removeAlpha by animateFloatAsState(if (removing) 1f else 0f, tween(150), label = "removeAlpha")
+    // Only changes as a drag starts or ends.
+    val session = drag.session
+    val app = session?.item as? WorkspaceItem.App
+    // Asked off the main thread; no Uninstall target until it's known.
+    var canUninstall by remember(app) { mutableStateOf(false) }
+    LaunchedEffect(app) {
+        if (app != null) canUninstall = withContext(Dispatchers.IO) { runCatching { vm.canUninstall(app) }.getOrDefault(false) }
+    }
+    // The last drag's targets stay while they fade out.
+    val shown = remember { arrayOf(emptyList<TopTarget>()) }
+    val targets = session?.let { topTargets(it.item, it.source, canUninstall) }?.also { shown[0] = it } ?: shown[0]
+    val hovered by remember(drag) {
+        derivedStateOf { drag.target.takeIf { it == DropTarget.Remove || it == DropTarget.AppInfo || it == DropTarget.Uninstall } }
+    }
+    val targetsAlpha by animateFloatAsState(if (session != null) 1f else 0f, tween(150), label = "targetsAlpha")
 
     LaunchedEffect(hovered) {
-        if (hovered) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        if (hovered != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
     }
 
     Box(modifier) {
@@ -752,28 +780,57 @@ private fun TopArea(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
             onLongPress = onLongPress,
             modifier = Modifier
                 .padding(horizontal = 24.dp, vertical = 24.dp)
-                .graphicsLayer { alpha = 1f - removeAlpha },
+                .graphicsLayer { alpha = 1f - targetsAlpha },
         )
-        if (removeAlpha > 0f) {
-            Box(
+        if (targetsAlpha > 0f) {
+            Row(
                 Modifier
                     .matchParentSize()
-                    .onGloballyPositioned { drag.removeArea = it }
-                    .graphicsLayer { alpha = removeAlpha },
-                contentAlignment = Alignment.Center,
+                    .padding(horizontal = 8.dp)
+                    .graphicsLayer { alpha = targetsAlpha },
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                RemovePill(hovered)
+                targets.forEach { target ->
+                    key(target) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .onGloballyPositioned { c ->
+                                    when (target.dropTarget) {
+                                        DropTarget.AppInfo -> drag.appInfoArea = c
+                                        DropTarget.Uninstall -> drag.uninstallArea = c
+                                        else -> drag.removeArea = c
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TargetPill(target, hovered = hovered == target.dropTarget, compact = targets.size > 1)
+                        }
+                    }
+                }
             }
         }
     }
 }
 
+/** One drop target at the top: an icon and label, tinted while the dragged item is over it. */
 @Composable
-private fun RemovePill(hovered: Boolean) {
+private fun TargetPill(target: TopTarget, hovered: Boolean, compact: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val container by animateColorAsState(if (hovered) colors.errorContainer else colors.surfaceContainerHigh, label = "removeBg")
-    val content by animateColorAsState(if (hovered) colors.onErrorContainer else colors.onSurface, label = "removeFg")
-    val scale by animateFloatAsState(if (hovered) 1.08f else 1f, label = "removeScale")
+    val (hoverBg, hoverFg) = when (target) {
+        TopTarget.Remove, TopTarget.Uninstall -> colors.errorContainer to colors.onErrorContainer
+        TopTarget.Cancel, TopTarget.AppInfo -> colors.secondaryContainer to colors.onSecondaryContainer
+    }
+    val (icon, label) = when (target) {
+        TopTarget.Remove -> R.drawable.ic_close to R.string.remove
+        TopTarget.Cancel -> R.drawable.ic_close to R.string.cancel
+        TopTarget.AppInfo -> R.drawable.ic_info to R.string.app_info
+        TopTarget.Uninstall -> R.drawable.ic_delete to R.string.uninstall
+    }
+    val container by animateColorAsState(if (hovered) hoverBg else colors.surfaceContainerHigh, label = "targetBg")
+    val content by animateColorAsState(if (hovered) hoverFg else colors.onSurface, label = "targetFg")
+    val scale by animateFloatAsState(if (hovered) 1.08f else 1f, label = "targetScale")
     Row(
         Modifier
             .graphicsLayer {
@@ -782,12 +839,18 @@ private fun RemovePill(hovered: Boolean) {
             }
             .clip(CircleShape)
             .background(container)
-            .padding(start = 16.dp, end = 20.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = if (compact) 12.dp else 16.dp, end = if (compact) 14.dp else 20.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(R.drawable.ic_close), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.size(8.dp))
-        Text(stringResource(R.string.remove), color = content, style = MaterialTheme.typography.titleMedium)
+        Icon(painterResource(icon), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.size(if (compact) 6.dp else 8.dp))
+        Text(
+            stringResource(label),
+            color = content,
+            style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

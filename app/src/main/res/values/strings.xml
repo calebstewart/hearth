@@ -122,6 +122,12 @@
     <!-- Widgets -->
     <string name="widget">Widget</string>
     <string name="no_widgets">No widgets available</string>
+    <!-- Widget picker: under its title, how to place a widget at a chosen spot. -->
+    <string name="widget_picker_hint">Touch &amp; hold a widget to move it to the home screen</string>
+    <string name="search_widgets">Search widgets</string>
+    <!-- Widget picker section: widgets from the apps you use most. -->
+    <string name="suggested_widgets">Suggested</string>
+    <string name="no_matching_widgets">No widgets found</string>
     <!-- Widget picker heading for an app's widgets in the work profile. -->
     <string name="widget_group_work">%1$s (work)</string>
     <string name="widget_settings">Widget settings</string>

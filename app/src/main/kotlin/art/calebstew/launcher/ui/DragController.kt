@@ -53,7 +53,14 @@ sealed interface DropTarget {
     /** Position [index] in the open folder's panel (reordering). */
     data class FolderSlot(val index: Int) : DropTarget
 
+    /** The first target at the top: *Remove*, or *Cancel* for a new placement (see [topTargets]). */
     data object Remove : DropTarget
+
+    /** *App info*, for a dragged app. */
+    data object AppInfo : DropTarget
+
+    /** *Uninstall*, for a dragged app that can be uninstalled. */
+    data object Uninstall : DropTarget
 }
 
 /**
@@ -61,6 +68,9 @@ sealed interface DropTarget {
  * [content] when there's no bitmap for it (a folder's preview). A widget is drawn at its own
  * size from its snapshot [icon], held at [grab] (the finger's offset from the snapshot's
  * top-left corner, in px), and drops by the top-left cell of its [span].
+ *
+ * [onDropped], if given, handles this drag's drop instead of the controller's own handler
+ * (a widget from the picker, which isn't bound until it lands).
  */
 class DragSession(
     val item: WorkspaceItem,
@@ -69,6 +79,7 @@ class DragSession(
     val span: Span = Span.ONE,
     val grab: Offset = Offset.Zero,
     val content: (@Composable () -> Unit)? = null,
+    val onDropped: ((DropTarget?) -> Unit)? = null,
 ) {
     /** Finger position in root coordinates. */
     var pointer by mutableStateOf(Offset.Unspecified)
@@ -110,6 +121,8 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
     var homeArea: LayoutCoordinates? = null
     var dockArea: LayoutCoordinates? = null
     var removeArea: LayoutCoordinates? = null
+    var appInfoArea: LayoutCoordinates? = null
+    var uninstallArea: LayoutCoordinates? = null
 
     /** The open folder's panel, while it shows; drops on it reorder the folder. */
     var folderZone by mutableStateOf<FolderDropZone?>(null)
@@ -198,10 +211,12 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
         pointer: Offset,
         span: Span = Span.ONE,
         grab: Offset = Offset.Zero,
+        // Before content, which callers pass as a trailing lambda.
+        onDropped: ((DropTarget?) -> Unit)? = null,
         content: (@Composable () -> Unit)? = null,
     ) {
         folderArmed = null
-        session = DragSession(item, source, icon, span, grab, content).also { it.pointer = pointer }
+        session = DragSession(item, source, icon, span, grab, content, onDropped).also { it.pointer = pointer }
     }
 
     fun move(pointer: Offset) {
@@ -213,7 +228,8 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
         val target = targetOf(s)
         session = null
         folderArmed = null
-        onDrop(s, target)
+        val own = s.onDropped
+        if (own != null) own(target) else onDrop(s, target)
     }
 
     fun cancel() {
@@ -234,7 +250,10 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
         if (!p.isSpecified) return null
         val zone = folderZone
         return when {
-            s.source !is DragSource.New && p in removeArea.bounds -> DropTarget.Remove
+            // The top targets only count while shown: detached coordinates have no bounds.
+            p in removeArea.bounds -> DropTarget.Remove
+            s.item is WorkspaceItem.App && p in appInfoArea.bounds -> DropTarget.AppInfo
+            s.item is WorkspaceItem.App && p in uninstallArea.bounds -> DropTarget.Uninstall
             zone != null && p in zone.coords().bounds -> zone.slotAt(p)?.let(DropTarget::FolderSlot)
             p in homeArea.bounds && s.isWidget ->
                 widgetCellIn(homeArea.bounds, p - s.grab - Offset(widgetInsetPx, widgetInsetPx), s.span)

@@ -307,6 +307,11 @@ class Widgets private constructor(context: Context) {
         state.putLong(KEY_USER, serial)
         state.putInt(KEY_SPAN_X, pending.span.x)
         state.putInt(KEY_SPAN_Y, pending.span.y)
+        pending.target?.let {
+            state.putInt(KEY_TARGET_PAGE, it.page)
+            state.putInt(KEY_TARGET_X, it.x)
+            state.putInt(KEY_TARGET_Y, it.y)
+        }
         pending.replaces?.let { pos ->
             state.putInt(KEY_REPLACES_PAGE, pos.page)
             state.putInt(KEY_REPLACES_X, pos.x)
@@ -323,6 +328,9 @@ class Widgets private constructor(context: Context) {
             userSerial = state.getLong(KEY_USER, -1L),
             spanX = state.getInt(KEY_SPAN_X),
             spanY = state.getInt(KEY_SPAN_Y),
+            targetPage = state.getInt(KEY_TARGET_PAGE, -1),
+            targetX = state.getInt(KEY_TARGET_X, -1),
+            targetY = state.getInt(KEY_TARGET_Y, -1),
         ) ?: return null
         val provider = ComponentName.unflattenFromString(saved.provider) ?: return null
         val user = runCatching { userManager.getUserForSerialNumber(saved.userSerial) }.getOrNull() ?: return null
@@ -331,7 +339,7 @@ class Widgets private constructor(context: Context) {
         } else {
             null
         }
-        return PendingWidget(saved.appWidgetId, provider, user, saved.span, replaces)
+        return PendingWidget(saved.appWidgetId, provider, user, saved.span, saved.target, replaces)
     }
 
     companion object {
@@ -349,6 +357,9 @@ class Widgets private constructor(context: Context) {
         private const val KEY_USER = "pendingWidget.user"
         private const val KEY_SPAN_X = "pendingWidget.spanX"
         private const val KEY_SPAN_Y = "pendingWidget.spanY"
+        private const val KEY_TARGET_PAGE = "pendingWidget.targetPage"
+        private const val KEY_TARGET_X = "pendingWidget.targetX"
+        private const val KEY_TARGET_Y = "pendingWidget.targetY"
         private const val KEY_REPLACES_PAGE = "pendingWidget.replacesPage"
         private const val KEY_REPLACES_X = "pendingWidget.replacesX"
         private const val KEY_REPLACES_Y = "pendingWidget.replacesY"
@@ -362,10 +373,18 @@ class Widgets private constructor(context: Context) {
 
 /**
  * A widget allocated for [provider] in [user]'s profile that will be placed at [span] once
- * bound (and configured). [replaces] is the home position of the *Re-add widget*
- * placeholder it takes the place of, if it is one being added again.
+ * bound (and configured): near [target] (its top-left home cell) if it was dragged out of
+ * the picker, otherwise in the first home area it fits. [replaces] is the home position of
+ * the *Re-add widget* placeholder it takes the place of, if it is one being added again.
  */
-data class PendingWidget(val appWidgetId: Int, val provider: ComponentName, val user: UserHandle, val span: Span, val replaces: ItemPos? = null)
+data class PendingWidget(
+    val appWidgetId: Int,
+    val provider: ComponentName,
+    val user: UserHandle,
+    val span: Span,
+    val target: ItemPos? = null,
+    val replaces: ItemPos? = null,
+)
 
 /** The provider's size rules in dp. Provider sizes are in px for the current display. */
 fun AppWidgetProviderInfo.sizeSpec(density: Float): WidgetSizeSpec = WidgetSizeSpec(

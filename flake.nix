@@ -13,33 +13,53 @@
     { nixpkgs, android-nixpkgs, ... }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
-      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f system nixpkgs.legacyPackages.${system});
+
+      # One headless JDK for Gradle and the SDK tools. android-nixpkgs would otherwise wrap
+      # its tools with nixpkgs' full (GTK) JDK, a second JDK of ~700 MB with its dependencies.
+      pkgsFor =
+        system:
+        import nixpkgs {
+          inherit system;
+          config.allowUnfree = true; # the Android SDK licences, as android-nixpkgs' own pkgs set
+          overlays = [
+            (final: _: {
+              jdk = final.jdk21_headless;
+              openjdk = final.jdk21_headless;
+            })
+          ];
+        };
+      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f system (pkgsFor system));
 
       # Keep in sync with compileSdk / buildToolsVersion in app/build.gradle.kts.
       buildToolsVersion = "37.0.0";
       sdkFor =
-        system:
-        android-nixpkgs.sdk.${system} (
-          sdkPkgs: with sdkPkgs; [
-            cmdline-tools-latest
-            platform-tools
-            build-tools-37-0-0
-            platforms-android-37-2
-          ]
-        );
+        pkgs:
+        (import "${android-nixpkgs}/default.nix" {
+          inherit pkgs;
+          channel = "stable";
+        }).sdk
+          (
+            sdkPkgs: with sdkPkgs; [
+              cmdline-tools-latest
+              platform-tools
+              build-tools-37-0-0
+              platforms-android-37-2
+            ]
+          );
     in
     {
-      packages = forAllSystems (system: _: { android-sdk = sdkFor system; });
+      packages = forAllSystems (_: pkgs: { android-sdk = sdkFor pkgs; });
 
       devShells = forAllSystems (
-        system: pkgs:
+        _: pkgs:
         let
-          androidSdk = sdkFor system;
+          androidSdk = sdkFor pkgs;
           sdkRoot = "${androidSdk}/share/android-sdk";
           jdk = pkgs.jdk21_headless;
         in
         {
-          default = pkgs.mkShell {
+          # No C compiler needed: Gradle, the SDK and gh are all prebuilt.
+          default = pkgs.mkShellNoCC {
             packages = [
               androidSdk
               jdk

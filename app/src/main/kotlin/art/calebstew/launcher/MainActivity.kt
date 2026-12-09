@@ -153,10 +153,11 @@ class MainActivity : ComponentActivity() {
     /**
      * Add the widget picked in the picker: allocate an id, bind it (asking the user the
      * first time, through the system dialog), configure it if the provider wants that, then
-     * place it in the first home area it fits. Backing out of any step frees the id.
+     * place it: near [target] if it was dragged there, otherwise in the first home area it
+     * fits. Backing out of any step frees the id.
      */
-    private fun addWidget(info: AppWidgetProviderInfo) {
-        bind(vm.beginAddWidget(info) ?: return toast(R.string.add_widget_failed))
+    private fun addWidget(info: AppWidgetProviderInfo, target: ItemPos?) {
+        bind(vm.beginAddWidget(info, target) ?: return toast(R.string.add_widget_failed))
     }
 
     /**

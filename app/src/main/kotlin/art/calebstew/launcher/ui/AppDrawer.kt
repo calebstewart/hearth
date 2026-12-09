@@ -124,7 +124,9 @@ import art.calebstew.launcher.search.WebSuggestClient
 import art.calebstew.launcher.search.normalizeForSearch
 import art.calebstew.launcher.search.submitAction
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -224,9 +226,18 @@ fun AppDrawer(
     // Always start on the first tab, at the top. Done both when closing and when starting
     // to open, so clearing a search or suggestions reordering while hidden can't leave a
     // list part-way down.
-    LaunchedEffect(drawer) {
-        snapshotFlow { drawer.progress > 0f }.distinctUntilChanged().collect { showing ->
-            if (showing) vm.onDrawerOpening() else queryState.clearText()
+    // A drag started in the drawer (an app, or a shortcut from an app's menu) closes it, but
+    // its gesture lives in the icon it started from: the results and the scroll position stay
+    // until it ends, or the icon (and the drag with it) would go.
+    val drag = LocalDragController.current
+    LaunchedEffect(drawer, drag) {
+        snapshotFlow { drawer.progress > 0f }.distinctUntilChanged().collectLatest { showing ->
+            if (showing) {
+                vm.onDrawerOpening()
+            } else {
+                snapshotFlow { drag.session == null }.first { it }
+                queryState.clearText()
+            }
             content.reset()
         }
     }
