@@ -9,9 +9,11 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -22,6 +24,7 @@ import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.PlacedItem
 import art.calebstew.launcher.data.Span
 import art.calebstew.launcher.data.StoredItem
+import art.calebstew.launcher.notifications.MAX_SHOWN
 import art.calebstew.launcher.notifications.NotificationDotsService
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -103,6 +106,7 @@ class HomeSmokeTest(private val env: Env) {
         const val TRACK = "Harvest Moon"
         const val HOME_FOLDER = "Office"
         const val APP_SHORTCUT = "Compose message"
+        const val CAMERA_NOTIFICATIONS = 7
     }
 
     @get:Rule val compose = createEmptyComposeRule()
@@ -183,6 +187,7 @@ class HomeSmokeTest(private val env: Env) {
         assertEquals(if (env.dockFull) 5 else 2, vm.dock.value.count { it.pinned })
         assertGone("Drawer tabs", compose.onAllNodesWithText(string(R.string.tab_personal)))
         checkGlance()
+        if (env.notifications) checkNotificationMenu()
 
         // A folder opened, then closed with back.
         compose.onNodeWithContentDescription(folderDescription(HOME_FOLDER, 3)).performClick()
@@ -250,6 +255,30 @@ class HomeSmokeTest(private val env: Env) {
         if (env.extras) assertShown("Do Not Disturb", dnd) else assertGone("Do Not Disturb", dnd)
     }
 
+    /**
+     * The camera's long-press menu lists its newest notifications ([CAMERA_NOTIFICATIONS],
+     * some with a mistyped text extra), the rest as "+N more"; tapping that closes the menu.
+     */
+    private fun checkNotificationMenu() {
+        compose.onAllNodesWithText("com.example.camera")[0].performTouchInput { longClick() }
+        compose.waitForIdle()
+        // Posted as "Message 1" (oldest) to "Message $CAMERA_NOTIFICATIONS"; "Message 0" is another app's.
+        val newest = (CAMERA_NOTIFICATIONS downTo 1).map { "Message $it" }
+        newest.take(MAX_SHOWN).forEach { assertShown(it, compose.onAllNodesWithText(it)) }
+        newest.drop(MAX_SHOWN).forEach { assertGone(it, compose.onAllNodesWithText(it)) }
+        assertEquals(MAX_SHOWN, count(compose.onAllNodesWithText("Message ", substring = true)))
+        // Swiped away: dismissed through the listener, gone from the menu straight away.
+        compose.onNodeWithText(newest[0]).performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertGone("Dismissed notification", compose.onAllNodesWithText(newest[0]))
+        assertTrue("Not cancelled", dots!!.get().activeNotifications.none { it.id == CAMERA_NOTIFICATIONS })
+        val more = CAMERA_NOTIFICATIONS - MAX_SHOWN
+        val footer = app.resources.getQuantityString(R.plurals.notifications_more, more, more)
+        compose.onNodeWithText(footer).performClick()
+        compose.waitForIdle()
+        assertGone("Notification menu", compose.onAllNodesWithText(footer))
+    }
+
     private fun folderDescription(name: String, items: Int) = app.resources.getQuantityString(R.plurals.folder_description, items, name, items)
 
     private fun back(scenario: ActivityScenario<MainActivity>) {
@@ -298,7 +327,7 @@ class HomeSmokeTest(private val env: Env) {
         device.playMedia("com.example.music", TRACK, "Neil Young")
         if (env.notifications) {
             val timer = if (env.extras) now + 5 * 60_000L else null
-            dots = device.grantNotificationAccess(listOf("com.example.messages", "com.example.camera"), timerEndsAt = timer)
+            dots = device.grantNotificationAccess(listOf("com.example.messages") + List(CAMERA_NOTIFICATIONS) { "com.example.camera" }, timerEndsAt = timer)
         }
         if (env.extras) device.setNextAlarm(now + 2 * 60 * 60_000L)
         device.setDoNotDisturb(env.extras)

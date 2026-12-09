@@ -42,6 +42,11 @@
         <item quantity="one">%d notification</item>
         <item quantity="other">%d notifications</item>
     </plurals>
+    <!-- Long-press menu: the app's notifications that aren't listed there. Opens the shade. -->
+    <plurals name="notifications_more">
+        <item quantity="one">+%d more notification</item>
+        <item quantity="other">+%d more notifications</item>
+    </plurals>
     <!-- An icon's description followed by its notification count. -->
     <string name="description_with_notifications">%1$s, %2$s</string>
     <!-- Accessibility action on a folder icon. -->
