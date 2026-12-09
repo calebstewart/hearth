@@ -64,8 +64,13 @@ fun MacrobenchmarkScope.useHome() {
             device.waitForIdle()
         }
     }
-    device.pressBack() // keyboard
-    device.pressBack() // drawer
+    // Back to home. Not with Back: here (not the default home app) one Back too many leaves
+    // the app. A home intent, as the Home button sends, closes the drawer either way.
+    device.executeShellCommand(
+        "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME " +
+            "-n $packageName/art.calebstew.launcher.MainActivity",
+    )
+    device.wait(Until.hasObject(By.pkg(packageName).desc(SEARCH_HINT)), TIMEOUT_MS)
     device.waitForIdle()
 
     // The home menu (long-press an empty spot above the apps), then the widget picker.
