@@ -43,6 +43,7 @@ import art.calebstew.launcher.data.unpinAfterChange
 import art.calebstew.launcher.data.ItemOrigin
 import art.calebstew.launcher.data.addsDockDuplicate
 import art.calebstew.launcher.data.dropItem
+import art.calebstew.launcher.data.reflowFor
 import art.calebstew.launcher.data.entries
 import art.calebstew.launcher.data.folderAt
 import art.calebstew.launcher.data.moveInFolder
@@ -327,15 +328,17 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Drop [item], dragged from [origin], at [to]; with [intoFolder], into a folder there (an
-     * existing one, or a new one made with the item there). See [dropItem].
+     * existing one, or a new one made with the item there). With [reflow], items in the way
+     * on a home page move aside if they can, worked out again here against the layout as it
+     * is now (not the preview's). See [dropItem].
      *
      * @return [to] with its page renumbered for any empty page the move removed (the page
      *   to show afterwards), or null if the drop was rejected.
      */
-    fun drop(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean = false): ItemPos? {
+    fun drop(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean = false, reflow: Boolean = false): ItemPos? {
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
-            dropResult(ws, item, origin, to, intoFolder)
+            dropResult(ws, item, origin, to, intoFolder, reflow = reflow)
                 // A shortcut dragged out of an app's menu is pinned now that it has somewhere
                 // to go; if it can't be, it isn't placed (it would only be dropped again as
                 // no longer pinned).
@@ -369,6 +372,19 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * The items that would move aside if [item] (of [span], if new) were dropped at [to] with
+     * reflow: old top-left cell to new. Null if nothing would move, or the drop would be
+     * refused. For the preview while it hovers; never throws.
+     */
+    fun reflowPreview(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, span: Span): Map<ItemPos, ItemPos>? = runCatching {
+        val ws = prefs.workspace.value
+        val size = grid.value
+        val reflow = ws.reflowFor(item, origin, to, size, prefs.folders, span) ?: return@runCatching null
+        // Only if the drop itself would be allowed (and would reflow the same way).
+        reflow.moves.takeIf { dropResult(ws, item, origin, to, intoFolder = false, span = span, reflow = true) != null }
+    }.getOrNull()
+
+    /**
      * The layout after a drop, or null if it is refused: [item] may not be placed (private
      * space; a widget outside home pages), or the drop would put a second copy of something
      * in the dock. Like [pinToDock], an app already in the dock isn't pinned there again,
@@ -376,7 +392,15 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * copy), out of a folder, or inside a folder ([addsDockDuplicate]). Called under the
      * layout's lock.
      */
-    private fun dropResult(ws: Workspace<WorkspaceItem>, item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean): Workspace<WorkspaceItem>? {
+    private fun dropResult(
+        ws: Workspace<WorkspaceItem>,
+        item: WorkspaceItem,
+        origin: ItemOrigin,
+        to: ItemPos,
+        intoFolder: Boolean,
+        span: Span = Span.ONE,
+        reflow: Boolean = false,
+    ): Workspace<WorkspaceItem>? {
         when (item) {
             is WorkspaceItem.Resolved -> if (!mayPlace(item.user)) return null
             // A folder only ever moves; its items were checked when they went in.
@@ -385,7 +409,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Widgets only go on home pages.
         if (item is WorkspaceItem.Widget && to.container != Container.Home) return null
-        val out = ws.dropItem(item, origin, to, grid.value, prefs.folders, intoFolder) ?: return null
+        val out = ws.dropItem(item, origin, to, grid.value, prefs.folders, intoFolder, span, reflow) ?: return null
         return out.takeUnless { ws.addsDockDuplicate(it, prefs.folders) }
     }
 
@@ -591,7 +615,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 return@updateWorkspace Workspace(ws.items.map { if (it === placeholder) it.copy(key = item) else it })
             }
             val size = grid.value
-            val out = pending.target?.let { ws.addNear(item, it, size, pending.span) }
+            val out = pending.target?.let { ws.addNear(item, it, size, pending.span, reflow = true) }
                 ?: ws.add(item, Container.Home, size, size.clamp(pending.span))
             out?.also { page = it.items.last().pos.page.let(it::pageAfterRemovingEmpty) }
         }
