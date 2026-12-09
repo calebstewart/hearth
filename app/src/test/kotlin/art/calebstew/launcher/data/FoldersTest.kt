@@ -431,4 +431,45 @@ class FoldersTest {
         val line = """{"container":"Dock","page":0,"x":2,"y":0,"item":{"kind":"folder","id":1,"items":[]}}"""
         assertEquals(StoredItem.Folder(1, "", emptyList()), decode(line).workspace.items.single().key)
     }
+
+    // Accessibility actions and names (#81)
+
+    @Test
+    fun `a new folder is named after a category most of its items share`() {
+        assertEquals(7, suggestedCategory(listOf(7, 7)))
+        assertEquals(7, suggestedCategory(listOf(7, 7, 3)))
+        assertEquals(7, suggestedCategory(listOf(7, null, 7)))
+        // Half isn't most.
+        assertNull(suggestedCategory(listOf(7, 3)))
+        assertNull(suggestedCategory(listOf(7, null)))
+        assertNull(suggestedCategory(listOf(7, 7, 3, 3)))
+        assertNull(suggestedCategory(listOf<Int?>(null, null)))
+        assertNull(suggestedCategory(emptyList<Int>()))
+    }
+
+    @Test
+    fun `neighbours are the cells around on the same page, or the dock slots either side`() {
+        assertTrue(isNeighbour(home(1, 1), home(0, 0)))
+        assertTrue(isNeighbour(home(1, 1), home(2, 1)))
+        assertTrue(isNeighbour(home(1, 1), home(2, 2)))
+        assertFalse(isNeighbour(home(1, 1), home(1, 1)))
+        assertFalse(isNeighbour(home(1, 1), home(3, 1)))
+        assertFalse(isNeighbour(home(1, 1), home(1, 1, page = 1)))
+        assertFalse(isNeighbour(home(0, 3), dock(0)))
+        assertTrue(isNeighbour(dock(1), dock(0)))
+        assertTrue(isNeighbour(dock(1), dock(2)))
+        assertFalse(isNeighbour(dock(0), dock(2)))
+    }
+
+    @Test
+    fun `folders in reach are on the item's page or in the dock`() {
+        assertTrue(isFolderInReach(home(0, 0), home(3, 3), homePage = 5))
+        assertFalse(isFolderInReach(home(0, 0), home(3, 3, page = 1), homePage = 1))
+        assertTrue(isFolderInReach(home(0, 0, page = 1), dock(2), homePage = 0))
+        assertFalse(isFolderInReach(dock(1), dock(1), homePage = 0))
+        // From the dock: the dock and the page showing.
+        assertTrue(isFolderInReach(dock(1), dock(0), homePage = 0))
+        assertTrue(isFolderInReach(dock(1), home(2, 2, page = 1), homePage = 1))
+        assertFalse(isFolderInReach(dock(1), home(2, 2, page = 1), homePage = 0))
+    }
 }

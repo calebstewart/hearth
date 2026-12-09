@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /*
  * Layout pieces shared by home's portrait and landscape layouts and the drawer.
@@ -40,8 +41,20 @@ internal const val LANDSCAPE_SIDE_FRACTION = 0.36f
 /** Padding above and below an icon in its cell, as in [AppIcon]. */
 internal val IconPadding = 6.dp
 
-/** A label and the gap above it: one 12 sp line (approximate at large font scales). */
-internal val LabelHeight = 22.dp
+/** The gap between an icon and its label ([IconLabel]). */
+internal val IconLabelGap = 6.dp
+
+/** An icon label's text size ([IconLabel]). */
+internal val IconLabelFontSize = 12.sp
+
+/** An icon label's line height ([IconLabel]): with [IconLabelGap], how far below the icon its label reaches. */
+internal val IconLabelLineHeight = 16.sp
+
+/**
+ * A label and the gap above it ([IconLabelGap] and one [IconLabelLineHeight] line), in dp:
+ * exact at the default font scale, approximate at larger ones. For fitting icons into cells.
+ */
+internal val LabelHeight = IconLabelGap + IconLabelLineHeight.value.dp
 
 /** Icons never shrink below this, even if the cell is smaller. */
 internal val MinIconSize = 24.dp

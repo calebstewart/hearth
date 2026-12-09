@@ -1,5 +1,7 @@
 package art.calebstew.launcher.data
 
+import kotlin.math.abs
+
 /*
  * Folders on the home pages and in the dock. A folder is one cell (one dock slot) holding an
  * ordered list of apps and shortcuts, one level deep. The rules here are generic in the key
@@ -186,6 +188,40 @@ fun <K> Workspace<K>.dropItem(
     if (folders.folderId(key) != null && from == null) return null
     val out = if (intoFolder) base.putInFolder(key, from, to, folders) else base.drop(key, from, to, size, span, reflow)
     return out?.collapseFolders(folders)
+}
+
+/**
+ * The category to name a new folder after: the one more than half of its items share
+ * ([categories] has one per item, null for an item without one). Null if none is that common.
+ */
+fun <C : Any> suggestedCategory(categories: List<C?>): C? =
+    categories.filterNotNull()
+        .groupingBy { it }
+        .eachCount()
+        .entries
+        .firstOrNull { it.value * 2 > categories.size }
+        ?.key
+
+/**
+ * Whether the item at [other] is next to the one at [pos], for making a folder of the two
+ * without dragging (an accessibility action): on the same home page one cell away (diagonals
+ * too), or the dock slot either side.
+ */
+fun isNeighbour(pos: ItemPos, other: ItemPos): Boolean = when {
+    pos == other || pos.container != other.container -> false
+    pos.container == Container.Dock -> abs(pos.x - other.x) == 1
+    else -> pos.page == other.page && abs(pos.x - other.x) <= 1 && abs(pos.y - other.y) <= 1
+}
+
+/**
+ * Whether a folder at [other] is one an item at [pos] may be added to without dragging (an
+ * accessibility action): a folder in the dock, or on the item's home page ([homePage], the
+ * page showing, for an item in the dock).
+ */
+fun isFolderInReach(pos: ItemPos, other: ItemPos, homePage: Int): Boolean = when {
+    pos == other -> false
+    other.container == Container.Dock -> true
+    else -> other.page == if (pos.container == Container.Home) pos.page else homePage
 }
 
 /**

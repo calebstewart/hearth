@@ -59,6 +59,9 @@ object WorkspaceFormat {
     private const val KIND_WIDGET = "widget"
     private const val KIND_FOLDER = "folder"
 
+    /** How deep [shortcutsIn] looks into a line. */
+    private const val MAX_NESTING = 16
+
     /** Encode [ws] in the current format, then the [unplaced] lines exactly as they were. */
     fun encode(ws: Workspace<StoredItem>, unplaced: List<String> = emptyList()): String =
         (ws.items.map { placed -> encodeLine(placed.key, placed.pos, placed.span) } + unplaced).joinToString("\n")
@@ -103,6 +106,29 @@ object WorkspaceFormat {
             (obj.opt("item") as JSONObject).remove("id")
             obj.toString()
         }.getOrDefault(line)
+    }
+
+    /**
+     * The pinned shortcuts in a [line] this build couldn't read, however deep (in a newer
+     * version's kind of folder, say): every object in it that reads as a shortcut. They are
+     * still placed, so they must stay pinned, or they'd be gone when a build that can read
+     * the line comes back. Nothing for a line that isn't JSON.
+     */
+    fun shortcutsIn(line: String): List<StoredItem.Shortcut> {
+        val root = runCatching { JSONObject(line) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<StoredItem.Shortcut>()
+        fun visit(value: Any?, depth: Int) {
+            if (depth > MAX_NESTING) return
+            when (value) {
+                is JSONObject -> {
+                    if (value.string("kind") == KIND_SHORTCUT) (decodeItem(value) as? StoredItem.Shortcut)?.let(out::add)
+                    value.keys().forEach { visit(value.opt(it), depth + 1) }
+                }
+                is JSONArray -> for (i in 0 until value.length()) visit(value.opt(i), depth + 1)
+            }
+        }
+        visit(root, 0)
+        return out
     }
 
     /** The app key used by versions 1 and 2 (and the pre-v1 dock list). */

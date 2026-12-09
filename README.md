@@ -29,14 +29,23 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   shortcut over another for a moment (the target grows a folder shape behind it), then let
   go: the two become a folder. Dropping one on a folder adds it. The folder icon shows its
   first four items on a tinted shape that matches the icon-shape setting, and one dot
-  summing its apps' notifications. Tap it to open the folder over a dimmed home. There you
-  can edit its name (unnamed folders show "Folder"), tap an item to launch it, long-press
-  for its menu, and drag to reorder. Dragging an item out of the panel closes it, so you
+  summing its apps' notifications. A new folder is named after its apps' category (*Games*,
+  *Social*, ...) when most of them share one. Tap it to open the folder over a dimmed home:
+  the panel grows out of the icon, next to it, and shrinks back into it when closed (tap
+  outside or Back). There you can edit its name (unnamed folders show "Folder"), tap an
+  item to launch it, long-press for its menu, and drag to reorder. A folder of more than
+  16 items has pages of 4×4: swipe sideways (page dots below), or hold a dragged item at
+  the panel's side to turn the page. Dragging an item out of the panel closes it, so you
   can drop the item on home, the dock, another folder or *Remove*. A folder left with one
   item turns back into that item. Folders are one level deep, and the dock's no-duplicates
   rule counts what's in dock folders. With a screen reader, a folder announces its name,
-  item count and notifications, and has an *Open folder* action. Older versions of Hearth
-  keep a folder as an unreadable placeholder rather than losing it.
+  item count and notifications, and has an *Open folder* action; apps and shortcuts on home
+  and in the dock have *Add to folder…* (a folder on the page or in the dock) and *Create
+  folder with…* (an icon next to it), and items in an open folder have *Move earlier*,
+  *Move later*, *Move to home screen* and *Remove*. Icons' menu entries (*Remove*, *Pin to
+  dock*, ...) are screen reader actions too. Older versions of Hearth keep a folder as an
+  unreadable placeholder rather than losing it, and shortcuts inside entries Hearth can't
+  read stay pinned.
 - Multiple home pages: swipe sideways between them (page dots show while swiping or
   dragging). Hold a dragged icon at the left or right edge to turn the page; at the last
   page's edge that makes a new page. Empty pages disappear (except the first), and Home
@@ -117,8 +126,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   apps restored onto a new phone, set up by the maker or carrier, pushed into a work profile
   by its admin, or installed with `adb` are left in the drawer. (An app installed while
   Hearth wasn't the default home app has no reason; it is still added, after waiting up to a
-  minute for one.) This record isn't carried over by a backup (a copy from another install
-  is ignored), and for 72 hours after a layout is restored or imported only installs the
+  minute for one, unless more than five such apps turn up at once: that's a bulk install,
+  such as a restore that ran before Hearth was made home, and none of them is added.) This
+  record isn't carried over by a backup (a copy from another install is ignored), and for 72 hours after a layout is restored or imported only installs the
   system reported as the user's own are added, since its apps are still being restored.
   Misses, by design: an install just before an app list that only partly loaded (e.g. a
   running but locked work profile), or after the clock was set back.
@@ -209,12 +219,15 @@ shows:
    buttons open a new text or the dialer with the number filled in (Hearth never places a
    call itself). Work contacts are included while work apps are on, unless your work
    profile's admin blocks contact search from the personal side; they're labelled *Work*.
+   (A work contact found by something other than its name or number, such as a nickname, is
+   looked up again by its name to find its number.)
    **Contacts are read on the device from the system contacts provider and never leave it**:
    they aren't sent anywhere, stored or logged, and photos are only kept in memory while the
    drawer is open. They're looked up once you pause typing for 150 ms, off the main thread,
    and a newer query cancels the older one; Hearth doesn't watch contacts for changes.
-   Without contacts access nothing reads contacts, even with the setting on;
-   to stop, turn the setting off (or remove the permission in Hearth's App info). Contact
+   Without contacts access nothing reads contacts, and the setting turns itself off (when
+   home or Home settings next shows), so it never comes back by itself if access is granted
+   later; to stop, turn the setting off (or remove the permission in Hearth's App info). Contact
    results don't hold back web suggestions: what you type is still sent to Google if those
    are on.
 5. **Search “…” on Google**: opens the Google app's own search for what you typed, not a browser

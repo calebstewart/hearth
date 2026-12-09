@@ -3,8 +3,15 @@ package art.calebstew.launcher
 import android.app.Application
 import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
+import android.content.pm.ApplicationInfo
+import art.calebstew.launcher.data.isFolderInReach
+import art.calebstew.launcher.data.isNeighbour
+import art.calebstew.launcher.data.suggestedCategory
+import art.calebstew.launcher.data.takeFromFolder
+import art.calebstew.launcher.search.Contacts
 import android.os.SystemClock
 import android.os.UserHandle
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import art.calebstew.launcher.data.AppEntry
@@ -55,7 +62,6 @@ import art.calebstew.launcher.data.SESSION_WAIT_MS
 import art.calebstew.launcher.data.appsToAdd
 import art.calebstew.launcher.data.findNewInstalls
 import art.calebstew.launcher.data.tracksNewInstalls
-import android.util.Log
 import art.calebstew.launcher.data.mayPlaceOnHome
 import art.calebstew.launcher.data.mayRecordLaunch
 import art.calebstew.launcher.data.mayShowLastKnown
@@ -232,7 +238,16 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 .map { state -> state.profiles.map { it.user } }
                 .filter { it.isNotEmpty() }
                 .distinctUntilChanged()
-                .collect { users -> prefs.reconcileProfiles(users) }
+                .collect { users ->
+                    prefs.reconcileProfiles(users)
+                    // And forget the new-app records of removed profiles.
+                    try {
+                        val live = repo.profileSerials()?.plus(users.map(repo::userSerial).filter { it >= 0 })
+                        newInstalls.forgetRemovedProfiles(live, repo::userExists)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Can't tidy new-app records", e)
+                    }
+                }
         }
         // New installs (also those made while Hearth wasn't running) go on home if the
         // setting is on. Every listing is compared with the last one, setting on or not, so
@@ -286,7 +301,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             var before: List<ShortcutKey>? = null
             prefs.workspace.collect { ws ->
                 // Shortcuts in folders are placed too: moving one into a folder keeps it pinned.
-                val after = ws.entries(prefs.folders).mapNotNull { (it.key as? WorkspaceItem.Shortcut)?.key }
+                // So are those inside entries this build can't read.
+                val after = runCatching { prefs.placedShortcuts(ws) }
+                    .getOrElse { ws.entries(prefs.folders).mapNotNull { e -> (e.key as? WorkspaceItem.Shortcut)?.key } }
                 pinned.setPlaced(after.toSet())
                 // Shortcuts taken off the workspace (by the user, or a smaller grid) are
                 // unpinned, so the app knows they're no longer on the home screen.
@@ -306,6 +323,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         repo.refreshProfiles()
         // Shortcuts can only be read by the default home app, which may have just changed.
         shortcutIndex.refreshPermission()
+        // Contacts access revoked (or never granted after the setting sent the user to App
+        // info): the setting goes off rather than silently coming back with the permission.
+        val app = getApplication<Application>()
+        if (settings.contactsSearch.value && runCatching { !Contacts(app).hasPermission() }.getOrDefault(false)) {
+            settings.setContactsSearch(false)
+        }
     }
 
     fun launch(app: AppEntry, view: android.view.View, bounds: android.graphics.Rect?) {
@@ -339,6 +362,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
             dropResult(ws, item, origin, to, intoFolder, reflow = reflow)
+                ?.let { nameNewFolders(ws, it) }
                 // A shortcut dragged out of an app's menu is pinned now that it has somewhere
                 // to go; if it can't be, it isn't placed (it would only be dropped again as
                 // no longer pinned).
@@ -413,6 +437,90 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         return out.takeUnless { ws.addsDockDuplicate(it, prefs.folders) }
     }
 
+    /**
+     * [after] (the layout after a drop on [before]) with each folder the drop made named
+     * after its apps' category, if most of them share one ([suggestedCategory]): "Games",
+     * "Social", ... A shortcut counts with its app's category. Unnamed if not.
+     */
+    private fun nameNewFolders(before: Workspace<WorkspaceItem>, after: Workspace<WorkspaceItem>): Workspace<WorkspaceItem> {
+        val existing = before.items.mapNotNullTo(HashSet()) { (it.key as? WorkspaceItem.Folder)?.id }
+        fun isNew(key: WorkspaceItem) = key is WorkspaceItem.Folder && key.id !in existing && key.name.isEmpty()
+        if (after.items.none { isNew(it.key) }) return after
+        val apps = repo.apps.value
+        return Workspace(
+            after.items.map { placed ->
+                val folder = placed.key
+                if (folder !is WorkspaceItem.Folder || !isNew(folder)) return@map placed
+                folderName(folder.children, apps)?.let { placed.copy(key = folder.copy(name = it)) } ?: placed
+            },
+        )
+    }
+
+    /** The name of the category most of [children] share, if any, in the system's words. */
+    private fun folderName(children: List<WorkspaceItem>, apps: List<AppEntry>): String? = runCatching {
+        fun categoryOf(entry: AppEntry?): Int? =
+            entry?.info?.applicationInfo?.category?.takeIf { it != ApplicationInfo.CATEGORY_UNDEFINED }
+        val categories = children.map { child ->
+            when (child) {
+                is WorkspaceItem.App -> categoryOf(apps.firstOrNull { it.key == child.key })
+                is WorkspaceItem.Shortcut -> categoryOf(apps.firstOrNull { it.packageName == child.packageName && it.key.user == child.user })
+                else -> null
+            }
+        }
+        val category = suggestedCategory(categories) ?: return@runCatching null
+        ApplicationInfo.getCategoryTitle(getApplication(), category)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    }.getOrNull()
+
+    /**
+     * For accessibility actions, instead of holding [item] (placed at [pos]) over another
+     * icon: with [create], the neighbouring items it could make a new folder with
+     * ([isNeighbour]); otherwise the folders it could be added to ([isFolderInReach], with
+     * [homePage] the page showing). Only those a drop would accept ([folderDrop]), in reading
+     * order, the dock last.
+     */
+    fun folderChoices(item: WorkspaceItem, pos: ItemPos, create: Boolean, homePage: Int): List<PlacedTile> {
+        if (!isPlacedAt(item, pos)) return emptyList()
+        val origin = ItemOrigin.Placed(pos)
+        val wanted = if (create) FolderDrop.Create else FolderDrop.Add
+        return placedTiles.value
+            .filter { if (create) isNeighbour(pos, it.pos) else it.tile is Tile.Folder && isFolderInReach(pos, it.pos, homePage) }
+            .filter { runCatching { folderDrop(item, origin, it.pos) }.getOrNull() == wanted }
+            .sortedWith(compareBy({ it.pos.container == Container.Dock }, { it.pos.y }, { it.pos.x }))
+    }
+
+    /**
+     * Put [item], placed at [pos], into the folder (or a new folder with the icon) at [to],
+     * as a [folderChoices] pick. Refused if [item] is no longer at [pos]: the layout changed
+     * while the list showed, and [drop] would otherwise place it as a new copy.
+     */
+    fun dropChosenFolder(item: WorkspaceItem, pos: ItemPos, to: ItemPos): ItemPos? =
+        if (isPlacedAt(item, pos)) drop(item, ItemOrigin.Placed(pos), to, intoFolder = true) else null
+
+    private fun isPlacedAt(item: WorkspaceItem, pos: ItemPos): Boolean =
+        prefs.workspace.value.items.any { it.pos == pos && it.key == item }
+
+    /**
+     * Take item [index] ([item]) out of the folder at [folderPos] and put it on home: in the
+     * free cell nearest the folder if that is on a home page, otherwise in the first free one
+     * (a new page if they're full). For the accessibility action that stands in for dragging
+     * it out. The folder turns back into its last item if only one is left.
+     *
+     * @return the page it went to, or null if it didn't move.
+     */
+    fun moveOutOfFolder(folderPos: ItemPos, index: Int, item: WorkspaceItem): Int? {
+        var page: Int? = null
+        val ok = prefs.updateWorkspace { ws ->
+            val taken = ws.takeFromFolder(ItemOrigin.InFolder(folderPos, index), item, prefs.folders) ?: return@updateWorkspace null
+            val size = grid.value
+            val out = (if (folderPos.container == Container.Home) taken.addNear(item, folderPos, size, Span.ONE) else null)
+                ?: taken.add(item, Container.Home, size)
+                ?: return@updateWorkspace null
+            out.takeUnless { ws.addsDockDuplicate(it, prefs.folders) }
+                ?.also { page = it.items.last().pos.page.let(it::pageAfterRemovingEmpty) }
+        }
+        return page.takeIf { ok }
+    }
+
     /** Take the item at [pos] off the workspace (a shortcut is also unpinned; a folder goes with its items). */
     fun remove(pos: ItemPos) = prefs.updateWorkspace { it.remove(pos) }
 
@@ -473,6 +581,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     addWithoutReason = !settling,
                 )
                 newInstalls.putSeen(serial, check.seen, now)
+                if (check.skippedBatch.isNotEmpty()) {
+                    Log.i(TAG, "Not adding ${check.skippedBatch.size} apps without an install reason, a bulk install: ${check.skippedBatch}")
+                }
                 if (check.seen.pending.isNotEmpty()) waiting = true
                 (check.installed to apps).takeIf { check.installed.isNotEmpty() }
             }
