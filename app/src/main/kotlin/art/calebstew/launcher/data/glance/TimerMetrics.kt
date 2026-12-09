@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.Context
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.os.BundleCompat
@@ -61,8 +62,11 @@ object TimerMetrics {
         val style = Notification.Builder.recoverBuilder(context, n).style as? Notification.MetricStyle ?: return null
         return style.metrics.orEmpty().mapNotNull { metric ->
             val value = metric?.value as? Notification.Metric.TimeDifference ?: return@mapNotNull null
-            // Null while paused (then there's only a paused duration).
-            val zero = value.zeroElapsedRealtime ?: return@mapNotNull null
+            // A timer set with forTimer(Instant) may only have a wall-clock zero time: move it
+            // onto the elapsedRealtime clock. Both null while paused (only a paused duration).
+            val zero = value.zeroElapsedRealtime
+                ?: value.zeroTime?.let { it.toEpochMilli() - System.currentTimeMillis() + SystemClock.elapsedRealtime() }
+                ?: return@mapNotNull null
             TimerMetric(metric.label?.toString(), zero, countsDown = value.isTimer)
         }
     }
