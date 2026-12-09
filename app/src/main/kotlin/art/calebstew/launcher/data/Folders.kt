@@ -157,7 +157,8 @@ fun <K> Workspace<K>.moveInFolder(folderPos: ItemPos, from: Int, to: Int, key: K
 /**
  * Drop [key], dragged from [origin], at [to].
  *
- * Normally this is [Workspace.drop]. An item taken out of a folder is dropped as a new item
+ * Normally this is [Workspace.drop] ([span] for a new item; with [reflow], items in the way
+ * on a home page may move aside). An item taken out of a folder is dropped as a new item
  * (it has no cell to swap into). With [intoFolder] (the user held it over the icon at [to]
  * long enough), it goes into a folder there instead:
  *  - onto a folder: added at its end, unless the folder already holds that item;
@@ -180,16 +181,12 @@ fun <K> Workspace<K>.dropItem(
     size: GridSize,
     folders: FolderRules<K>,
     intoFolder: Boolean = false,
+    span: Span = Span.ONE,
+    reflow: Boolean = false,
 ): Workspace<K>? {
-    var base = this
-    var from: ItemPos? = null
-    when (origin) {
-        ItemOrigin.New -> Unit
-        is ItemOrigin.Placed -> if (items.any { it.pos == origin.pos && it.key == key }) from = origin.pos
-        is ItemOrigin.InFolder -> takeFromFolder(origin, key, folders)?.let { base = it }
-    }
+    val (base, from) = resolveOrigin(key, origin, folders)
     if (folders.folderId(key) != null && from == null) return null
-    val out = if (intoFolder) base.putInFolder(key, from, to, folders) else base.drop(key, from, to, size)
+    val out = if (intoFolder) base.putInFolder(key, from, to, folders) else base.drop(key, from, to, size, span, reflow)
     return out?.collapseFolders(folders)
 }
 
@@ -226,6 +223,27 @@ fun isFolderInReach(pos: ItemPos, other: ItemPos, homePage: Int): Boolean = when
     other.container == Container.Dock -> true
     else -> other.page == if (pos.container == Container.Home) pos.page else homePage
 }
+ * The reflow [dropItem] would do for [key], dragged from [origin], dropped at [to] (not into
+ * a folder): which items move aside, and where. Null if there's no reflow (see
+ * [Workspace.reflow]). Doesn't check whether the drop is allowed. For the preview while the
+ * item hovers; the drop works it out again.
+ */
+fun <K> Workspace<K>.reflowFor(key: K, origin: ItemOrigin, to: ItemPos, size: GridSize, folders: FolderRules<K>, span: Span = Span.ONE): Reflow<K>? {
+    val (base, from) = resolveOrigin(key, origin, folders)
+    if (folders.folderId(key) != null && from == null) return null
+    return base.reflow(key, from, to, size, span)
+}
+
+/**
+ * The layout to drop [key] into, and where it was placed (null if it is new, or no longer
+ * where the drag started): an item from a folder is taken out of it first.
+ */
+private fun <K> Workspace<K>.resolveOrigin(key: K, origin: ItemOrigin, folders: FolderRules<K>): Pair<Workspace<K>, ItemPos?> =
+    when (origin) {
+        ItemOrigin.New -> this to null
+        is ItemOrigin.Placed -> this to origin.pos.takeIf { p -> items.any { it.pos == p && it.key == key } }
+        is ItemOrigin.InFolder -> (takeFromFolder(origin, key, folders) ?: this) to null
+    }
 
 private fun <K> Workspace<K>.putInFolder(key: K, from: ItemPos?, to: ItemPos, folders: FolderRules<K>): Workspace<K>? {
     if (!folders.mayGoInFolder(key) || from == to) return null

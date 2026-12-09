@@ -115,12 +115,15 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
      * @param from where the item was dragged from (its top-left cell), or null if it is new
      *   (from the drawer, a suggestion or the widget picker).
      * @param span the item's size if it is new; a moved item keeps its own span.
+     * @param reflow whether items in the way on a home page may move aside ([Workspace.reflow]).
      * @return the new layout, or null if there's nowhere to put it.
      *
-     * Rules, simplified from Pixel (which reflows other items out of the way instead):
+     * Rules (with [reflow], as on Pixel; without it, simplified):
      *  - free target area: the item moves (or is added) there. This includes a page past the
      *    last one, which is how a new page gets created. A moved item's own old area counts
      *    as free, so a widget can shift by one cell;
+     *  - with [reflow], on a home page: the items in the way move to the nearest free areas
+     *    on that page, if they all can ([Workspace.reflow]);
      *  - the area is taken by exactly one item of the same size at exactly that position,
      *    and the item came from somewhere else: the two swap. For apps and shortcuts this is
      *    the usual swap; two widgets of the same size swap too;
@@ -128,7 +131,7 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
      *    occupied cell): the item goes to the nearest free area on the same page (or in the
      *    dock), or the drop is rejected if there is none.
      */
-    fun drop(key: K, from: ItemPos?, to: ItemPos, size: GridSize, span: Span = Span.ONE): Workspace<K>? {
+    fun drop(key: K, from: ItemPos?, to: ItemPos, size: GridSize, span: Span = Span.ONE, reflow: Boolean = false): Workspace<K>? {
         val source = from?.let { f -> items.firstOrNull { it.pos == f && it.key == key } }
         val itemSpan = source?.span ?: span
         if (!size.contains(to, itemSpan)) return null
@@ -139,6 +142,7 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
         fun placeAt(pos: ItemPos) = Workspace(others + PlacedItem(key, pos, itemSpan))
 
         val occupant = occupants.singleOrNull()
+        if (reflow && occupants.isNotEmpty()) this.reflow(key, from, to, size, itemSpan)?.let { return it.layout }
         return when {
             occupants.isEmpty() -> placeAt(to)
             source != null && occupant != null && occupant.pos == to && occupant.span == itemSpan &&
@@ -170,12 +174,15 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
      * may have changed meanwhile, so: at [target] if that area is free (pulled back inside
      * the grid if the grid shrank, and onto at most the page after the last); otherwise the
      * nearest free area on that page; otherwise the first free area from that page on (a new
-     * page if need be). [span] is clamped to the grid. Null only if it can't fit at all.
+     * page if need be). With [reflow], items in the way at [target] first move aside if they
+     * all can ([Workspace.reflow], worked out again against the layout as it is now).
+     * [span] is clamped to the grid. Null only if it can't fit at all.
      */
-    fun addNear(key: K, target: ItemPos, size: GridSize, span: Span): Workspace<K>? {
+    fun addNear(key: K, target: ItemPos, size: GridSize, span: Span, reflow: Boolean = false): Workspace<K>? {
         if (size.homeColumns < 1 || size.homeRows < 1) return null
         val fit = size.clamp(span)
         val at = ItemPos(Container.Home, target.x, target.y, target.page.coerceIn(0, pageCount)).clampedInto(size, fit)
+        if (reflow) this.reflow(key, null, at, size, fit)?.let { return it.layout }
         val pos = at.takeIf { isFree(it, fit, size) }
             ?: nearestEmpty(at, size, fit)
             ?: firstFree(Container.Home, size, fit, fromPage = at.page)

@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.drawable.Icon
+import android.os.Bundle
 import android.os.UserHandle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -28,13 +30,28 @@ private const val TAG = "NotificationDots"
 /** A package in one user profile: notifications belong to packages, not activities. */
 data class PackageUser(val packageName: String, val user: UserHandle)
 
-/** The latest notification of an app, for the top of its long-press menu. */
+/**
+ * One of an app's notifications, listed at the top of its long-press menu.
+ *
+ * Title and text are what the listener receives, shown whatever the notification's lock-screen
+ * visibility: home is only on screen unlocked, where the shade shows them in full too. Except
+ * for a work profile with its own lock while that's locked: the shade redacts its sensitive
+ * notifications, but there's no public API for a launcher to know that profile is locked.
+ */
 data class NotificationPreview(
     val key: String,
     val title: String,
     val text: String,
     val contentIntent: PendingIntent?,
     val autoCancel: Boolean,
+    /** Whether the user may dismiss it (not `FLAG_NO_CLEAR`); the system ignores other cancels. */
+    val clearable: Boolean = true,
+    /** The large icon (e.g. a sender's picture) if set, else the small one. */
+    val icon: Icon? = null,
+    /** [icon] is the small icon: a monochrome mask, tinted with [color]. */
+    val iconIsSmall: Boolean = false,
+    /** `Notification.color`; `Notification.COLOR_DEFAULT` (0) when unset. */
+    val color: Int = 0,
 )
 
 typealias NotificationDot = Dot<NotificationPreview>
@@ -156,30 +173,41 @@ class NotificationDotsService : NotificationListenerService() {
         }
         val ranking = currentRanking
         val tmp = Ranking()
-        val posted = active.map { sbn ->
-            val n = sbn.notification
-            val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-            val text = n.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-            PostedNotification(
-                owner = PackageUser(sbn.packageName, sbn.user),
-                ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
-                groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
-                // A missing ranking is a race with an update that will refresh again.
-                canShowBadge = ranking?.getRanking(sbn.key, tmp) != true || tmp.canShowBadge(),
-                hasContent = title.isNotBlank() || text.isNotBlank(),
-                number = n.number,
-                postTime = sbn.postTime,
-                preview = NotificationPreview(
-                    key = sbn.key,
-                    title = title,
-                    text = text,
-                    contentIntent = n.contentIntent,
-                    autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
-                ),
-            )
-        }
+        // Per notification, so one app's odd notification can't throw out of the collector
+        // (an uncaught exception there crashes the process); it's just left out.
+        val posted = active.mapNotNull { sbn -> runCatching { posted(sbn, ranking, tmp) }.onFailure { Log.w(TAG, "can't read ${sbn.key}", it) }.getOrNull() }
         dottedKeys = posted.filter { it.showsDot() }.mapTo(HashSet()) { it.preview.key }
         return collectDots(posted)
+    }
+
+    private fun posted(sbn: StatusBarNotification, ranking: RankingMap?, tmp: Ranking): PostedNotification<PackageUser, NotificationPreview> {
+        val n = sbn.notification
+        // getCharSequence returns null for a mistyped extra rather than throwing.
+        val extras: Bundle? = n.extras
+        val title = firstText(extras?.getCharSequence(Notification.EXTRA_TITLE), extras?.getCharSequence(Notification.EXTRA_TITLE_BIG))
+        val text = firstText(extras?.getCharSequence(Notification.EXTRA_TEXT), extras?.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        val large: Icon? = n.getLargeIcon()
+        return PostedNotification(
+            owner = PackageUser(sbn.packageName, sbn.user),
+            ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0,
+            groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+            // A missing ranking is a race with an update that will refresh again.
+            canShowBadge = ranking?.getRanking(sbn.key, tmp) != true || tmp.canShowBadge(),
+            hasContent = title.isNotBlank() || text.isNotBlank(),
+            number = n.number,
+            postTime = sbn.postTime,
+            preview = NotificationPreview(
+                key = sbn.key,
+                title = title,
+                text = text,
+                contentIntent = n.contentIntent,
+                autoCancel = n.flags and Notification.FLAG_AUTO_CANCEL != 0,
+                clearable = sbn.isClearable,
+                icon = large ?: n.smallIcon,
+                iconIsSmall = large == null,
+                color = n.color,
+            ),
+        )
     }
 
     /** Running timers in the posted notifications. At a Glance checks their end again when shown. */
@@ -232,9 +260,16 @@ class NotificationDotsService : NotificationListenerService() {
         fun hasAccess(context: Context): Boolean =
             context.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(component(context))
 
-        /** Dismiss a notification, as the shade does after tapping an auto-cancel one. */
-        fun cancel(key: String) {
-            runCatching { canceller?.invoke(key) }.onFailure { Log.w(TAG, "cancel failed", it) }
+        /** Whether [cancel] can work: the listener is connected. */
+        val canCancel: Boolean get() = canceller != null
+
+        /**
+         * Dismiss a notification, as the shade does after tapping an auto-cancel one or swiping
+         * one away. False if it couldn't be: the listener isn't connected, or the call failed.
+         */
+        fun cancel(key: String): Boolean {
+            val cancel = canceller ?: return false
+            return runCatching { cancel(key) }.onFailure { Log.w(TAG, "cancel failed", it) }.isSuccess
         }
     }
 }

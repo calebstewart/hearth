@@ -225,7 +225,7 @@ class WidgetSelectionUiTest {
         val pos = ItemPos(Container.Home, 0, 1, 0)
         val widget = WorkspaceItem.Widget(7, ComponentName("p", "p.W"), Process.myUserHandle())
         var dropped: Pair<DragSession, DropTarget?>? = null
-        val drag = DragController(grid) { s, t -> dropped = s to t }
+        val drag = DragController(grid) { s, t -> dropped = s to t; true }
         var remove = Rect.Zero
         var home = Rect.Zero
         rule.setContent {

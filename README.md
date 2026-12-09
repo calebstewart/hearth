@@ -10,8 +10,14 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   the next few hours (tap to open it), the current weather, a running timer, the next alarm,
   Do Not Disturb, and what's playing.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
-  place it on the home grid or dock. Dropping on an occupied cell swaps. An app dragged from
-  the drawer into the dock when it is already there is not pinned a second time.
+  place it on the home grid or dock. **Reflow**, as on Pixel: hold it over occupied home
+  cells (anywhere but an icon's middle, which is for folders) and, after a moment, the items
+  in the way slide aside to the nearest free cells on that page, keeping their size; let go
+  and it lands where it was dropped. Moving away puts them back. If they can't all fit
+  elsewhere on the page, the old rules apply: two same-size items swap, otherwise the
+  dropped item goes to the nearest free area. In the dock, dropping on an occupied slot
+  swaps. An app dragged from the drawer into the dock when it is already there is not
+  pinned a second time.
 - Drop targets at the top while dragging, as on Pixel: *Remove* takes an already-placed
   item off home (*Cancel* instead for something new from the drawer, a suggestion or an
   app's menu). Apps also get *App info* and, unless they're system apps or the profile's
@@ -75,8 +81,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   the first home area it fits (a new page if none has room), or touch & hold it and drag
   it to a chosen spot: the picker steps aside, an outline shows the widget's footprint,
   and holding at the edge turns the page. Only after a drop on a home cell is the widget
-  bound, set up and placed there (or in the nearest free area if that spot was taken
-  meanwhile); letting go elsewhere adds nothing. The first time, Android asks
+  bound, set up and placed there, with what's in the way moved aside as previewed (or in
+  the nearest free area if they can't be any more); letting go elsewhere adds nothing. The first time, Android asks
   whether Hearth may add widgets; widgets that need setting up open their setup screen,
   and backing out adds nothing. Apps can also ask to pin a widget (e.g. from their own
   settings); Hearth confirms with the same sheet as shortcuts. Widgets respond to taps and
@@ -87,8 +93,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   limits) and, if it has them, a *Widget settings* menu; touching anywhere else, Home or
   back ends that. Screen readers get actions to move it a cell, make it bigger or smaller, open
   its settings and remove it.
-  Dropping an icon on a widget puts it in the nearest free cell; a widget dropped on icons
-  goes to the nearest area with room. If the grid gets smaller, a widget that no longer
+  Widgets reflow like icons: a widget dropped on icons pushes them aside, and a widget in
+  the way moves as a whole; with no room for that, an icon dropped on a widget goes to the
+  nearest free cell and a widget dropped on icons to the nearest area with room. If the grid gets smaller, a widget that no longer
   fits shrinks (not below its minimum size) or moves to a page with room. Widgets are told
   their size in both portrait and landscape (as on Pixel), and are redrawn when dark theme
   or display size changes.
@@ -142,9 +149,18 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   unlocked, are never suggested or logged for suggestions, and can't be placed on home or
   the dock (as on Pixel).
 - **Notification dots** on home, dock and drawer icons, tinted from each icon's main colour
-  as on Pixel. The long-press menu shows the app's latest notification; tap it to open it.
+  as on Pixel. The long-press menu lists the app's five newest notifications (icon, title,
+  text), with "+N more notifications" below when there are others (tap it for the shade). It
+  updates live while open. Tap a notification to open it; swipe it left or right to dismiss
+  it, as in the shade (only ones the shade could clear too). Content shows as in the unlocked
+  shade, whatever the notification's lock-screen visibility: home is only shown unlocked,
+  and Android 15+ already withholds sensitive content (e.g. one-time codes) from listeners.
+  One gap: while a work profile with its own lock is locked (not paused), the shade hides
+  its sensitive notifications but the menu shows them in full (a launcher can't tell that
+  profile's lock state through public APIs).
   Needs notification access: Home settings → *Notification dots*. Apps or channels with
-  dots turned off, ongoing notifications (music, navigation) and group summaries don't count.
+  dots turned off, ongoing notifications (music, navigation) and group summaries don't count
+  (a summary's children are listed instead).
   If Android says the setting is restricted (common for sideloaded apps), open Hearth's App
   info, then ⋮ → *Allow restricted settings*, and try again.
 - **Backup** (see below): the home layout and Home settings are backed up with Android

@@ -128,7 +128,7 @@ fun HomeScreen(
             return pos != null
         }
         val dropped = when (target) {
-            is DropTarget.Cell -> landed(vm.drop(session.item, source.origin, target.pos))
+            is DropTarget.Cell -> landed(vm.drop(session.item, source.origin, target.pos, reflow = target.reflow))
             is DropTarget.IntoFolder -> landed(vm.drop(session.item, source.origin, target.pos, intoFolder = true))
             is DropTarget.FolderSlot ->
                 (source as? DragSource.InFolder)?.let { vm.moveInFolder(it.folderPos, it.index, target.index, session.item) } ?: false
@@ -145,6 +145,7 @@ fun HomeScreen(
             null -> false
         }
         if (dropped) haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+        dropped
     }
     pages.isDragging = { drag.session != null }
     drag.homePage = { pages.pager.currentPage }
@@ -215,13 +216,18 @@ fun HomeScreen(
 
     // An icon held over another (in its middle) for a moment goes into a folder with it when
     // dropped, as on Pixel; over a folder, straight away. The target shows a folder preview.
+    // Folders take precedence over reflow: while the finger is on such an icon it is the
+    // folder candidate, and nothing moves aside for it (see [HomePager]).
     LaunchedEffect(drag) {
         snapshotFlow { drag.session?.let { it to drag.hover } }.distinctUntilChanged().collectLatest { held ->
             val hover = held?.second
             if (drag.folderArmed != null && drag.folderArmed != hover?.pos) drag.folderArmed = null
+            val onIcon = hover?.takeIf { it.overIcon }?.pos
+            if (drag.folderCandidate != null && drag.folderCandidate != onIcon) drag.folderCandidate = null
             val session = held?.first ?: return@collectLatest
-            if (hover == null || !hover.overIcon || drag.folderArmed == hover.pos) return@collectLatest
-            val kind = vm.folderDrop(session.item, session.source.origin, hover.pos) ?: return@collectLatest
+            if (onIcon == null || drag.folderArmed == onIcon) return@collectLatest
+            val kind = vm.folderDrop(session.item, session.source.origin, onIcon) ?: return@collectLatest
+            drag.folderCandidate = onIcon
             if (kind == FolderDrop.Create) delay(FOLDER_HOVER_MS)
             drag.folderArmed = hover.pos
             haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -509,6 +515,9 @@ private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean,
     LaunchedEffect(items) {
         widgetUi.retain(items.mapNotNullTo(HashSet()) { (it.tile as? Tile.Widget)?.item?.appWidgetId })
     }
+    ReflowPreviewEffect(vm, drag, items)
+    // Where the reflow preview moves the item at a cell, while these items are what's shown.
+    val movedTo: (ItemPos) -> ItemPos? = remember(drag, items) { { pos -> drag.reflow?.takeIf { it.basis === items }?.moves?.get(pos) } }
 
     Box(modifier) {
         HorizontalPager(
@@ -523,7 +532,7 @@ private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean,
             // that page must not be disposed when an edge drag turns away from it.
             beyondViewportPageCount = pages.count,
         ) { page ->
-            HomeGrid(vm, page, byPage[page].orEmpty(), compact, Modifier.fillMaxSize().padding(horizontal = 8.dp))
+            HomeGrid(vm, page, byPage[page].orEmpty(), compact, movedTo, Modifier.fillMaxSize().padding(horizontal = 8.dp))
         }
         // The drop zone for the visible page: the same area as a page's grid, but fixed in
         // place while pages slide. No pointer input, so touches pass through to the pager.
@@ -536,9 +545,19 @@ private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean,
     }
 }
 
-/** One home page: homeColumns x homeRows equal cells (size from settings). */
+/**
+ * One home page: homeColumns x homeRows equal cells (size from settings). Items the reflow
+ * preview moves aside ([movedTo]) slide to their new cells.
+ */
 @Composable
-private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, compact: Boolean, modifier: Modifier = Modifier) {
+private fun HomeGrid(
+    vm: LauncherViewModel,
+    page: Int,
+    items: List<PlacedTile>,
+    compact: Boolean,
+    movedTo: (ItemPos) -> ItemPos?,
+    modifier: Modifier = Modifier,
+) {
     val grid by vm.grid.collectAsStateWithLifecycle()
     val drag = LocalDragController.current
     val target by remember(drag) { derivedStateOf { (drag.target as? DropTarget.Cell)?.pos } }
@@ -581,8 +600,17 @@ private fun HomeGrid(vm: LauncherViewModel, page: Int, items: List<PlacedTile>, 
                 // Widgets fill their block; a placeholder for a multi-cell item is centred in
                 // it (within the grid).
                 val shown = WidgetSizing.shownSpan(pos, span, grid)
+                val slideTo by remember(pos, movedTo) { derivedStateOf { movedTo(pos) } }
+                val shift = rememberReflowShift(pos, slideTo, cellW, cellH)
                 Box(
-                    Modifier.offset(cellW * pos.x, cellH * pos.y).size(cellW * shown.x, cellH * shown.y),
+                    Modifier
+                        .offset(cellW * pos.x, cellH * pos.y)
+                        .size(cellW * shown.x, cellH * shown.y)
+                        // Read here, so the slide only redraws.
+                        .graphicsLayer {
+                            translationX = shift.value.x
+                            translationY = shift.value.y
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     val remove = listOf(IconMenuAction(R.string.remove) { vm.remove(pos) })
