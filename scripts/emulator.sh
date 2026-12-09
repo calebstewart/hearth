@@ -24,7 +24,7 @@ emu_dir=${HEARTH_EMU_DIR:-$repo_root/build/emulator}
 console_port=5580 # emulator-5580; out of the way of emulators started by Android Studio
 export ANDROID_ADB_SERVER_PORT=${HEARTH_ADB_PORT:-5039}
 export ANDROID_SERIAL=emulator-$console_port
-export ANDROID_USER_HOME=$emu_dir
+export ANDROID_USER_HOME=$emu_dir ANDROID_EMULATOR_HOME=$emu_dir
 export ANDROID_AVD_HOME=$emu_dir/avd
 avd=hearth
 
