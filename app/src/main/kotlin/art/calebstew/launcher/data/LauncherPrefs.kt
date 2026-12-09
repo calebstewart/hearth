@@ -30,6 +30,14 @@ import kotlinx.coroutines.flow.asStateFlow
 class LauncherPrefs private constructor(context: Context) {
     private val appContext = context
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * When the layout was last taken in, and which of its apps were installed since
+     * ([LayoutRestore.Settling]). Kept on this device (a prefs file that isn't backed up):
+     * it is about this install's take-in, not part of the layout. Before [_workspace]:
+     * loading writes it.
+     */
+    private val settlingPrefs = context.getSharedPreferences(SETTLING_PREFS, Context.MODE_PRIVATE)
     private val userManager = context.getSystemService(UserManager::class.java)
 
     /** Stored lines that have no usable position; written back after the layout on save. */
@@ -68,10 +76,64 @@ class LauncherPrefs private constructor(context: Context) {
         return true
     }
 
-    /** Forget items (apps, shortcuts and widgets, in folders too) whose package is no longer installed. */
-    fun pruneUninstalled(isInstalled: (packageName: String, user: UserHandle) -> Boolean) {
-        updateWorkspace { ws -> ws.removeDeep(folders) { it is WorkspaceItem.Resolved && !isInstalled(it.packageName, it.user) } }
+    /**
+     * Forget items (apps, shortcuts and widgets, in folders too) whose package is no longer
+     * installed. Not those with an install in progress ([installing]), nor, for a while after
+     * a layout was taken in, those whose app hasn't been installed yet: on a new phone the
+     * restored apps are still arriving ([LayoutRestore.mayPrune]). They show as missing
+     * meanwhile, and become normal icons once their app is installed.
+     */
+    fun pruneUninstalled(isInstalled: (packageName: String, user: UserHandle) -> Boolean, installing: Set<Pair<String, UserHandle>> = emptySet()) {
+        val now = System.currentTimeMillis()
+        val settling = settling()?.takeIf { it.isActive(now) }
+        updateWorkspace { ws ->
+            val packages = ws.entries(folders).mapNotNullTo(HashSet()) { entry ->
+                (entry.key as? WorkspaceItem.Resolved)?.let { it.packageName to it.user }
+            }
+            val installed = packages.filterTo(HashSet()) { (pkg, user) -> isInstalled(pkg, user) }
+            val seen = settling?.let { s -> s.seen + installed.map { (pkg, user) -> packageKey(pkg, user) } }
+            if (settling != null && seen != settling.seen) settlingPrefs.edit { putStringSet(KEY_SEEN, seen) }
+            val current = settling?.copy(seen = seen.orEmpty())
+            ws.removeDeep(folders) { item ->
+                item is WorkspaceItem.Resolved && LayoutRestore.mayPrune(
+                    key = packageKey(item.packageName, item.user),
+                    installed = (item.packageName to item.user) in installed,
+                    installing = (item.packageName to item.user) in installing,
+                    settling = current,
+                    now = now,
+                )
+            }
+        }
     }
+
+    private fun packageKey(packageName: String, user: UserHandle) =
+        LayoutRestore.packageKey(packageName, userManager.getSerialNumberForUser(user))
+
+    private fun settling(): LayoutRestore.Settling? {
+        if (!settlingPrefs.contains(KEY_TAKEN_IN_AT)) return null
+        return LayoutRestore.Settling(
+            since = settlingPrefs.getLong(KEY_TAKEN_IN_AT, 0L),
+            seen = settlingPrefs.getStringSet(KEY_SEEN, emptySet())!!.toSet(),
+        )
+    }
+
+    /** A layout is being taken in now: its apps may still be on their way. Written before the layout. */
+    private fun markTakenIn() =
+        settlingPrefs.edit(commit = true) { putLong(KEY_TAKEN_IN_AT, System.currentTimeMillis()).remove(KEY_SEEN) }
+
+    /**
+     * When the layout was last taken in from another install (restored from a backup, or
+     * imported from a file), in ms since the epoch; null if it never was. Persisted, and
+     * kept on this device only.
+     */
+    fun layoutTakenInAt(): Long? = settling()?.since
+
+    /**
+     * Whether a layout was taken in less than [LayoutRestore.SETTLE_MS] ago: apps of a
+     * restore may still be installing. Things that react to new installs (adding new apps
+     * to home, say) should hold back meanwhile, or every restored app looks new.
+     */
+    fun isSettlingAfterTakeIn(now: Long = System.currentTimeMillis()): Boolean = settling()?.isActive(now) == true
 
     /** The profile with stored serial number [serial], or null if there is none. */
     fun userFor(serial: Long): UserHandle? = runCatching { userManager.getUserForSerialNumber(serial) }.getOrNull()
@@ -156,7 +218,11 @@ class LauncherPrefs private constructor(context: Context) {
      */
     private fun loadWorkspace(): Workspace<WorkspaceItem> {
         val foreign = isForeign()
-        if (foreign) Log.i(TAG, "taking in a layout from another install")
+        if (foreign) {
+            Log.i(TAG, "taking in a layout from another install")
+            // Before the layout: killed in between, the next start takes it in again anyway.
+            markTakenIn()
+        }
         val ws = loadStored(foreign)
         // Usually done already, with the re-saved layout; not when there was none to load.
         prefs.edit { claim(foreign) }
@@ -263,6 +329,8 @@ class LauncherPrefs private constructor(context: Context) {
     @Synchronized
     fun replaceWithForeign(layout: StoredLayout, mainSerial: Long?) {
         val adopted = adopt(layout, mainSerial)
+        // Its apps may not all be installed here yet.
+        markTakenIn()
         unplaced = adopted.unplaced
         saveWorkspace(adopted.workspace.mapKeysNotNull(::fromStored).collapseFolders(folders).removeEmptyPages())
     }
@@ -329,6 +397,11 @@ class LauncherPrefs private constructor(context: Context) {
 
         /** The serial number of the main profile of the install that wrote the stored layout. */
         private const val KEY_MAIN_SERIAL = "layout_main_user"
+
+        /** [settlingPrefs]' file: not backed up (not in data_extraction_rules.xml). */
+        private const val SETTLING_PREFS = "layout_settling"
+        private const val KEY_TAKEN_IN_AT = "taken_in_at"
+        private const val KEY_SEEN = "seen_installed"
 
         @Volatile private var instance: LauncherPrefs? = null
 

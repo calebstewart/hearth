@@ -332,6 +332,14 @@ install:
   restored), it says so; long-press to remove it. No restored id is ever used, and the
   start-up orphan sweep only frees ids this phone's host holds.
 - Safe mode's copy of an earlier layout is dropped (its widget ids are the old phone's).
+- **Apps still on their way**: on a new phone, Play restores apps for a while after setup.
+  For 72 hours after a layout is taken in (restored or imported), an app or shortcut whose
+  app isn't installed yet stays, as a greyed *Unavailable* placeholder, and becomes a
+  normal icon once the app is installed. Apps with an install in progress are kept too.
+  An app that was installed since and is then uninstalled goes as usual, and after 72
+  hours apps that never arrived go. `LauncherPrefs.layoutTakenInAt()` /
+  `isSettlingAfterTakeIn()` tell other features (auto-adding new apps) that a restore is
+  settling. The rule is `LayoutRestore.mayPrune`.
 
 **Export / Import** (Home settings → *Backup*) saves the layout and settings to a JSON file
 with the system file picker, and reads one back (after a confirmation). An imported layout

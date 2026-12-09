@@ -205,7 +205,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             repo.apps.collect { apps ->
                 refreshSuggestions(force = true)
                 // Also covers uninstalls that happened while the launcher wasn't running.
-                if (apps.isNotEmpty()) launch(Dispatchers.IO) { prefs.pruneUninstalled(repo::isInstalled) }
+                if (apps.isNotEmpty()) launch(Dispatchers.IO) { prefs.pruneUninstalled(repo::isInstalled, repo.installingPackages()) }
                 // Profiles unpaused or apps updated: shortcut states may have changed too.
                 pinned.refreshAll()
             }

@@ -51,6 +51,42 @@ object LayoutRestore {
         is StoredItem.Opaque -> item.copy(line = WorkspaceFormat.withoutWidgetId(item.line))
     }
 
+    // Settling: apps of a taken-in layout that aren't installed yet.
+
+    /**
+     * How long after a layout is taken in its apps may still be on their way: on a new
+     * phone, Play restores apps for minutes to hours after setup.
+     */
+    const val SETTLE_MS = 72L * 60 * 60 * 1000
+
+    /**
+     * A layout taken in at [since] (ms since the epoch), and the packages of its items seen
+     * installed since then ([packageKey]).
+     */
+    data class Settling(val since: Long, val seen: Set<String> = emptySet()) {
+        /** Still settling at [now]: within [SETTLE_MS] of [since] (either way: the clock may have been changed). */
+        fun isActive(now: Long): Boolean = now - since <= SETTLE_MS && since - now <= SETTLE_MS
+    }
+
+    /** The key of [packageName] in profile [userSerial], as kept in [Settling.seen]. */
+    fun packageKey(packageName: String, userSerial: Long): String = "$packageName#$userSerial"
+
+    /**
+     * Whether an item of package [key] ([packageKey]) goes from the layout because its
+     * package isn't installed, given whether it is [installed] and has an install in
+     * progress ([installing]), and the [settling] of the last take-in, if any:
+     *  - an installed package, or one being installed, stays;
+     *  - otherwise it goes, unless a layout was taken in less than [SETTLE_MS] ago and the
+     *    package hasn't been installed since: it may still be on its way (shown as missing
+     *    meanwhile). One that was installed since and isn't any more was uninstalled, and
+     *    goes as usual.
+     */
+    fun mayPrune(key: String, installed: Boolean, installing: Boolean, settling: Settling?, now: Long): Boolean = when {
+        installed || installing -> false
+        settling == null || !settling.isActive(now) -> true
+        else -> key in settling.seen
+    }
+
     private class SerialMap(private val from: Long, private val to: Long) {
         operator fun invoke(serial: Long): Long = when (serial) {
             from -> to

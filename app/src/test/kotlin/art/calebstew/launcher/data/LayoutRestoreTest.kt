@@ -2,6 +2,7 @@ package art.calebstew.launcher.data
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -102,6 +103,56 @@ class LayoutRestoreTest {
         )
         val once = LayoutRestore.adopt(layout, 0, 0)
         assertEquals(once, LayoutRestore.adopt(once, 0, 0))
+    }
+
+    // Pruning apps that aren't installed, after a take-in
+
+    private val takenIn = 1_000_000_000_000L
+    private val hour = 60L * 60 * 1000
+    private val maps = LayoutRestore.packageKey("com.google.android.apps.maps", 0)
+
+    private fun mayPrune(installed: Boolean = false, installing: Boolean = false, settling: LayoutRestore.Settling?, now: Long) =
+        LayoutRestore.mayPrune(maps, installed, installing, settling, now)
+
+    @Test
+    fun `without a take-in, an app that isn't installed goes`() {
+        assertTrue(mayPrune(settling = null, now = takenIn))
+        assertFalse(mayPrune(installed = true, settling = null, now = takenIn))
+    }
+
+    @Test
+    fun `an app being installed stays, settling or not`() {
+        assertFalse(mayPrune(installing = true, settling = null, now = takenIn))
+        assertFalse(mayPrune(installing = true, settling = LayoutRestore.Settling(takenIn, setOf(maps)), now = takenIn + hour))
+    }
+
+    @Test
+    fun `after a take-in, an app that hasn't arrived yet stays`() {
+        val settling = LayoutRestore.Settling(takenIn)
+        assertFalse(mayPrune(settling = settling, now = takenIn + hour))
+        assertFalse(mayPrune(settling = settling, now = takenIn + LayoutRestore.SETTLE_MS))
+    }
+
+    @Test
+    fun `an app installed since the take-in and then uninstalled goes`() {
+        assertTrue(mayPrune(settling = LayoutRestore.Settling(takenIn, setOf(maps)), now = takenIn + hour))
+    }
+
+    @Test
+    fun `once settled, apps that never arrived go`() {
+        assertTrue(mayPrune(settling = LayoutRestore.Settling(takenIn), now = takenIn + LayoutRestore.SETTLE_MS + 1))
+    }
+
+    @Test
+    fun `a clock set far back ends settling too`() {
+        assertTrue(mayPrune(settling = LayoutRestore.Settling(takenIn), now = takenIn - LayoutRestore.SETTLE_MS - 1))
+        assertFalse(mayPrune(settling = LayoutRestore.Settling(takenIn), now = takenIn - hour))
+    }
+
+    @Test
+    fun `seen apps are told apart by profile`() {
+        val work = LayoutRestore.packageKey("com.google.android.apps.maps", 10)
+        assertFalse(LayoutRestore.mayPrune(work, installed = false, installing = false, LayoutRestore.Settling(takenIn, setOf(maps)), takenIn + hour))
     }
 
     // The stored form of a widget to add again
