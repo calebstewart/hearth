@@ -34,7 +34,9 @@ data class PackageUser(val packageName: String, val user: UserHandle)
  * One of an app's notifications, listed at the top of its long-press menu.
  *
  * Title and text are what the listener receives, shown whatever the notification's lock-screen
- * visibility: home is only on screen unlocked, where the shade shows them in full too.
+ * visibility: home is only on screen unlocked, where the shade shows them in full too. Except
+ * for a work profile with its own lock while that's locked: the shade redacts its sensitive
+ * notifications, but there's no public API for a launcher to know that profile is locked.
  */
 data class NotificationPreview(
     val key: String,

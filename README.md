@@ -122,6 +122,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   it, as in the shade (only ones the shade could clear too). Content shows as in the unlocked
   shade, whatever the notification's lock-screen visibility: home is only shown unlocked,
   and Android 15+ already withholds sensitive content (e.g. one-time codes) from listeners.
+  One gap: while a work profile with its own lock is locked (not paused), the shade hides
+  its sensitive notifications but the menu shows them in full (a launcher can't tell that
+  profile's lock state through public APIs).
   Needs notification access: Home settings → *Notification dots*. Apps or channels with
   dots turned off, ongoing notifications (music, navigation) and group summaries don't count
   (a summary's children are listed instead).
