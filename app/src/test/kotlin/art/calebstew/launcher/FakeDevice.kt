@@ -1,9 +1,12 @@
 package art.calebstew.launcher
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.app.Application
 import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.appwidget.AppWidgetManager
@@ -25,6 +28,11 @@ import android.content.pm.ShortcutInfo
 import android.database.ContentObserver
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.media.MediaMetadata
+import android.media.session.MediaController
+import android.media.session.MediaSession
+import android.media.session.MediaSessionManager
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Process
 import android.os.UserHandle
@@ -39,6 +47,7 @@ import art.calebstew.launcher.data.StoredItem
 import art.calebstew.launcher.data.Workspace
 import art.calebstew.launcher.data.WorkspaceFormat
 import art.calebstew.launcher.notifications.NotificationDotsService
+import art.calebstew.launcher.safemode.CrashGuard
 import art.calebstew.launcher.widgets.Widgets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -125,7 +134,21 @@ class FakeDevice(private val app: Application) {
         val addFlags = ShortcutInfo::class.java.getMethod("addFlags", Int::class.javaPrimitiveType)
         addFlags.invoke(info, SHORTCUT_FLAG_PINNED)
         if (!enabled) addFlags.invoke(info, SHORTCUT_FLAG_DISABLED)
-        FakeSystem.pinned += info
+        FakeSystem.shortcuts += info
+    }
+
+    /** A dynamic shortcut [id] that [pkg] publishes (what drawer search indexes). */
+    fun publishShortcut(pkg: String, id: String, label: String) {
+        val context = object : ContextWrapper(app) {
+            override fun getPackageName() = pkg
+        }
+        val info = ShortcutInfo.Builder(context, id)
+            .setShortLabel(label)
+            .setIntent(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/$id")))
+            .setActivity(ComponentName(pkg, "$pkg.Main"))
+            .build()
+        ShortcutInfo::class.java.getMethod("addFlags", Int::class.javaPrimitiveType).invoke(info, SHORTCUT_FLAG_DYNAMIC)
+        FakeSystem.shortcuts += info
     }
 
     /** Binds widget [id] to a resizable provider of [pkg], with a settings screen if [reconfigurable]. */
@@ -192,15 +215,53 @@ class FakeDevice(private val app: Application) {
      * Notification access: the system binds [NotificationDotsService], which reads the
      * notifications posted by [posters]. Disconnect it when done: its dots are static.
      */
-    fun grantNotificationAccess(posters: List<String>): ServiceController<NotificationDotsService> {
+    fun grantNotificationAccess(posters: List<String>, timerEndsAt: Long? = null): ServiceController<NotificationDotsService> {
+        shadowOf(app.getSystemService(NotificationManager::class.java))
+            .setNotificationListenerAccessGranted(NotificationDotsService.component(app), true)
         val controller = Robolectric.buildService(NotificationDotsService::class.java).create()
         val service = controller.get()
         posters.forEachIndexed { i, pkg ->
             val n = Notification.Builder(app, "default").setContentTitle("Message $i").setContentText("Hello").build()
             shadowOf(service).addActiveNotification(pkg, i, n)
         }
+        // A running countdown in the clock app, as Google Clock posts it.
+        timerEndsAt?.let {
+            val n = Notification.Builder(app, "timers").setContentTitle("Timer").setOngoing(true)
+                .setUsesChronometer(true).setChronometerCountDown(true).setWhen(it).build()
+            shadowOf(service).addActiveNotification("com.google.android.deskclock", 100, n)
+        }
         service.onListenerConnected()
         return controller
+    }
+
+    /** A media session of [pkg] playing [title] (readable only with notification access). */
+    fun playMedia(pkg: String, title: String, artist: String) {
+        val session = MediaSession(app, "player")
+        val controller = MediaController(app, session.sessionToken)
+        shadowOf(controller).apply {
+            setPackageName(pkg)
+            setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
+            setMetadata(
+                MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                    .build(),
+            )
+        }
+        shadowOf(app.getSystemService(MediaSessionManager::class.java)).addController(controller)
+    }
+
+    /** An alarm set in the clock app for [at]. */
+    fun setNextAlarm(at: Long) {
+        val show = PendingIntent.getActivity(app, 0, Intent("com.example.clock.ALARMS"), PendingIntent.FLAG_IMMUTABLE)
+        val fire = PendingIntent.getBroadcast(app, 0, Intent("com.example.clock.FIRE"), PendingIntent.FLAG_IMMUTABLE)
+        app.getSystemService(AlarmManager::class.java).setAlarmClock(AlarmManager.AlarmClockInfo(at, show), fire)
+    }
+
+    fun setDoNotDisturb(on: Boolean) {
+        app.getSystemService(NotificationManager::class.java).setInterruptionFilter(
+            if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL,
+        )
     }
 
     /** Calendar events for At a Glance: one titled [title], starting in half an hour. */
@@ -227,22 +288,31 @@ class FakeDevice(private val app: Application) {
 
     companion object {
         private const val PER_USER_RANGE = 100_000
+        private const val SHORTCUT_FLAG_DYNAMIC = 1 shl 0 // ShortcutInfo.FLAG_DYNAMIC
         private const val SHORTCUT_FLAG_PINNED = 1 shl 1 // ShortcutInfo.FLAG_PINNED
         private const val SHORTCUT_FLAG_DISABLED = 1 shl 6 // ShortcutInfo.FLAG_DISABLED
 
         /**
          * Forget the process-wide singletons: Robolectric gives each test a new Application,
-         * but keeps static state, so they would still hold the previous test's.
+         * but keeps static state, so they would still hold the previous test's. A renamed
+         * field throws NoSuchFieldException here: update the name rather than skip it.
          */
         fun resetSingletons() {
-            listOf(LauncherPrefs::class.java, Widgets::class.java).forEach { cls ->
-                cls.getDeclaredField("instance").apply { isAccessible = true }.set(null, null)
-            }
+            listOf(LauncherPrefs::class.java, Widgets::class.java).forEach { cls -> clearStatic(cls, "instance") }
             // Also cached with the first test's Application, which view models would get.
-            androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance")
-                .apply { isAccessible = true }.set(null, null)
+            clearStatic(androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory::class.java, "_instance")
+            // "Home already started normally in this process": without this only the first
+            // case makes the safe-mode decision (reading the crash history), and later cases'
+            // start-up window would be measured from an earlier test.
+            clearStatic(CrashGuard::class.java, "homeStartedAt")
             FakeSystem.clear()
             FakeCalendarProvider.title = null
+        }
+
+        private fun clearStatic(cls: Class<*>, name: String) {
+            val field = cls.getDeclaredField(name).apply { isAccessible = true }
+            check(java.lang.reflect.Modifier.isStatic(field.modifiers)) { "${cls.name}.$name isn't static any more" }
+            field.set(null, null)
         }
 
         fun placed(item: StoredItem, container: Container, x: Int, y: Int = 0, page: Int = 0, span: Span = Span.ONE) =
@@ -253,17 +323,17 @@ class FakeDevice(private val app: Application) {
 /**
  * What the system knows that Robolectric doesn't model, for the shadows below: profile
  * types (Android 15+ tells the default home app which profile is work, private space, ...),
- * quiet mode of profiles other than work profiles, and pinned shortcuts.
+ * quiet mode of profiles other than work profiles, and app shortcuts (pinned or dynamic).
  */
 object FakeSystem {
     val profileTypes = ConcurrentHashMap<UserHandle, String>()
     val quiet: MutableSet<UserHandle> = ConcurrentHashMap.newKeySet()
-    val pinned = CopyOnWriteArrayList<ShortcutInfo>()
+    val shortcuts = CopyOnWriteArrayList<ShortcutInfo>()
 
     fun clear() {
         profileTypes.clear()
         quiet.clear()
-        pinned.clear()
+        shortcuts.clear()
     }
 }
 
@@ -277,7 +347,10 @@ class LauncherAppsShadow : ShadowLauncherApps() {
             .newInstance(type, user.hashCode())
     }
 
-    /** Robolectric only answers queries for dynamic shortcuts. */
+    /**
+     * Robolectric only answers queries for dynamic shortcuts it was given itself. As on the
+     * platform, only the kinds the query's flags ask for (pinned, dynamic, manifest) match.
+     */
     @Implementation
     override fun getShortcuts(query: LauncherApps.ShortcutQuery, user: UserHandle): List<ShortcutInfo> {
         fun <T> field(name: String): T? {
@@ -286,7 +359,14 @@ class LauncherAppsShadow : ShadowLauncherApps() {
         }
         val pkg = field<String>("mPackage")
         val ids = field<List<String>>("mShortcutIds")
-        return FakeSystem.pinned.filter { it.userHandle == user && (pkg == null || it.`package` == pkg) && (ids == null || it.id in ids) }
+        val flags = field<Int>("mQueryFlags") ?: 0
+        fun wanted(info: ShortcutInfo) =
+            (flags and LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED != 0 && info.isPinned) ||
+                (flags and LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC != 0 && info.isDynamic) ||
+                (flags and LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST != 0 && info.isDeclaredInManifest)
+        return FakeSystem.shortcuts.filter {
+            it.userHandle == user && (pkg == null || it.`package` == pkg) && (ids == null || it.id in ids) && wanted(it)
+        }
     }
 }
 

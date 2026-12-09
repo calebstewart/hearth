@@ -3,12 +3,14 @@ package art.calebstew.launcher
 import android.os.UserHandle
 import android.os.UserManager
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -23,6 +25,7 @@ import art.calebstew.launcher.data.StoredItem
 import art.calebstew.launcher.notifications.NotificationDotsService
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -44,7 +47,9 @@ import java.util.concurrent.TimeUnit
  *
  * Each case runs that with a different set of grants and profiles: calendar access,
  * notification access, usage access, a work profile (running or paused) and private space
- * (locked or unlocked). It checks that nothing throws, on the main thread or elsewhere, and
+ * (locked or unlocked); and At a Glance's extras (a running timer, the next alarm, Do Not
+ * Disturb) on or off. A folder sits on the first page and another in the dock, and drawer
+ * search finds an app's shortcut. It checks that nothing throws, on the main thread or elsewhere, and
  * that the basics are on screen.
  *
  * The cases cover every value of each setting, and most pairs, rather than every
@@ -63,6 +68,8 @@ class HomeSmokeTest(private val env: Env) {
         val work: Work,
         val private: Private,
         val dockFull: Boolean,
+        /** A running timer (seen only with notification access), an alarm soon, and Do Not Disturb on. */
+        val extras: Boolean,
     ) {
         override fun toString() = buildList {
             add(if (calendar) "calendar" else "no calendar")
@@ -71,6 +78,7 @@ class HomeSmokeTest(private val env: Env) {
             add("work ${work.name.lowercase()}")
             add("private ${private.name.lowercase()}")
             add(if (dockFull) "dock full" else "dock part empty")
+            add(if (extras) "glance extras" else "no glance extras")
         }.joinToString(", ")
     }
 
@@ -79,16 +87,22 @@ class HomeSmokeTest(private val env: Env) {
         @Parameters(name = "{0}")
         fun cases() = listOf(
             // A new phone: nothing granted, no profiles.
-            Env(calendar = false, notifications = false, usage = false, Work.None, Private.None, dockFull = false),
+            Env(calendar = false, notifications = false, usage = false, Work.None, Private.None, dockFull = false, extras = false),
             // Everything granted and running.
-            Env(calendar = true, notifications = true, usage = true, Work.Running, Private.Unlocked, dockFull = true),
-            Env(calendar = true, notifications = false, usage = false, Work.Paused, Private.Locked, dockFull = true),
-            Env(calendar = false, notifications = true, usage = true, Work.Paused, Private.None, dockFull = false),
-            Env(calendar = false, notifications = false, usage = true, Work.Running, Private.Locked, dockFull = false),
-            Env(calendar = true, notifications = true, usage = false, Work.None, Private.Unlocked, dockFull = true),
+            Env(calendar = true, notifications = true, usage = true, Work.Running, Private.Unlocked, dockFull = true, extras = true),
+            Env(calendar = true, notifications = false, usage = false, Work.Paused, Private.Locked, dockFull = true, extras = true),
+            // Now playing as the headline.
+            Env(calendar = false, notifications = true, usage = true, Work.Paused, Private.None, dockFull = false, extras = false),
+            Env(calendar = false, notifications = false, usage = true, Work.Running, Private.Locked, dockFull = false, extras = true),
+            Env(calendar = true, notifications = true, usage = false, Work.None, Private.Unlocked, dockFull = true, extras = false),
+            // A timer as the headline.
+            Env(calendar = false, notifications = true, usage = false, Work.None, Private.Locked, dockFull = true, extras = true),
         ).map { arrayOf<Any>(it) }
 
         const val EVENT = "Dentist appointment"
+        const val TRACK = "Harvest Moon"
+        const val HOME_FOLDER = "Office"
+        const val APP_SHORTCUT = "Compose message"
     }
 
     @get:Rule val compose = createEmptyComposeRule()
@@ -100,23 +114,30 @@ class HomeSmokeTest(private val env: Env) {
     private val background = Collections.synchronizedList(ArrayList<Throwable>())
     private var previousHandler: Thread.UncaughtExceptionHandler? = null
     private var dots: ServiceController<NotificationDotsService>? = null
+    private var previousIdleTimeout: Pair<Long, TimeUnit>? = null
 
     @Before
     fun setUp() {
         // A composition that throws leaves Compose busy: fail after this long, rather than the
         // default minute per case.
-        setIdleTimeout(IDLE_TIMEOUT_S)
-        FakeDevice.resetSingletons()
+        previousIdleTimeout = idleTimeout()
+        setIdleTimeout(IDLE_TIMEOUT_S, TimeUnit.SECONDS)
+        // Replaces HearthApplication's CrashGuard handler for the test (restored after), so
+        // a crash here is reported rather than counted towards safe mode.
         previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { _, e -> background += e }
+        FakeDevice.resetSingletons()
     }
 
     @After
     fun tearDown() {
-        // The dots live in a static flow: clear them for the next test.
-        dots?.get()?.onListenerDisconnected()
-        Thread.setDefaultUncaughtExceptionHandler(previousHandler)
-        setIdleTimeout(DEFAULT_IDLE_TIMEOUT_S)
+        try {
+            // The dots and timers live in static flows: clear them for the next test.
+            dots?.get()?.onListenerDisconnected()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+            previousIdleTimeout?.let { (time, unit) -> setIdleTimeout(time, unit) }
+        }
         background.firstOrNull()?.let { throw AssertionError("thrown off the main thread", it) }
     }
 
@@ -141,13 +162,16 @@ class HomeSmokeTest(private val env: Env) {
         compose.waitForIdle()
 
         // Home, drawer closed.
-        compose.onNodeWithContentDescription(string(R.string.search_apps)).assertExists()
+        compose.onNodeWithContentDescription(string(R.string.search_hint)).assertExists()
         assertEquals(3, vm.homePageCount.value)
         // Every page is composed: something from each. (Under Robolectric, LauncherActivityInfo
         // labels come out as the package name.)
         listOf("com.example.camera", "com.example.messages", "com.example.notes").forEach { assertShown(it, compose.onAllNodesWithText(it)) }
         listOf("Clock widget", "Agenda").forEach { assertShown(it, compose.onAllNodesWithContentDescription(it)) }
         assertShown("News shortcut", compose.onAllNodesWithText("News"))
+        assertShown("Home folder", compose.onAllNodesWithContentDescription(folderDescription(HOME_FOLDER, 3)))
+        assertShown("Dock folder", compose.onAllNodesWithContentDescription(folderDescription(string(R.string.folder_default_name), 2)))
+        assertEquals(1, vm.dock.value.count { it.tile is Tile.Folder })
         // Placeholders: the app being updated, the newer Hearth's entry, a paused work app, and
         // private space's app (never shown on home).
         val placeholders = 2 + (if (env.work == Work.Paused) 1 else 0) + (if (env.private != Private.None) 1 else 0)
@@ -158,11 +182,14 @@ class HomeSmokeTest(private val env: Env) {
         if (!env.dockFull && !env.usage) assertTrue(vm.dock.value.none { !it.pinned && it.tile != null })
         assertEquals(if (env.dockFull) 5 else 2, vm.dock.value.count { it.pinned })
         assertGone("Drawer tabs", compose.onAllNodesWithText(string(R.string.tab_personal)))
-        if (env.calendar) {
-            compose.waitUntil(LOAD_TIMEOUT_MS) { compose.onAllNodesWithText(EVENT, substring = true).fetchSemanticsNodes().isNotEmpty() }
-        } else {
-            assertGone("Calendar event", compose.onAllNodesWithText(EVENT, substring = true))
-        }
+        checkGlance()
+
+        // A folder opened, then closed with back.
+        compose.onNodeWithContentDescription(folderDescription(HOME_FOLDER, 3)).performClick()
+        compose.waitForIdle()
+        assertShown("Folder contents", compose.onAllNodesWithText("com.example.docs"))
+        back(scenario)
+        assertGone("Folder contents", compose.onAllNodesWithText("com.example.docs"))
 
         // A widget selected: long-pressed, then let go without moving.
         compose.onNodeWithContentDescription("Clock widget").performTouchInput { longClick() }
@@ -172,7 +199,7 @@ class HomeSmokeTest(private val env: Env) {
         assertGone("Widget settings", compose.onAllNodesWithText(string(R.string.widget_settings)))
 
         // The drawer, opened from the pill, then closed with back.
-        compose.onNodeWithContentDescription(string(R.string.search_apps)).performClick()
+        compose.onNodeWithContentDescription(string(R.string.search_hint)).performClick()
         compose.waitForIdle()
         val tabs = compose.onAllNodesWithText(string(R.string.tab_personal))
         if (env.work == Work.None) assertGone("Drawer tabs", tabs) else assertShown("Drawer tabs", tabs)
@@ -180,6 +207,9 @@ class HomeSmokeTest(private val env: Env) {
         if (env.private == Private.None) assertGone("Private space", private) else assertShown("Private space", private)
         val hint = compose.onAllNodesWithText(string(R.string.improve_suggestions))
         if (env.usage) assertGone("Usage access hint", hint) else assertShown("Usage access hint", hint)
+        // Search finds an app's own shortcut (the shortcut index).
+        compose.onNode(hasSetTextAction()).performTextInput("compose")
+        compose.waitUntil(LOAD_TIMEOUT_MS) { count(compose.onAllNodesWithText(APP_SHORTCUT)) > 0 }
         back(scenario)
         compose.waitForIdle()
         assertGone("Drawer tabs", compose.onAllNodesWithText(string(R.string.tab_personal)))
@@ -189,9 +219,38 @@ class HomeSmokeTest(private val env: Env) {
         scenario.moveToState(Lifecycle.State.RESUMED)
         scenario.recreate()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription(string(R.string.search_apps)).assertExists()
+        compose.onNodeWithContentDescription(string(R.string.search_hint)).assertExists()
         assertShown("camera", compose.onAllNodesWithText("com.example.camera"))
     }
+
+    /**
+     * At a Glance: one headline (event, else timer, else now playing; the last two need
+     * notification access), and the alarm and Do Not Disturb chips with [Env.extras].
+     */
+    private fun checkGlance() {
+        val event = { compose.onAllNodesWithText(EVENT, substring = true) }
+        val timer = { compose.onAllNodesWithContentDescription(string(R.string.glance_timer_description).substringBefore("%"), substring = true) }
+        val playing = { compose.onAllNodesWithContentDescription(app.getString(R.string.glance_now_playing_description, ""), substring = true) }
+        val expected = when {
+            env.calendar -> event
+            env.notifications && env.extras -> timer
+            env.notifications -> playing
+            else -> null
+        }
+        expected?.let { nodes -> compose.waitUntil(LOAD_TIMEOUT_MS) { count(nodes()) > 0 } }
+        compose.waitForIdle()
+        if (expected != event) assertGone("Calendar event", event())
+        if (expected != timer) assertGone("Timer", timer())
+        if (expected != playing) assertGone("Now playing", playing())
+        if (expected == playing) assertShown("Track", compose.onAllNodesWithContentDescription(TRACK, substring = true))
+
+        val alarm = compose.onAllNodesWithContentDescription(string(R.string.glance_alarm_description).substringBefore("%"), substring = true)
+        val dnd = compose.onAllNodesWithContentDescription(string(R.string.glance_dnd_description))
+        if (env.extras) assertShown("Next alarm", alarm) else assertGone("Next alarm", alarm)
+        if (env.extras) assertShown("Do Not Disturb", dnd) else assertGone("Do Not Disturb", dnd)
+    }
+
+    private fun folderDescription(name: String, items: Int) = app.resources.getQuantityString(R.plurals.folder_description, items, name, items)
 
     private fun back(scenario: ActivityScenario<MainActivity>) {
         scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -207,20 +266,23 @@ class HomeSmokeTest(private val env: Env) {
     /**
      * Apps, profiles, grants and a stored layout of three pages and the dock:
      *  - page 0: a 4×2 widget with settings; apps; an enabled and a disabled pinned shortcut;
-     *    placeholders for an entry from a newer Hearth and an app that isn't available.
+     *    a placeholder for an app that isn't available; a named folder of two apps and a
+     *    shortcut.
      *  - page 1: a 2×2 widget, and one the system has no provider info for; apps; a work app
      *    and a private space app (placeholders when paused, or always for private space).
-     *  - page 2: one app.
-     *  - the dock: five slots pinned, or two (the rest suggestions, or empty).
+     *  - page 2: one app, and a placeholder for an entry from a newer Hearth.
+     *  - the dock: five slots pinned, or two (the rest suggestions, or empty); one is an
+     *    unnamed folder.
      */
     private fun setUpPhone(device: FakeDevice): Layout {
         val me = device.me
-        val apps = listOf("calendar", "camera", "chrome", "clock", "maps", "photos", "messages", "music", "notes", "files")
+        val apps = listOf("calendar", "camera", "chrome", "clock", "maps", "photos", "messages", "music", "notes", "files", "docs", "sheets", "podcasts")
             .map { "com.example.$it" }
         apps.forEach { device.install(it) }
         device.install("com.example.updating", listed = false)
         device.pinShortcut("com.example.chrome", "news", "News")
         device.pinShortcut("com.example.maps", "home", "Directions home", enabled = false)
+        device.publishShortcut("com.example.messages", "compose", APP_SHORTCUT)
         val clockWidget = device.bindWidget(1, "com.example.clock", "Clock widget", reconfigurable = true)
         val agenda = device.bindWidget(2, "com.example.calendar", "Agenda", reconfigurable = false)
 
@@ -232,7 +294,14 @@ class HomeSmokeTest(private val env: Env) {
         if (env.calendar) device.grantCalendar()
         device.addCalendarEvent(EVENT)
         device.setUsageAccess(env.usage, listOf("com.example.music", "com.example.photos", "com.example.maps"))
-        if (env.notifications) dots = device.grantNotificationAccess(listOf("com.example.messages", "com.example.camera"))
+        val now = System.currentTimeMillis()
+        device.playMedia("com.example.music", TRACK, "Neil Young")
+        if (env.notifications) {
+            val timer = if (env.extras) now + 5 * 60_000L else null
+            dots = device.grantNotificationAccess(listOf("com.example.messages", "com.example.camera"), timerEndsAt = timer)
+        }
+        if (env.extras) device.setNextAlarm(now + 2 * 60 * 60_000L)
+        device.setDoNotDisturb(env.extras)
 
         val s = device.serial(me)
         fun app(name: String, serial: Long = s) = StoredItem.App("com.example.$name/com.example.$name.Main", serial)
@@ -245,13 +314,14 @@ class HomeSmokeTest(private val env: Env) {
             placed(StoredItem.Shortcut("com.example.chrome", "news", s), Home, 0, 3),
             placed(StoredItem.Shortcut("com.example.maps", "home", s), Home, 1, 3),
             placed(app("updating"), Home, 3, 3),
+            placed(StoredItem.Folder(1, HOME_FOLDER, listOf(app("docs"), app("sheets"), StoredItem.Shortcut("com.example.chrome", "news", s))), Home, 2, 3),
             placed(StoredItem.Widget(2, agenda.flattenToString(), s), Home, 0, 0, page = 1, span = Span(2, 2)),
             placed(StoredItem.Widget(3, "com.example.photos/com.example.photos.Widget", s), Home, 2, 0, page = 1, span = Span(2, 2)),
             placed(app("messages"), Home, 0, 2, page = 1),
             placed(app("music"), Home, 1, 2, page = 1),
             placed(app("notes"), Home, 0, 0, page = 2),
             placed(app("files"), Dock, 0),
-            placed(app("clock"), Dock, 3),
+            placed(StoredItem.Folder(2, "", listOf(app("clock"), app("podcasts"))), Dock, 3),
         )
         work?.let { items += placed(app("mail", device.serial(it)), Home, 2, 2, page = 1) }
         private?.let { items += placed(app("bank", device.serial(it)), Home, 3, 2, page = 1) }
@@ -260,7 +330,7 @@ class HomeSmokeTest(private val env: Env) {
             items += placed(StoredItem.Shortcut("com.example.chrome", "news", s), Dock, 2)
             items += placed(work?.let { app("chrome", device.serial(it)) } ?: app("updating"), Dock, 4)
         }
-        val unreadable = listOf(ItemPos(Home, 2, 3, 0) to "folder")
+        val unreadable = listOf(ItemPos(Home, 1, 0, 2) to "stack")
         device.storeLayout(items, unreadable)
         return Layout(home = items.count { it.pos.container == Home } + unreadable.size)
     }
@@ -268,11 +338,16 @@ class HomeSmokeTest(private val env: Env) {
 
 private const val LOAD_TIMEOUT_MS = 5_000L
 private const val IDLE_TIMEOUT_S = 10L
-private const val DEFAULT_IDLE_TIMEOUT_S = 60L
 
-/** Espresso's idling timeout, which Compose's waitForIdle uses (Espresso is only on the runtime classpath). */
-private fun setIdleTimeout(seconds: Long) {
-    Class.forName("androidx.test.espresso.IdlingPolicies")
-        .getMethod("setMasterPolicyTimeout", Long::class.javaPrimitiveType, TimeUnit::class.java)
-        .invoke(null, seconds, TimeUnit.SECONDS)
+// Espresso's idling timeout, which Compose's waitForIdle uses (Espresso is only on the runtime classpath).
+private val idlingPolicies get() = Class.forName("androidx.test.espresso.IdlingPolicies")
+
+private fun idleTimeout(): Pair<Long, TimeUnit> {
+    val policy = idlingPolicies.getMethod("getMasterIdlingPolicy").invoke(null)
+    return policy.javaClass.getMethod("getIdleTimeout").invoke(policy) as Long to
+        policy.javaClass.getMethod("getIdleTimeoutUnit").invoke(policy) as TimeUnit
+}
+
+private fun setIdleTimeout(time: Long, unit: TimeUnit) {
+    idlingPolicies.getMethod("setMasterPolicyTimeout", Long::class.javaPrimitiveType, TimeUnit::class.java).invoke(null, time, unit)
 }
