@@ -38,6 +38,8 @@ import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import android.provider.CalendarContract
+import android.service.notification.StatusBarNotification
+import android.text.SpannableString
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.LauncherPrefs
@@ -213,16 +215,25 @@ class FakeDevice(private val app: Application) {
 
     /**
      * Notification access: the system binds [NotificationDotsService], which reads the
-     * notifications posted by [posters]. Disconnect it when done: its dots are static.
+     * notifications posted by [posters] (one each: a package listed twice posts two), titled
+     * "Message <index>" and posted in that order (the last is the newest). Disconnect it when
+     * done: its dots are static.
      */
     fun grantNotificationAccess(posters: List<String>, timerEndsAt: Long? = null): ServiceController<NotificationDotsService> {
         shadowOf(app.getSystemService(NotificationManager::class.java))
             .setNotificationListenerAccessGranted(NotificationDotsService.component(app), true)
         val controller = Robolectric.buildService(NotificationDotsService::class.java).create()
         val service = controller.get()
+        val start = System.currentTimeMillis() - 60_000L
         posters.forEachIndexed { i, pkg ->
-            val n = Notification.Builder(app, "default").setContentTitle("Message $i").setContentText("Hello").build()
-            shadowOf(service).addActiveNotification(pkg, i, n)
+            // Styled text, as most apps post it; every third with a mistyped text extra.
+            val n = Notification.Builder(app, "default").setContentTitle(SpannableString("Message $i")).setContentText("Hello").build()
+            if (i % 3 == 2) n.extras.putInt(Notification.EXTRA_TEXT, i)
+            // Built here rather than by the shadow's addActiveNotification(pkg, id, n), which
+            // posts as UserHandle.CURRENT (-2), matching no app.
+            @Suppress("DEPRECATION")
+            val sbn = StatusBarNotification(pkg, pkg, i, null, 0, 0, 0, n, me, start + i * 1000L)
+            shadowOf(service).addActiveNotification(sbn)
         }
         // A running countdown in the clock app, as Google Clock posts it.
         timerEndsAt?.let {

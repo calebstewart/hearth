@@ -116,9 +116,15 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   unlocked, are never suggested or logged for suggestions, and can't be placed on home or
   the dock (as on Pixel).
 - **Notification dots** on home, dock and drawer icons, tinted from each icon's main colour
-  as on Pixel. The long-press menu shows the app's latest notification; tap it to open it.
+  as on Pixel. The long-press menu lists the app's five newest notifications (icon, title,
+  text), with "+N more notifications" below when there are others (tap it for the shade). It
+  updates live while open. Tap a notification to open it; swipe it left or right to dismiss
+  it, as in the shade (only ones the shade could clear too). Content shows as in the unlocked
+  shade, whatever the notification's lock-screen visibility: home is only shown unlocked,
+  and Android 15+ already withholds sensitive content (e.g. one-time codes) from listeners.
   Needs notification access: Home settings → *Notification dots*. Apps or channels with
-  dots turned off, ongoing notifications (music, navigation) and group summaries don't count.
+  dots turned off, ongoing notifications (music, navigation) and group summaries don't count
+  (a summary's children are listed instead).
   If Android says the setting is restricted (common for sideloaded apps), open Hearth's App
   info, then ⋮ → *Allow restricted settings*, and try again.
 

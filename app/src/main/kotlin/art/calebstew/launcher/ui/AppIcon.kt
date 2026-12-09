@@ -57,7 +57,7 @@ import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.ShortcutKey
 import art.calebstew.launcher.data.WorkspaceItem
-import art.calebstew.launcher.notifications.NotificationPreview
+import art.calebstew.launcher.notifications.NotificationDot
 import art.calebstew.launcher.notifications.PackageUser
 
 val IconSize = 56.dp
@@ -171,7 +171,7 @@ fun AppIcon(
                     },
                 )
                 AppMenu(
-                    app, vm, bounds, dot?.latest, menuActions,
+                    app, vm, bounds, dot, menuActions,
                     hidden = menuHidden,
                     shortcutDrag = shortcutDrag,
                     onDismiss = {
@@ -393,7 +393,7 @@ private fun AppMenu(
     app: AppEntry,
     vm: LauncherViewModel,
     bounds: Rect?,
-    notification: NotificationPreview?,
+    notifications: NotificationDot?,
     extra: List<IconMenuAction>,
     hidden: Boolean,
     shortcutDrag: MenuShortcutDrag?,
@@ -413,15 +413,7 @@ private fun AppMenu(
         tonalElevation = if (hidden) 0.dp else MenuDefaults.TonalElevation,
         shadowElevation = if (hidden) 0.dp else MenuDefaults.ShadowElevation,
     ) {
-        notification?.let { n ->
-            NotificationItem(n, fallbackTitle = app.label) {
-                onDismiss()
-                // Some notifications have no content intent; open the app instead.
-                if (n.contentIntent != null) vm.actions.openNotification(n, view, bounds) else vm.launch(app, view, bounds)
-                onLaunched()
-            }
-            HorizontalDivider()
-        }
+        MenuNotifications(notifications, app, vm, bounds, onDismissMenu = onDismiss, onLaunched = onLaunched)
         shortcuts.forEach { s ->
             // Loaded ahead, so a drag can start with it straight away.
             val dragIcon by produceState<ImageBitmap?>(null, s, dragIconPx, style) {
@@ -457,33 +449,6 @@ private fun AppMenu(
         DropdownMenuItem(text = { Text(stringResource(R.string.app_info)) }, onClick = { onDismiss(); vm.actions.appInfo(app, bounds) })
         DropdownMenuItem(text = { Text(stringResource(R.string.uninstall)) }, onClick = { onDismiss(); vm.actions.uninstall(app) })
     }
-}
-
-/** The app's latest notification, at the top of its long-press menu. */
-@Composable
-private fun NotificationItem(n: NotificationPreview, fallbackTitle: String, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = {
-            Column(Modifier.padding(vertical = 4.dp)) {
-                Text(
-                    n.title.ifBlank { fallbackTitle },
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (n.text.isNotBlank()) {
-                    Text(
-                        n.text,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        },
-        onClick = onClick,
-    )
 }
 
 @Composable

@@ -20,12 +20,24 @@ data class PostedNotification<K, P>(
     /** `Notification.number`; 0 when the app doesn't set it. */
     val number: Int,
     val postTime: Long,
-    /** Shown in the long-press menu when this is the owner's latest notification. */
+    /** Listed in the owner's long-press menu (see [Dot.recent]). */
     val preview: P,
 )
 
-/** One app's dot: how many notifications, and the most recent one. */
-data class Dot<P>(val count: Int, val latest: P)
+/** One app's dot: how many notifications, and the most recent ones for its long-press menu. */
+data class Dot<P>(
+    /** The dot's count: notifications, weighted by their `number`. */
+    val count: Int,
+    /** Up to [MAX_SHOWN] notifications, newest first. Never empty. */
+    val recent: List<P>,
+    /** Qualifying notifications left out of [recent]: the menu's "+N more". */
+    val more: Int,
+) {
+    val latest: P get() = recent.first()
+}
+
+/** How many notifications an app's long-press menu lists. */
+const val MAX_SHOWN = 5
 
 /** Same rules as Launcher3's NotificationListener. */
 fun PostedNotification<*, *>.showsDot(): Boolean = canShowBadge && !ongoing && !groupSummary && hasContent
@@ -38,9 +50,25 @@ fun <K, P> collectDots(posted: Iterable<PostedNotification<K, P>>): Map<K, Dot<P
         .mapValues { (_, list) ->
             Dot(
                 count = list.sumOf { it.number.coerceIn(1, MAX_COUNT) }.coerceAtMost(MAX_COUNT),
-                latest = list.maxBy { it.postTime }.preview,
+                // Stable: notifications posted at the same time keep their order.
+                recent = list.sortedByDescending { it.postTime }.take(MAX_SHOWN).map { it.preview },
+                more = (list.size - MAX_SHOWN).coerceAtLeast(0),
             )
         }
+
+/**
+ * The first of [candidates] with visible text, trimmed; "" if none. Notification extras hold
+ * whatever the app put there: a String, a SpannableString, or another type entirely, so
+ * callers pass `Bundle.getCharSequence` results (null for a missing or mistyped extra) rather
+ * than casting.
+ */
+fun firstText(vararg candidates: CharSequence?): String {
+    for (c in candidates) {
+        val text = c?.toString()?.trim().orEmpty()
+        if (text.isNotEmpty()) return text
+    }
+    return ""
+}
 
 /**
  * The notification count on a folder holding the apps of [owners]: their dots summed, each
