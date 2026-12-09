@@ -33,33 +33,42 @@
       # Keep in sync with compileSdk / buildToolsVersion in app/build.gradle.kts.
       buildToolsVersion = "37.0.0";
       sdkFor =
-        pkgs:
+        pkgs: extra:
         (import "${android-nixpkgs}/default.nix" {
           inherit pkgs;
           channel = "stable";
         }).sdk
           (
-            sdkPkgs: with sdkPkgs; [
+            sdkPkgs:
+            with sdkPkgs;
+            [
               cmdline-tools-latest
               platform-tools
               build-tools-37-0-0
               platforms-android-37-2
             ]
+            ++ extra sdkPkgs
           );
-    in
-    {
-      packages = forAllSystems (_: pkgs: { android-sdk = sdkFor pkgs; });
 
-      devShells = forAllSystems (
-        _: pkgs:
+      # The emulator and a system image (~2.5 GB unpacked), only in the `emulator` shell: the
+      # release smoke test and baseline profile generation (scripts/emulator.sh). x86_64 only,
+      # since the emulator needs KVM. A google_apis image so that `adb root` works.
+      # Keep EMULATOR_IMAGE in sync with the package.
+      emulatorPackages = sdkPkgs: [
+        sdkPkgs.emulator
+        sdkPkgs.system-images-android-37-0-google-atd-x86-64
+      ];
+      emulatorImage = "system-images;android-37.0;google_atd;x86_64";
+
+      shellFor =
+        pkgs: androidSdk: extraEnv:
         let
-          androidSdk = sdkFor pkgs;
           sdkRoot = "${androidSdk}/share/android-sdk";
           jdk = pkgs.jdk21_headless;
         in
-        {
-          # No C compiler needed: Gradle, the SDK and gh are all prebuilt.
-          default = pkgs.mkShellNoCC {
+        # No C compiler needed: Gradle, the SDK and gh are all prebuilt.
+        pkgs.mkShellNoCC (
+          {
             packages = [
               androidSdk
               jdk
@@ -73,7 +82,21 @@
             # Gradle downloads a dynamically-linked aapt2 from Maven that cannot run on
             # NixOS; point AGP at the patched one shipped in the Nix-provided SDK.
             GRADLE_OPTS = "-Dorg.gradle.project.android.aapt2FromMavenOverride=${sdkRoot}/build-tools/${buildToolsVersion}/aapt2";
-          };
+          }
+          // extraEnv
+        );
+    in
+    {
+      packages = forAllSystems (_: pkgs: { android-sdk = sdkFor pkgs (_: [ ]); });
+
+      devShells = forAllSystems (
+        system: pkgs:
+        {
+          default = shellFor pkgs (sdkFor pkgs (_: [ ])) { };
+        }
+        // nixpkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          # `nix develop .#emulator`: the default shell plus the emulator and a system image.
+          emulator = shellFor pkgs (sdkFor pkgs emulatorPackages) { EMULATOR_IMAGE = emulatorImage; };
         }
       );
     };
