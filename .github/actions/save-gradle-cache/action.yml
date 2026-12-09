@@ -1,0 +1,26 @@
+name: Save Gradle cache
+description: Stop Gradle and save the caches restored by ./.github/actions/setup. Only main saves.
+
+inputs:
+  key:
+    description: The setup action's gradle-cache-key output.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # The daemon holds cache files open and only writes some of them on exit.
+    - name: Stop Gradle
+      if: github.ref == 'refs/heads/main'
+      shell: bash
+      run: nix develop --command ./gradlew --stop
+
+    - if: github.ref == 'refs/heads/main'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.gradle/caches
+          ~/.gradle/wrapper/dists
+          ~/.m2/repository/org/robolectric
+          .gradle/configuration-cache
+        key: ${{ inputs.key }}

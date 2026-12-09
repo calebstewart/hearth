@@ -16,6 +16,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -31,6 +32,7 @@ import androidx.annotation.StringRes
 import androidx.compose.ui.res.stringResource
 import art.calebstew.launcher.R
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -40,6 +42,7 @@ import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -52,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.data.AppEntry
+import art.calebstew.launcher.data.ShortcutKey
 import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.notifications.NotificationPreview
 import art.calebstew.launcher.notifications.PackageUser
@@ -92,6 +96,9 @@ fun AppIcon(
     val iconPx = with(LocalDensity.current) { iconSize.roundToPx() }
     var bounds by remember { mutableStateOf<Rect?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
+    // While a shortcut is dragged out of the menu: the menu stays (the drag's gesture lives
+    // in it) but is invisible, and closes when the finger lifts.
+    var menuHidden by remember { mutableStateOf(false) }
     val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val currentApp by rememberUpdatedState(app)
     val currentSource by rememberUpdatedState(dragSource)
@@ -145,7 +152,34 @@ fun AppIcon(
                 },
             )
             if (menuOpen) {
-                AppMenu(app, vm, bounds, dot?.latest, menuActions, onDismiss = { menuOpen = false }, onLaunched = onLaunched)
+                // Positions from the menu (its own window) are on screen; drags are tracked
+                // in this window's root coordinates.
+                fun toRoot(screen: Offset): Offset? =
+                    coords[0]?.takeIf { it.isAttached }?.findRootCoordinates()?.let { root -> runCatching { root.screenToLocal(screen) }.getOrNull() }
+                val shortcutDrag = if (dragSource == null) null else MenuShortcutDrag(
+                    onStart = { shortcut, icon, screen ->
+                        val root = toRoot(screen) ?: return@MenuShortcutDrag
+                        menuHidden = true
+                        drag.start(WorkspaceItem.Shortcut(ShortcutKey(shortcut.`package`, shortcut.id, shortcut.userHandle)), DragSource.New, icon, root)
+                    },
+                    onMove = { screen -> toRoot(screen)?.let(drag::move) },
+                    onEnd = { drag.end() },
+                    onFinish = { cancelled ->
+                        if (cancelled) drag.cancel()
+                        menuOpen = false
+                        menuHidden = false
+                    },
+                )
+                AppMenu(
+                    app, vm, bounds, dot?.latest, menuActions,
+                    hidden = menuHidden,
+                    shortcutDrag = shortcutDrag,
+                    onDismiss = {
+                        menuOpen = false
+                        menuHidden = false
+                    },
+                    onLaunched = onLaunched,
+                )
             }
         }
         if (showLabel) IconLabel(app.label, onWallpaper)
@@ -253,6 +287,73 @@ internal suspend fun AwaitPointerEventScope.trackAfterLongPress(
     }
 }
 
+/**
+ * Dragging an item out of a menu: moving past touch slop starts a drag, whether or not the
+ * item was held first; holding it ([onArmed], also called as a drag starts without one)
+ * means letting go doesn't click it. A tap is left to the item's own click.
+ *
+ * Events are read in the Initial pass, before the item's click and the menu's scrolling,
+ * and consumed once the drag starts (or the item is held), so neither acts on them.
+ * Positions are local to this node. [onGestureEnd] only follows a drag.
+ */
+private fun Modifier.dragOutOfMenu(
+    key: Any,
+    onArmed: () -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onGestureEnd: (cancelled: Boolean) -> Unit,
+): Modifier = pointerInput(key) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val slop = viewConfiguration.touchSlop
+        var start: Offset? = null
+        // True: moved past slop. False: lifted (a tap) or lost. Null: held (long-press).
+        val moved = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            var result: Boolean? = null
+            while (result == null) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
+                result = when {
+                    change == null || !change.pressed -> false
+                    (change.position - down.position).getDistance() > slop -> {
+                        change.consume()
+                        start = change.position
+                        true
+                    }
+                    else -> null
+                }
+            }
+            result
+        }
+        if (moved == false) return@awaitEachGesture
+        onArmed()
+        var dragging = false
+        var finished = false
+        try {
+            start?.let {
+                dragging = true
+                onDragStart(it)
+            }
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                change.consume()
+                if (!change.pressed) {
+                    if (dragging) onDragEnd()
+                    finished = true
+                    break
+                }
+                if (!dragging && (change.position - down.position).getDistance() > slop) {
+                    dragging = true
+                    onDragStart(change.position)
+                }
+                if (dragging) onDrag(change.position)
+            }
+        } finally {
+            if (dragging) onGestureEnd(!finished)
+        }
+    }
+}
+
 @Composable
 private fun IconImage(app: AppEntry, vm: LauncherViewModel, size: Dp, showDot: Boolean, modifier: Modifier = Modifier) {
     val px = with(LocalDensity.current) { size.roundToPx() }
@@ -268,6 +369,25 @@ private fun IconImage(app: AppEntry, vm: LauncherViewModel, size: Dp, showDot: B
     }
 }
 
+/**
+ * Dragging a shortcut out of an app's menu onto home, the dock or a folder, as on Pixel.
+ * Positions are on screen: the menu is a window of its own.
+ */
+private class MenuShortcutDrag(
+    /** The drag started, with the shortcut's home icon (if loaded) under the finger at the given position. */
+    val onStart: (ShortcutInfo, ImageBitmap?, Offset) -> Unit,
+    val onMove: (Offset) -> Unit,
+    /** Let go: drop it. */
+    val onEnd: () -> Unit,
+    /** After the drag, however it ended (cancelled: the gesture was lost). */
+    val onFinish: (cancelled: Boolean) -> Unit,
+)
+
+/**
+ * The long-press menu. With [shortcutDrag], its shortcuts can be dragged out (press and move,
+ * or long-press and move); while one is ([hidden]), the menu is invisible but stays open,
+ * as the drag's gesture is in its window.
+ */
 @Composable
 private fun AppMenu(
     app: AppEntry,
@@ -275,12 +395,24 @@ private fun AppMenu(
     bounds: Rect?,
     notification: NotificationPreview?,
     extra: List<IconMenuAction>,
+    hidden: Boolean,
+    shortcutDrag: MenuShortcutDrag?,
     onDismiss: () -> Unit,
     onLaunched: () -> Unit,
 ) {
     val view = LocalView.current
+    val haptics = LocalHapticFeedback.current
+    val style = LocalIconStyle.current
+    val dragIconPx = with(LocalDensity.current) { IconSize.roundToPx() }
     val shortcuts by produceState(emptyList<ShortcutInfo>(), app.key) { value = vm.actions.shortcuts(app) }
-    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+    DropdownMenu(
+        expanded = true,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.graphicsLayer { alpha = if (hidden) 0f else 1f },
+        containerColor = if (hidden) Color.Transparent else MenuDefaults.containerColor,
+        tonalElevation = if (hidden) 0.dp else MenuDefaults.TonalElevation,
+        shadowElevation = if (hidden) 0.dp else MenuDefaults.ShadowElevation,
+    ) {
         notification?.let { n ->
             NotificationItem(n, fallbackTitle = app.label) {
                 onDismiss()
@@ -291,7 +423,24 @@ private fun AppMenu(
             HorizontalDivider()
         }
         shortcuts.forEach { s ->
+            // Loaded ahead, so a drag can start with it straight away.
+            val dragIcon by produceState<ImageBitmap?>(null, s, dragIconPx, style) {
+                value = runCatching { vm.icons.pinned(s, dragIconPx, style) }.getOrNull()
+            }
+            val rowCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+            fun toScreen(local: Offset): Offset? =
+                rowCoords[0]?.takeIf { it.isAttached }?.let { c -> runCatching { c.localToScreen(local) }.getOrNull() }
             DropdownMenuItem(
+                modifier = if (shortcutDrag == null) Modifier else Modifier
+                    .onGloballyPositioned { rowCoords[0] = it }
+                    .dragOutOfMenu(
+                        key = s.id,
+                        onArmed = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                        onDragStart = { local -> toScreen(local)?.let { shortcutDrag.onStart(s, dragIcon, it) } },
+                        onDrag = { local -> toScreen(local)?.let(shortcutDrag.onMove) },
+                        onDragEnd = shortcutDrag.onEnd,
+                        onGestureEnd = shortcutDrag.onFinish,
+                    ),
                 text = { Text(s.shortLabel?.toString() ?: s.id, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { ShortcutIcon(s, vm) },
                 onClick = {

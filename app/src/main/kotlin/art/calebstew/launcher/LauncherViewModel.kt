@@ -283,7 +283,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 // unpinned, so the app knows they're no longer on the home screen.
                 before?.let { old ->
                     unpinAfterChange(old, after, { PackageUser(it.packageName, it.user) }, { it.id })
-                        .forEach { (owner, remaining) -> pinned.keepPinned(owner, remaining) }
+                        .keys.forEach(pinned::keepPinned)
                 }
                 before = after
             }
@@ -327,10 +327,28 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun drop(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean = false): ItemPos? {
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
-            dropResult(ws, item, origin, to, intoFolder)?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
+            dropResult(ws, item, origin, to, intoFolder)
+                // A shortcut dragged out of an app's menu is pinned now that it has somewhere
+                // to go; if it can't be, it isn't placed (it would only be dropped again as
+                // no longer pinned).
+                ?.takeIf { item !is WorkspaceItem.Shortcut || origin !is ItemOrigin.New || pinned.pin(item.key) }
+                ?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
         }
         return if (ok) landed else null
     }
+
+    /** Open the details of the app [item] in system settings (dropped on *App info*). False if they didn't open. */
+    fun appInfo(item: WorkspaceItem.App): Boolean = actions.appInfo(item.key, null)
+
+    /**
+     * Start the system's uninstall of the app [item], in its own profile (dropped on
+     * *Uninstall*). Once it's gone, its icons go with it ([LauncherPrefs.pruneUninstalled]).
+     * Never for private space, whose apps don't go on home. False if it didn't start.
+     */
+    fun uninstall(item: WorkspaceItem.App): Boolean = mayPlace(item.user) && actions.uninstall(item.packageName, item.user)
+
+    /** Whether the app [item] may be uninstalled by the user ([SystemActions.canUninstall]). Blocking: call off the main thread. */
+    fun canUninstall(item: WorkspaceItem.App): Boolean = mayPlace(item.user) && actions.canUninstall(item.packageName, item.user)
 
     /**
      * What dropping [item] into a folder at [to] would do: add it to the folder there, make a
@@ -504,18 +522,26 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * Start adding a widget for [info]: checks it may be placed, picks its default span and
      * allocates its id. The caller then binds it and, if needed, configures it, and ends
      * with [finishAddWidget] or [cancelAddWidget]. Null if it can't be added.
+     *
+     * @param target where it was dragged to from the picker (its top-left home cell), or
+     *   null to place it in the first free area.
      */
-    fun beginAddWidget(info: AppWidgetProviderInfo): PendingWidget? {
+    fun beginAddWidget(info: AppWidgetProviderInfo, target: ItemPos? = null): PendingWidget? {
         if (!mayPlace(info.profile)) return null
         widgets.pending?.let(::cancelAddWidget)
-        val span = WidgetSizing.defaultSpan(widgetSpec(info), cellSize(), grid.value)
+        val span = widgetSpan(info)
         val id = runCatching { widgets.allocate() }.getOrNull() ?: return null
-        return PendingWidget(id, info.provider, info.profile, span).also { widgets.pending = it }
+        return PendingWidget(id, info.provider, info.profile, span, target?.takeIf { it.container == Container.Home })
+            .also { widgets.pending = it }
     }
 
+    /** The span a new widget of [info] is placed at. */
+    fun widgetSpan(info: AppWidgetProviderInfo): Span =
+        runCatching { WidgetSizing.defaultSpan(widgetSpec(info), cellSize(), grid.value) }.getOrDefault(Span.ONE)
+
     /**
-     * Place a bound (and configured) widget in the first home area it fits, on a new page
-     * if none has room.
+     * Place a bound (and configured) widget: near where it was dragged to ([Workspace.addNear]),
+     * or else in the first home area it fits, on a new page if none has room.
      *
      * @return the page it went to, or null if it couldn't be placed (its id is freed).
      */
@@ -525,8 +551,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         var page: Int? = null
         val ok = mayPlace(item.user) && prefs.updateWorkspace { ws ->
             val size = grid.value
-            ws.add(item, Container.Home, size, size.clamp(pending.span))
-                ?.also { out -> page = out.items.last().pos.page.let(out::pageAfterRemovingEmpty) }
+            val out = pending.target?.let { ws.addNear(item, it, size, pending.span) }
+                ?: ws.add(item, Container.Home, size, size.clamp(pending.span))
+            out?.also { page = it.items.last().pos.page.let(it::pageAfterRemovingEmpty) }
         }
         // Placed: the layout holds the id now. Otherwise nothing does.
         if (ok) widgets.finishedInFlight(pending.appWidgetId) else widgets.delete(pending.appWidgetId)
@@ -548,6 +575,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The drawer is starting to open: make sure its suggestion row is current. */
     fun onDrawerOpening() = refreshSuggestions(force = false)
+
+    /** The widget picker is opening: its *Suggested* section follows the same ranking. */
+    fun onWidgetPickerOpening() = refreshSuggestions(force = false)
 
     /**
      * Pause or unpause every work profile. Returns false if the system refused, which

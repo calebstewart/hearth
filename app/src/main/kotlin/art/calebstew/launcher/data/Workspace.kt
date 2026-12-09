@@ -164,6 +164,24 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
     fun add(key: K, container: Container, size: GridSize, span: Span = Span.ONE): Workspace<K>? =
         firstFree(container, size, span)?.let { Workspace(items + PlacedItem(key, it, span)) }
 
+    /**
+     * Add a new [span] item [key] to home as close as it can to [target] (its top-left), for
+     * a widget dragged out of the picker and placed once it is bound and set up. The layout
+     * may have changed meanwhile, so: at [target] if that area is free (pulled back inside
+     * the grid if the grid shrank, and onto at most the page after the last); otherwise the
+     * nearest free area on that page; otherwise the first free area from that page on (a new
+     * page if need be). [span] is clamped to the grid. Null only if it can't fit at all.
+     */
+    fun addNear(key: K, target: ItemPos, size: GridSize, span: Span): Workspace<K>? {
+        if (size.homeColumns < 1 || size.homeRows < 1) return null
+        val fit = size.clamp(span)
+        val at = ItemPos(Container.Home, target.x, target.y, target.page.coerceIn(0, pageCount)).clampedInto(size, fit)
+        val pos = at.takeIf { isFree(it, fit, size) }
+            ?: nearestEmpty(at, size, fit)
+            ?: firstFree(Container.Home, size, fit, fromPage = at.page)
+        return pos?.let { Workspace(items + PlacedItem(key, it, fit)) }
+    }
+
     /** Where [add] would put a [span] item, or null if it can't fit. */
     fun firstFree(container: Container, size: GridSize, span: Span = Span.ONE, fromPage: Int = 0): ItemPos? {
         val candidates = when (container) {

@@ -10,9 +10,15 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   the next few hours (tap to open it), the current weather, a running timer, the next alarm,
   Do Not Disturb, and what's playing.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
-  place it on the home grid or dock. Dropping on an occupied cell swaps; dragging an
-  already-placed app to the top of the screen removes it. An app dragged from the drawer
-  into the dock when it is already there is not pinned a second time.
+  place it on the home grid or dock. Dropping on an occupied cell swaps. An app dragged from
+  the drawer into the dock when it is already there is not pinned a second time.
+- Drop targets at the top while dragging, as on Pixel: *Remove* takes an already-placed
+  item off home (*Cancel* instead for something new from the drawer, a suggestion or an
+  app's menu). Apps also get *App info* and, unless they're system apps or the profile's
+  admin forbids it, *Uninstall* (in the app's own profile, work included). After *App info*
+  or *Uninstall* the icon goes back to its place, and an uninstalled app's icons disappear
+  once it's gone. Shortcuts, widgets and folders only get *Remove*. The target under the
+  finger is highlighted, with a tick.
 - **Folders** on home and in the dock (one slot there), as on Pixel. Hold an app or
   shortcut over another for a moment (the target grows a folder shape behind it), then let
   go: the two become a folder. Dropping one on a folder adds it. The folder icon shows its
@@ -40,7 +46,11 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   search) and Google Lens buttons.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
-  *Don't suggest app*, *App info* and *Uninstall*.
+  *Don't suggest app*, *App info* and *Uninstall*. Drag a shortcut out of the menu (press
+  and move, or hold and move) to pin it on home, in the dock or in a folder: the menu fades
+  as the drag starts, and the shortcut is only pinned if it's dropped somewhere it fits
+  (letting go on *Cancel* or elsewhere places nothing). It's pinned alongside the app's
+  other pinned shortcuts. Work apps' shortcuts can be dragged; private space's can't.
 - **Pinned shortcuts** from other apps, such as Chrome's *Add to home screen* or a contact's
   *Add to home*: Hearth shows a confirmation sheet, then puts the shortcut in the first free
   home cell (on a later page if the first is full). Shortcuts can be moved like apps (home
@@ -49,8 +59,15 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   uninstalled, it disappears. Shortcuts don't get notification dots. Only the default home
   app is offered these requests.
 - **Widgets**: long-press the home background → *Widgets* lists every app's widgets
-  (personal and work, never private space) with previews and sizes. Tap one to add it to
-  the first home area it fits (a new page if none has room). The first time, Android asks
+  (personal and work, never private space) with previews and sizes. A search field filters
+  them by app or widget name (ignoring case and accents), and a *Suggested* section leads
+  with widgets from the apps you use most (the same predictions as the app suggestions),
+  topped up with common ones such as clock, calendar and weather. Tap one to add it to
+  the first home area it fits (a new page if none has room), or touch & hold it and drag
+  it to a chosen spot: the picker steps aside, an outline shows the widget's footprint,
+  and holding at the edge turns the page. Only after a drop on a home cell is the widget
+  bound, set up and placed there (or in the nearest free area if that spot was taken
+  meanwhile); letting go elsewhere adds nothing. The first time, Android asks
   whether Hearth may add widgets; widgets that need setting up open their setup screen,
   and backing out adds nothing. Apps can also ask to pin a widget (e.g. from their own
   settings); Hearth confirms with the same sheet as shortcuts. Widgets respond to taps and
@@ -311,6 +328,13 @@ Lint fails on hard-coded text in XML, and `HardcodedTextTest` fails on literals 
 `Text(…)`, content descriptions, click labels, toasts, settings titles and menu actions in
 Kotlin. Log messages and other developer-only strings stay in code.
 
+`HomeSmokeTest` starts `MainActivity` under Robolectric on a fake phone (`FakeDevice`: apps in
+each profile, pinned shortcuts, widgets, a stored layout, grants) and walks through home: pages,
+dock (with folders), a selected widget, an open folder, the drawer and its shortcut search,
+stop/start and recreation. Its cases vary calendar, notification and usage access, the work
+profile, private space and At a Glance's extras. A new system service or
+permission that home uses at startup belongs in `FakeDevice`, set both ways in the cases.
+
 ### Release builds
 
 **One-time setup** (inside the dev shell, with `gh` logged in):
@@ -334,8 +358,10 @@ the same key.
 git tag v0.2.0 && git push origin v0.2.0
 ```
 
-[`release.yml`](.github/workflows/release.yml) then runs tests and lint, builds a signed
-APK, and checks the signature. It refuses the debug key or any certificate other than
+[`release.yml`](.github/workflows/release.yml) then checks that CI passed for the tagged commit
+(waiting for it if it is still running), builds a signed APK, and checks the signature. If
+CI didn't run for that commit (docs-only changes skip it) or was cancelled, the release runs
+the unit tests and lint itself. It refuses the debug key or any certificate other than
 `RELEASE_CERT_SHA256`. It then publishes `hearth-v0.2.0.apk` as a GitHub Release, together
 with `hearth-v0.2.0-mapping.txt`, R8's mapping for that build (also kept as a workflow
 artifact).
@@ -362,7 +388,13 @@ Without `keystore.properties`, local release builds are signed with the debug ke
 that copy once before installing a properly signed release.
 
 [`ci.yml`](.github/workflows/ci.yml) runs unit tests, lint and a debug build on every push
-to `main` and on pull requests.
+to `main` and on pull requests, except for docs-only changes (Markdown and `docs/`).
+
+To force the full checks for a release, or to try the release build without publishing, run
+the Release workflow by hand (Actions → Release → Run workflow, or
+`gh workflow run release.yml --ref v0.2.0 -f dry-run=false -f full-checks=true`). Its
+`dry-run` input, on by default, builds and verifies a debug-signed release APK on any branch
+or tag without touching the signing secrets or publishing anything.
 
 ## Platform limits
 
@@ -374,7 +406,7 @@ to `main` and on pull requests.
 
 ## Roadmap ideas
 
-- Widgets: drag one from the picker to a chosen spot; reflow icons out of a widget's way
+- Widgets: reflow icons out of a widget's way
   instead of looking for the nearest free area (as Pixel does); live resizing.
 - Pinned shortcuts: drag one from the confirmation sheet straight to a chosen cell, as Pixel
   does, and badge shortcut icons with their app's icon.

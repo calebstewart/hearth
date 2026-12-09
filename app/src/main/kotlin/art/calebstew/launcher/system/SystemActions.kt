@@ -6,18 +6,22 @@ import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
+import android.os.UserHandle
+import android.os.UserManager
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Log
 import android.view.View
 import art.calebstew.launcher.SettingsActivity
 import art.calebstew.launcher.data.AppEntry
+import art.calebstew.launcher.data.AppKey
 import art.calebstew.launcher.notifications.NotificationDotsService
 import art.calebstew.launcher.notifications.NotificationPreview
 import art.calebstew.launcher.search.WebSearch
@@ -73,14 +77,47 @@ class SystemActions(private val context: Context) {
     }
 
     fun appInfo(app: AppEntry, bounds: Rect?) {
-        launcherApps.startAppDetailsActivity(app.key.component, app.key.user, bounds, null)
+        appInfo(app.key, bounds)
     }
 
+    /** The app's details in system settings, in its own profile. False if they didn't open. */
+    fun appInfo(key: AppKey, bounds: Rect?): Boolean =
+        runCatching { launcherApps.startAppDetailsActivity(key.component, key.user, bounds, null) }
+            .onFailure { Log.w(TAG, "app info for $key failed", it) }
+            .isSuccess
+
     fun uninstall(app: AppEntry) {
-        val intent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", app.packageName, null))
-            .putExtra(Intent.EXTRA_USER, app.key.user)
+        uninstall(app.packageName, app.key.user)
+    }
+
+    /** The system's uninstall prompt for [packageName] in profile [user]. False if it didn't start. */
+    fun uninstall(packageName: String, user: UserHandle): Boolean {
+        val intent = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName, null))
+            .putExtra(Intent.EXTRA_USER, user)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        return runCatching { context.startActivity(intent) }
+            .onFailure { Log.w(TAG, "uninstall $packageName failed", it) }
+            .isSuccess
+    }
+
+    /**
+     * Whether the user can uninstall [packageName] from profile [user], as Pixel decides
+     * whether to offer *Uninstall*: not a system app (an updated one could only have its
+     * updates removed), and not forbidden in that profile by its admin. False if unsure.
+     * Asks the system, so call it off the main thread.
+     */
+    fun canUninstall(packageName: String, user: UserHandle): Boolean {
+        val restricted = runCatching {
+            val restrictions = context.getSystemService(UserManager::class.java).getUserRestrictions(user)
+            restrictions.getBoolean(UserManager.DISALLOW_APPS_CONTROL) || restrictions.getBoolean(UserManager.DISALLOW_UNINSTALL_APPS)
+        }.getOrDefault(false)
+        if (restricted) return false
+        return runCatching {
+            val info = launcherApps.getApplicationInfo(packageName, 0, user)
+            info != null && info.flags and ApplicationInfo.FLAG_SYSTEM == 0
+        }.onFailure {
+            Log.i(TAG, "can't tell if $packageName can be uninstalled: ${it.message}")
+        }.getOrDefault(false)
     }
 
     fun openUsageAccessSettings() {
