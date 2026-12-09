@@ -32,7 +32,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * install reason other than "user" is never added. One without any (the broadcast hasn't
  * come yet) waits for up to [SESSION_WAIT_MS] after its install; after that it is taken to
  * have been installed while Hearth wasn't the default home app, and is added, except while
- * a restored or imported layout is settling (LauncherPrefs.isSettlingAfterTakeIn).
+ * a restored or imported layout is settling (LauncherPrefs.isSettlingAfterTakeIn) or more
+ * than [MAX_FALLBACK_BATCH] of them turn up in one check (a bulk install).
  */
 data class SeenApps(
     val packages: Set<String>,
@@ -41,11 +42,23 @@ data class SeenApps(
     val pending: Set<String> = emptySet(),
 )
 
-/** The outcome of [findNewInstalls]: packages to add, oldest install first, and what to remember. */
-data class NewInstalls(val installed: List<String>, val seen: SeenApps)
+/**
+ * The outcome of [findNewInstalls]: packages to add, oldest install first, and what to
+ * remember. [skippedBatch] are apps without an install reason left out because too many
+ * turned up at once ([MAX_FALLBACK_BATCH]); they are remembered as seen like any other
+ * decided app, so they aren't looked at again.
+ */
+data class NewInstalls(val installed: List<String>, val seen: SeenApps, val skippedBatch: List<String> = emptyList())
 
 /** How long a new app without a known install reason waits for one, from its install. */
 const val SESSION_WAIT_MS = 60_000L
+
+/**
+ * The most apps without an install reason added by the fallback in one check (per profile).
+ * More at once is a bulk install, such as apps restored onto a new phone before Hearth was
+ * made the default home app, and almost never the user's: none of them is added.
+ */
+const val MAX_FALLBACK_BATCH = 5
 
 /**
  * Compare a profile's [listed] packages, listed at [listedAt] (taken before the listing),
@@ -54,7 +67,8 @@ const val SESSION_WAIT_MS = 60_000L
  * be read (it is then not added). [userInstalled] is whether the system reported the
  * package's install as one the user asked for, or null if it reported nothing. With
  * [addWithoutReason] false (a restored or imported layout is settling, and its apps are
- * still being restored) an app without a reason is never added once it has waited.
+ * still being restored) an app without a reason is never added once it has waited. Nor is
+ * any when more than [MAX_FALLBACK_BATCH] of them are decided in this check.
  */
 fun findNewInstalls(
     previous: SeenApps?,
@@ -71,17 +85,25 @@ fun findNewInstalls(
     val waiting = (previous.pending intersect listed)
         .mapNotNull { pkg -> firstInstallTime(pkg)?.let { pkg to it } }
     val pending = HashSet<String>()
-    val installed = (fresh + waiting)
-        .filter { (pkg, time) ->
-            when (userInstalled(pkg)) {
-                true -> true
-                false -> false
-                null -> (now - time >= SESSION_WAIT_MS).also { late -> if (!late) pending += pkg } && addWithoutReason
+    // Apps without a reason that have waited long enough: added as a fallback, unless there
+    // are too many of them at once.
+    val withoutReason = HashSet<String>()
+    val candidates = (fresh + waiting).filter { (pkg, time) ->
+        when (userInstalled(pkg)) {
+            true -> true
+            false -> false
+            null -> when {
+                now - time < SESSION_WAIT_MS -> false.also { pending += pkg }
+                else -> addWithoutReason.also { if (it) withoutReason += pkg }
             }
         }
+    }
+    val skipped = if (withoutReason.size > MAX_FALLBACK_BATCH) withoutReason else emptySet()
+    val installed = candidates
+        .filterNot { it.first in skipped }
         .sortedWith(compareBy({ it.second }, { it.first }))
         .map { it.first }
-    return NewInstalls(installed, SeenApps(listed, listedAt, pending))
+    return NewInstalls(installed, SeenApps(listed, listedAt, pending), skipped.sorted())
 }
 
 /**
@@ -136,6 +158,18 @@ data class InstallSession(val packageName: String, val byUser: Boolean, val at: 
 fun keepSessions(recorded: Collection<InstallSession>, session: InstallSession?, now: Long): List<InstallSession> =
     (recorded.filterNot { it.packageName == session?.packageName } + listOfNotNull(session))
         .filter { now - it.at < InstallSession.KEEP_MS }
+
+/**
+ * Which of the [stored] profile serials belong to profiles that have been removed, on
+ * positive evidence only: the serial is not among the [live] ones (the system's profile list
+ * plus the apps listing's) *and* the system has no user for it ([exists] false). [exists]
+ * null (the query failed) keeps the record, as does a null [live] (the profile list
+ * couldn't be read): nothing is forgotten because of a failure.
+ */
+fun removedProfileSerials(stored: Set<Long>, live: Set<Long>?, exists: (Long) -> Boolean?): Set<Long> {
+    if (live == null) return emptySet()
+    return stored.filterTo(HashSet()) { it !in live && exists(it) == false }
+}
 
 /** Whether a record was written by this install of Hearth ([marker] is null if that can't be told). */
 fun isOwnRecord(stored: String?, marker: String?): Boolean = marker != null && stored == marker
@@ -200,6 +234,29 @@ class NewInstallStore private constructor(context: Context) {
         _sessionsChanged.value++
     }
 
+    /**
+     * Forget everything recorded for profiles that have been removed ([removedProfileSerials]).
+     * Serials aren't reused, so this is only tidying.
+     */
+    @Synchronized
+    fun forgetRemovedProfiles(live: Set<Long>?, exists: (Long) -> Boolean?) {
+        if (!trusted()) return
+        val stored = prefs.all.keys.mapNotNullTo(HashSet()) { key ->
+            KEY_PREFIXES.firstOrNull { key.startsWith(it) }?.let { key.removePrefix(it).toLongOrNull() }
+        }
+        val removed = removedProfileSerials(stored, live, exists)
+        if (removed.isEmpty()) return
+        Log.i(TAG, "Forgetting new-app records of removed profiles $removed")
+        prefs.edit {
+            removed.forEach { serial ->
+                remove(packagesKey(serial))
+                remove(listedAtKey(serial))
+                remove(pendingKey(serial))
+                remove(sessionsKey(serial))
+            }
+        }
+    }
+
     private fun sessions(userSerial: Long): List<InstallSession> =
         prefs.getStringSet(sessionsKey(userSerial), emptySet())!!.mapNotNull(InstallSession::decode)
 
@@ -235,6 +292,9 @@ class NewInstallStore private constructor(context: Context) {
     companion object {
         private const val TAG = "NewInstallStore"
         private const val KEY_MARKER = "install_marker"
+
+        /** Prefixes of the per-profile keys, each followed by the profile's serial. */
+        private val KEY_PREFIXES = listOf("packages_", "listed_at_", "pending_", "sessions_")
 
         @Volatile private var instance: NewInstallStore? = null
 
