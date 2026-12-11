@@ -159,6 +159,12 @@ class DrawerContentState {
     val isAtTop: Boolean get() = !current.canScrollBackward
 
     /**
+     * True while a finger is down on a tab's fast scroller ([FastScrollerBox]). Its vertical
+     * drags scroll the list, so the root gesture handler mustn't take them to close the drawer.
+     */
+    var fastScrollerTouched = false
+
+    /**
      * Back to the first tab with every list at the top. requestScroll* (rather than
      * scrollTo*) applies on the next layout pass and overrides the grid's habit of keeping
      * the first visible item in view by key.
