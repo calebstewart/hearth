@@ -185,22 +185,27 @@ object NowPlayingSelection {
  * weather, alarm and Do Not Disturb chips. Priority, highest first:
  *
  * 1. an event happening now or within the hour ("Standup in 15 min"): the most time-critical;
- * 2. a running timer: short-lived and something you just started;
- * 3. a later event ("Lunch at 12:30 PM", up to 3 hours ahead);
- * 4. now playing: the least urgent, and the media notification shows it anyway.
+ * 2. a running timer: short-lived and something you just started, so what you're watching;
+ * 3. rain or snow starting or stopping within 2 hours ([RainSoonRule]): news you don't have
+ *    yet that's gone once it happens, so above anything further off (and back once a timer
+ *    ends);
+ * 4. a later event ("Lunch at 12:30 PM", up to 3 hours ahead);
+ * 5. now playing: the least urgent, and the media notification shows it anyway.
  *
  * The hidden items come back as soon as the one above them goes away.
  */
 enum class Headline {
     Event,
     Timer,
+    RainSoon,
     NowPlaying,
     ;
 
     companion object {
-        fun pick(event: EventSelection.When?, hasTimer: Boolean, hasNowPlaying: Boolean): Headline? = when {
+        fun pick(event: EventSelection.When?, hasTimer: Boolean, hasNowPlaying: Boolean, hasRainSoon: Boolean = false): Headline? = when {
             event != null && event !is EventSelection.When.At -> Event
             hasTimer -> Timer
+            hasRainSoon -> RainSoon
             event != null -> Event
             hasNowPlaying -> NowPlaying
             else -> null

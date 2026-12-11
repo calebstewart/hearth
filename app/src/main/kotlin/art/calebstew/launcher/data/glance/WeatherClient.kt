@@ -54,15 +54,46 @@ class WeatherRepository(
     private val settings: GlanceSettings,
     private val client: WeatherClient = WeatherClient(),
 ) {
-    suspend fun refreshIfStale(nowMillis: Long = System.currentTimeMillis()) {
+    /** The forecast of the reading fetched at [forecastFor], once decoded (or saved). */
+    private var forecast: WeatherForecast? = null
+    private var forecastFor: Long? = null
+
+    /**
+     * Fetch if the cache is stale. With [rainSoon] (that line is switched on), it goes stale
+     * sooner while rain or snow may start or stop soon ([WeatherCachePolicy.REFRESH_SOON_AFTER_MS]).
+     */
+    suspend fun refreshIfStale(nowMillis: Long = System.currentTimeMillis(), rainSoon: Boolean = false) {
         val location = settings.location.value ?: return
-        if (!WeatherCachePolicy.shouldFetch(settings.weather.value, settings.lastAttemptMillis, nowMillis)) return
+        if (!WeatherCachePolicy.shouldFetch(settings.weather.value, settings.lastAttemptMillis, nowMillis, refreshAfter(nowMillis, rainSoon))) return
         settings.lastAttemptMillis = nowMillis
         val reading = client.reading(location, nowMillis) ?: return
         // The location may have changed while we were waiting; that reading is for the old one.
-        if (settings.location.value == location) settings.saveWeather(reading.current, reading.forecast)
+        if (settings.location.value == location) {
+            settings.saveWeather(reading.current, reading.forecast)
+            forecast = reading.forecast
+            forecastFor = reading.current.fetchedAtMillis
+        }
     }
 
-    fun nextCheckDelay(nowMillis: Long = System.currentTimeMillis()): Long =
-        WeatherCachePolicy.nextCheckDelay(settings.weather.value, settings.lastAttemptMillis, nowMillis)
+    suspend fun nextCheckDelay(nowMillis: Long = System.currentTimeMillis(), rainSoon: Boolean = false): Long =
+        WeatherCachePolicy.nextCheckDelay(settings.weather.value, settings.lastAttemptMillis, nowMillis, refreshAfter(nowMillis, rainSoon))
+
+    /** The forecast saved with [weather] (null if none), decoded once per reading and off the main thread. */
+    suspend fun forecast(weather: CurrentWeather): WeatherForecast? {
+        if (forecastFor != weather.fetchedAtMillis) {
+            val decoded = withContext(Dispatchers.Default) { settings.forecast() }
+            // Another reading may have been saved meanwhile: only keep this for the one asked about.
+            if (settings.weather.value?.fetchedAtMillis != weather.fetchedAtMillis) return decoded
+            forecast = decoded
+            forecastFor = weather.fetchedAtMillis
+        }
+        return forecast
+    }
+
+    private suspend fun refreshAfter(nowMillis: Long, rainSoon: Boolean): Long {
+        val weather = settings.weather.value
+        if (!rainSoon || weather == null) return WeatherCachePolicy.REFRESH_AFTER_MS
+        val soon = forecast(weather)?.let { RainSoonRule.changesSoon(it, nowMillis) } == true
+        return if (soon) WeatherCachePolicy.REFRESH_SOON_AFTER_MS else WeatherCachePolicy.REFRESH_AFTER_MS
+    }
 }
