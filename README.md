@@ -52,7 +52,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   dragging). Hold a dragged icon at the left or right edge to turn the page; at the last
   page's edge that makes a new page. Empty pages disappear (except the first), and Home
   returns to the first page. The wallpaper scrolls with the pages if it's wider than the
-  screen.
+  screen. Taps on empty home space and icon drops reach a live wallpaper, as on Pixel, so
+  interactive ones can react.
 - Swipe up anywhere for the app drawer (search, suggested-apps row, A–Z grid). The search
   pill is the drawer's search box: swiping pulls it up and uncovers the drawer under it, and
   tapping it opens the drawer ready to type, as on Pixel. Swipe down on home pulls the
