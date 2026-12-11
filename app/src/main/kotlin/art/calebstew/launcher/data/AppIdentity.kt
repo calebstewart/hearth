@@ -35,7 +35,17 @@ object AppIdentity {
      * profile paused or not listed, or it can't be told), or when the activity it names is
      * still listed. [listed] is keyed by package name and profile serial.
      */
-    fun replacement(stale: StoredItem.App, listed: Map<Pair<String, Long>, List<LauncherActivity>>): StoredItem.App? {
+    fun replacement(stale: StoredItem.App, listed: Map<Pair<String, Long>, List<LauncherActivity>>): StoredItem.App? =
+        pick(stale, listed)?.key
+
+    /**
+     * As [replacement], and whether the pick is a guess ([Pick.sure] false): the package
+     * lists several launcher activities and none is an alias of the vanished one, so the
+     * first was taken. A guess may be another entry point of the app (its "Contacts" for a
+     * vanished "Phone"), so it must never cost the user an icon: [replaceStale] leaves such
+     * an entry as it is rather than remove it as a copy.
+     */
+    fun pick(stale: StoredItem.App, listed: Map<Pair<String, Long>, List<LauncherActivity>>): Pick<StoredItem.App>? {
         val flat = normalizeComponent(stale.component)
         val pkg = flat.substringBefore('/')
         val cls = flat.substringAfter('/', "")
@@ -43,21 +53,27 @@ object AppIdentity {
         val activities = listed[pkg to stale.userSerial]?.takeIf { it.isNotEmpty() } ?: return null
         if (activities.any { it.className == cls }) return null
         val pick = replacementFor(cls, activities) ?: return null
-        return StoredItem.App("$pkg/${pick.className}", stale.userSerial)
+        val sure = activities.size == 1 || pick.targetClass == cls
+        return Pick(StoredItem.App("$pkg/${pick.className}", stale.userSerial), sure)
     }
+
+    /** What a stale entry becomes ([key]), and whether that is certain rather than a guess ([sure]). */
+    data class Pick<out K>(val key: K, val sure: Boolean = true)
 }
 
 /**
  * The layout with each item for which [replacement] gives a new key (in folders too)
  * changed to it, without ever adding a copy: if the new key is already there
- * ([FolderRules.isSame]), the stale item is removed instead. "There" is the dock for an item
+ * ([FolderRules.isSame]), the stale item is removed instead, or, if the new key is only a
+ * guess ([AppIdentity.Pick.sure] false), left as it is (a placeholder the user can deal
+ * with: a guess must never cost an icon). "There" is the dock for an item
  * in the dock (in a dock folder or not: the dock holds each item once), the same folder for
  * an item in a home folder, and the home pages' own cells for an item placed on home.
  * Stale items are handled in layout order, so two that become the same item leave one.
  * Items keep their place; a folder left with one item becomes that item ([collapseFolders]).
  * Returns this layout itself if nothing changes.
  */
-fun <K> Workspace<K>.replaceStale(folders: FolderRules<K>, replacement: (K) -> K?): Workspace<K> {
+fun <K> Workspace<K>.replaceStale(folders: FolderRules<K>, replacement: (K) -> AppIdentity.Pick<K>?): Workspace<K> {
     // Where an entry looks for copies: see above.
     fun scope(entry: LayoutEntry<K>): Any = when {
         entry.container == Container.Dock -> Container.Dock
@@ -73,9 +89,13 @@ fun <K> Workspace<K>.replaceStale(folders: FolderRules<K>, replacement: (K) -> K
     // Then the stale ones, in order: each becomes its replacement, unless that is there already.
     val outcome = HashMap<Pair<ItemPos, Int?>, K?>()
     entries.forEach { entry ->
-        val next = replacements[entry] ?: return@forEach
+        val (next, sure) = replacements[entry] ?: return@forEach
         val there = held.getOrPut(scope(entry)) { ArrayList() }
-        outcome[entry.pos to entry.index] = if (there.any { folders.isSame(it, next) }) null else next.also { there += it }
+        outcome[entry.pos to entry.index] = when {
+            there.none { folders.isSame(it, next) } -> next.also { there += it }
+            sure -> null
+            else -> entry.key.also { there += it }
+        }
     }
     fun keyOf(pos: ItemPos, index: Int?, key: K): K? = if ((pos to index) in outcome) outcome[pos to index] else key
     return Workspace(

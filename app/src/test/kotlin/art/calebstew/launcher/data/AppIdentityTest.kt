@@ -36,7 +36,7 @@ class AppIdentityTest {
     )
 
     private fun Workspace<StoredItem>.remap(listed: Map<Pair<String, Long>, List<LauncherActivity>> = this@AppIdentityTest.listed) =
-        replaceStale(rules) { (it as? StoredItem.App)?.let { app -> AppIdentity.replacement(app, listed) } }
+        replaceStale(rules) { (it as? StoredItem.App)?.let { app -> AppIdentity.pick(app, listed) } }
 
     // Choosing the new activity
 
@@ -117,6 +117,26 @@ class AppIdentityTest {
         assertEquals(mapOf(home(0, 0) to main), layout.remap().layout())
         val inDock = ws(dock(0) to app("$pkg.Older"), dock(1) to old)
         assertEquals(mapOf(dock(0) to main), inDock.remap().layout())
+    }
+
+    @Test
+    fun `a guess among several entry points is never removed as a copy`() {
+        // The app lists Contacts and Phone; Phone's activity vanished and no alias stands for it.
+        val dialer = "com.example.dialer"
+        val contacts = StoredItem.App("$dialer/$dialer.Contacts", 0)
+        val phoneOld = StoredItem.App("$dialer/$dialer.Phone", 0)
+        val several = mapOf((dialer to 0L) to listOf(LauncherActivity("$dialer.Contacts"), LauncherActivity("$dialer.PhoneNew")))
+        assertEquals(AppIdentity.Pick(contacts, sure = false), AppIdentity.pick(phoneOld, several))
+        // Contacts is already in the dock: the guess would remove Phone, so it stays as it is.
+        val docked = ws(dock(0) to contacts, dock(1) to phoneOld)
+        assertEquals(mapOf(dock(0) to contacts, dock(1) to phoneOld), docked.remap(several).layout())
+        // Not there yet: the guess is taken.
+        assertEquals(mapOf(dock(1) to contacts), ws(dock(1) to phoneOld).remap(several).layout())
+        // With an alias of the vanished activity, the pick is sure, and a copy goes.
+        val aliased = mapOf((dialer to 0L) to listOf(LauncherActivity("$dialer.Contacts"), LauncherActivity("$dialer.PhoneAlias", "$dialer.Phone")))
+        val alias = StoredItem.App("$dialer/$dialer.PhoneAlias", 0)
+        assertEquals(AppIdentity.Pick(alias, sure = true), AppIdentity.pick(phoneOld, aliased))
+        assertEquals(mapOf(dock(0) to alias), ws(dock(0) to alias, dock(1) to phoneOld).remap(aliased).layout())
     }
 
     @Test
