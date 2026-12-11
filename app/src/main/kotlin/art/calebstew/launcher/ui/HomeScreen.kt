@@ -204,7 +204,9 @@ fun HomeScreen(
             if (it == HomeEvent.Returned) {
                 // Leaving home closed everything (Hidden): nothing is reset here.
                 val overlayOpen = drawer.progress > 0f || folderUi.openId != null || pickerOpen || drag.session != null
-                if (shouldRevealHome(animatorDurationScale(context), animatorsEnabled(), overlayOpen)) launch { reveal.play() }
+                // Not revealing: don't leave home part-way through an earlier reveal (one cut
+                // off by leaving again within 280 ms: the frame clock stops with home).
+                if (shouldRevealHome(animatorDurationScale(context), animatorsEnabled(), overlayOpen)) launch { reveal.play() } else reveal.finish()
                 return@collect
             }
             drag.cancel()
