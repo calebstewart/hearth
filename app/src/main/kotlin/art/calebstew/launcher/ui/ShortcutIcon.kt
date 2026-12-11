@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import art.calebstew.launcher.R
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -49,6 +50,8 @@ internal const val DISABLED_ALPHA = 0.6f
  *  - Long-press shows [menuActions] (Remove). There's no App info or Uninstall: the
  *    shortcut isn't an app.
  *  - Long-press then move drags it, like an app icon.
+ *  - A screen reader stops on it once ([iconSemantics]), with [a11yActions] and [menuActions]
+ *    as actions.
  *
  * No notification dot: dots belong to the app's own icon.
  */
@@ -63,6 +66,7 @@ fun ShortcutIcon(
     menuActions: List<IconMenuAction> = emptyList(),
     hidden: Boolean = false,
     onWallpaper: Boolean = true,
+    a11yActions: List<CustomAccessibilityAction> = emptyList(),
     onLaunched: () -> Unit = {},
 ) {
     val view = LocalView.current
@@ -80,22 +84,33 @@ fun ShortcutIcon(
         value = vm.icons.pinned(shortcut.info, iconPx, style)
     }
 
+    val launch = {
+        val failure = vm.launch(current, view, bounds)
+        if (failure == null) {
+            onLaunched()
+        } else {
+            val message = failure.appMessage ?: view.context.getString(R.string.shortcut_unavailable)
+            Toast.makeText(view.context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+    val description = if (shortcut.enabled) shortcut.label else stringResource(R.string.unavailable_description, shortcut.label)
+
     Column(
         modifier = modifier
             .graphicsLayer { alpha = if (hidden) 0f else 1f }
             .onGloballyPositioned { coords[0] = it }
+            .iconSemantics(
+                description = description,
+                clickLabel = stringResource(R.string.icon_open),
+                click = launch,
+                longClickLabel = stringResource(R.string.icon_show_options),
+                longClick = { menuOpen = true },
+                actions = a11yActions + menuAccessibilityActions(menuActions),
+            )
             .iconGestures(
                 key = shortcut.key,
                 draggable = true,
-                onTap = {
-                    val failure = vm.launch(current, view, bounds)
-                    if (failure == null) {
-                        onLaunched()
-                    } else {
-                        val message = failure.appMessage ?: view.context.getString(R.string.shortcut_unavailable)
-                        Toast.makeText(view.context, message, Toast.LENGTH_SHORT).show()
-                    }
-                },
+                onTap = launch,
                 onLongPress = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     drag.iconHeld = true
@@ -134,7 +149,7 @@ fun ShortcutIcon(
             bitmap?.let {
                 Image(
                     it,
-                    contentDescription = shortcut.label,
+                    contentDescription = null,
                     colorFilter = if (shortcut.enabled) null else Greyscale,
                     alpha = if (shortcut.enabled) 1f else DISABLED_ALPHA,
                     modifier = Modifier.size(iconSize),

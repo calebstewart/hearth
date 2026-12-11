@@ -23,7 +23,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.swipe
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -118,6 +120,11 @@ class FolderPanelUiTest {
         compose.waitForIdle()
         assertEquals("Work", folder(vm, 1)?.name)
 
+        // A screen reader's actions: the moves, then its menu's (Remove, App info, ...), each once.
+        val labels = actionLabels(pkg("docs"))
+        assertEquals(listOf(string(R.string.move_later), string(R.string.move_to_home_screen), string(R.string.remove)), labels.take(3))
+        assertEquals(labels.distinct(), labels)
+
         // Reordered with a screen reader's action.
         item(pkg("docs")).customAction(string(R.string.move_later))
         assertEquals(listOf("sheets", "docs", "notes"), names(vm, 1))
@@ -187,15 +194,20 @@ class FolderPanelUiTest {
         // Chess and the game next to it: a new folder named after their category.
         item(pkg("chess")).customAction(string(R.string.create_folder_with))
         compose.onNodeWithText(string(R.string.create_folder_with_title)).assertExists()
-        compose.onNode(hasText(pkg("puzzle")) and hasClickAction()).performClick()
+        compose.onNode(hasText(pkg("puzzle")) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         compose.waitForIdle()
         val games = vm.prefs.workspace.value.items.single { it.pos == ItemPos(Home, 2, 1, 0) }.key as WorkspaceItem.Folder
         assertEquals(listOf("puzzle", "chess"), games.children.map(::nameOf))
         assertEquals(ApplicationInfo.getCategoryTitle(app, ApplicationInfo.CATEGORY_GAME)?.toString().orEmpty(), games.name)
 
-        // Camera added to a folder of its page: Office (the dock has none).
+        // Camera added to a folder of its page: Office (the dock has none). Its actions are
+        // the folder ones, then its menu's, each once.
+        val labels = actionLabels(pkg("camera"))
+        assertEquals(string(R.string.add_to_folder), labels.first())
+        assertTrue(string(R.string.app_info) in labels)
+        assertEquals(labels.distinct(), labels)
         item(pkg("camera")).customAction(string(R.string.add_to_folder))
-        compose.onNode(hasText(OFFICE) and hasClickAction()).performClick()
+        compose.onNode(hasText(OFFICE) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
         compose.waitForIdle()
         assertEquals(listOf("docs", "sheets", "notes", "camera"), names(vm, 1))
         assertNull(posOf(vm, "camera"))
@@ -346,6 +358,9 @@ class FolderPanelUiTest {
 
     /** An icon's bounds, not clipped by the panel (as [bounds] are). */
     private fun fullBounds(label: String): Rect = item(label).fetchSemanticsNode().let { Rect(it.positionInRoot, it.size.toSize()) }
+
+    private fun actionLabels(label: String): List<String> =
+        item(label).fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
 
     private fun SemanticsNodeInteraction.customAction(label: String) {
         val action = fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == label }

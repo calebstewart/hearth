@@ -18,8 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
@@ -40,28 +38,14 @@ import art.calebstew.launcher.data.isNeighbour
 data class FolderChoiceRequest(val item: WorkspaceItem, val pos: ItemPos, val create: Boolean, val homePage: Int)
 
 /**
- * Accessibility for an icon: one node (its icon and label merged) with [menuActions] as
- * custom actions, as its long-press menu is out of a screen reader's reach.
- */
-internal fun Modifier.iconActions(menuActions: List<IconMenuAction>, labels: List<String>): Modifier =
-    semantics(mergeDescendants = true) {
-        customActions = menuActions.zip(labels) { action, label -> CustomAccessibilityAction(label) { action.onClick(); true } }
-    }
-
-/**
- * [iconActions] for an app or shortcut [item] placed at [pos] on home or in the dock, with
- * *Add to folder…* while a folder is in reach ([isFolderInReach]) and *Create folder with…*
- * while an app or shortcut is next to it ([isNeighbour]): the screen reader's way to do
- * what holding one icon over another does. Each opens a list to choose from
- * ([FolderChooser]).
+ * Accessibility actions for an app or shortcut [item] placed at [pos] on home or in the
+ * dock, for its icon's `a11yActions` (which adds its menu's): *Add to folder…* while a
+ * folder is in reach ([isFolderInReach]) and *Create folder with…* while an app or shortcut
+ * is next to it ([isNeighbour]), the screen reader's way to do what holding one icon over
+ * another does. Each opens a list to choose from ([FolderChooser]).
  */
 @Composable
-internal fun Modifier.placedItemActions(
-    vm: LauncherViewModel,
-    item: WorkspaceItem,
-    pos: ItemPos,
-    menuActions: List<IconMenuAction>,
-): Modifier {
+internal fun placedItemActions(vm: LauncherViewModel, item: WorkspaceItem, pos: ItemPos): List<CustomAccessibilityAction> {
     val ui = LocalFolderUi.current
     val drag = LocalDragController.current
     val folders = vm.folders.collectAsStateWithLifecycle()
@@ -83,13 +67,9 @@ internal fun Modifier.placedItemActions(
     }
     val addLabel = stringResource(R.string.add_to_folder)
     val createLabel = stringResource(R.string.create_folder_with)
-    val labels = menuActions.map { stringResource(it.label) }
-    return semantics(mergeDescendants = true) {
-        customActions = buildList {
-            if (canAdd) add(CustomAccessibilityAction(addLabel) { ui.choose(FolderChoiceRequest(item, pos, create = false, homePage())); true })
-            if (canCreate) add(CustomAccessibilityAction(createLabel) { ui.choose(FolderChoiceRequest(item, pos, create = true, homePage())); true })
-            addAll(menuActions.zip(labels) { action, label -> CustomAccessibilityAction(label) { action.onClick(); true } })
-        }
+    return buildList {
+        if (canAdd) add(CustomAccessibilityAction(addLabel) { ui.choose(FolderChoiceRequest(item, pos, create = false, homePage())); true })
+        if (canCreate) add(CustomAccessibilityAction(createLabel) { ui.choose(FolderChoiceRequest(item, pos, create = true, homePage())); true })
     }
 }
 

@@ -264,6 +264,7 @@ fun HomeScreen(
         LocalWidgetUi provides widgetUi,
         LocalFolderUi provides folderUi,
         LocalReAddWidget provides onReAddWidget,
+        LocalAccessibilityOn provides rememberAccessibilityOn(),
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val heightPx = constraints.maxHeight.toFloat()
@@ -624,7 +625,7 @@ private fun HomeGrid(
                         is Tile.App -> AppIcon(
                             app = tile.app,
                             vm = vm,
-                            modifier = Modifier.placedItemActions(vm, WorkspaceItem.App(tile.app.key), pos, remove),
+                            a11yActions = placedItemActions(vm, WorkspaceItem.App(tile.app.key), pos),
                             onWallpaper = true,
                             showLabel = icon.showLabel,
                             iconSize = icon.size,
@@ -636,7 +637,7 @@ private fun HomeGrid(
                             shortcut = tile.shortcut,
                             dragSource = DragSource.Placed(pos),
                             vm = vm,
-                            modifier = Modifier.placedItemActions(vm, WorkspaceItem.Shortcut(tile.shortcut.key), pos, remove),
+                            a11yActions = placedItemActions(vm, WorkspaceItem.Shortcut(tile.shortcut.key), pos),
                             showLabel = icon.showLabel,
                             iconSize = icon.size,
                             hidden = drag.isDragSource(pos),
@@ -724,7 +725,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
                 shortcut = tile.shortcut,
                 dragSource = DragSource.Placed(slot.pos),
                 vm = vm,
-                modifier = Modifier.placedItemActions(vm, WorkspaceItem.Shortcut(tile.shortcut.key), slot.pos, actions),
+                a11yActions = placedItemActions(vm, WorkspaceItem.Shortcut(tile.shortcut.key), slot.pos),
                 showLabel = false,
                 iconSize = iconSize,
                 hidden = hidden,
@@ -770,11 +771,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
     AppIcon(
         app = app,
         vm = vm,
-        modifier = if (slot.pinned) {
-            Modifier.placedItemActions(vm, WorkspaceItem.App(app.key), slot.pos, menuActions)
-        } else {
-            Modifier.iconActions(menuActions, menuActions.map { stringResource(it.label) })
-        },
+        a11yActions = if (slot.pinned) placedItemActions(vm, WorkspaceItem.App(app.key), slot.pos) else emptyList(),
         onWallpaper = true,
         showLabel = false,
         iconSize = iconSize,

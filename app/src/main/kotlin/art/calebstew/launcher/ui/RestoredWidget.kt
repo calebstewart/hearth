@@ -29,7 +29,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -49,7 +48,8 @@ private val Corner = RoundedCornerShape(16.dp)
  * in the widget's own area: its name and *Re-add widget*. A tap adds it again in this place
  * (asking to bind and opening its setup screen as for a new widget). If its app isn't
  * installed (yet: apps are still being restored on a new phone), a tap says so.
- * Long-press shows [menuActions] (Remove).
+ * Long-press shows [menuActions] (Remove). A screen reader gets the same as one button
+ * ([iconSemantics]), with [menuActions] as actions.
  */
 @Composable
 fun RestoredWidget(tile: Tile.Unavailable, pos: ItemPos, menuActions: List<IconMenuAction>, modifier: Modifier = Modifier) {
@@ -64,6 +64,10 @@ fun RestoredWidget(tile: Tile.Unavailable, pos: ItemPos, menuActions: List<IconM
     val action = stringResource(if (info != null) R.string.re_add_widget else R.string.restored_widget_missing)
     val colors = MaterialTheme.colorScheme
 
+    val tap = {
+        if (info != null) reAdd(pos) else Toast.makeText(context, R.string.restored_widget_unavailable, Toast.LENGTH_LONG).show()
+    }
+
     Box(
         modifier
             .fillMaxSize()
@@ -72,9 +76,7 @@ fun RestoredWidget(tile: Tile.Unavailable, pos: ItemPos, menuActions: List<IconM
             .iconGestures(
                 key = tile.item,
                 draggable = false,
-                onTap = {
-                    if (info != null) reAdd(pos) else Toast.makeText(context, R.string.restored_widget_unavailable, Toast.LENGTH_LONG).show()
-                },
+                onTap = tap,
                 onLongPress = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     drag.iconHeld = true
@@ -85,10 +87,15 @@ fun RestoredWidget(tile: Tile.Unavailable, pos: ItemPos, menuActions: List<IconM
                 onDragEnd = {},
                 onGestureEnd = { drag.iconHeld = false },
             )
-            .semantics(mergeDescendants = true) {
-                role = Role.Button
-                contentDescription = "$name, $action"
-            }
+            .iconSemantics(
+                description = "$name, $action",
+                clickLabel = null,
+                click = tap,
+                longClickLabel = stringResource(R.string.icon_show_options),
+                longClick = { menuOpen = true },
+                actions = menuAccessibilityActions(menuActions),
+            )
+            .semantics { role = Role.Button }
             .padding(8.dp),
         contentAlignment = Alignment.Center,
     ) {
