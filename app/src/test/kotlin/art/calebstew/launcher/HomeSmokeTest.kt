@@ -1,8 +1,10 @@
 package art.calebstew.launcher
 
+import android.content.Intent
 import android.os.UserHandle
 import android.os.UserManager
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.AccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsPropertyKey
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -27,6 +30,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
 import art.calebstew.launcher.FakeDevice.Companion.placed
 import art.calebstew.launcher.data.Container.Dock
 import art.calebstew.launcher.data.Container.Home
@@ -230,6 +234,7 @@ class HomeSmokeTest(private val env: Env) {
         back(scenario)
         compose.waitForIdle()
         assertGone("Drawer tabs", compose.onAllNodesWithText(string(R.string.tab_personal)))
+        checkHomeClosesMenus(scenario)
 
         // Home stopped (another app opened) and started again, then recreated.
         scenario.moveToState(Lifecycle.State.CREATED)
@@ -370,6 +375,37 @@ class HomeSmokeTest(private val env: Env) {
         assertShown("App menu", compose.onAllNodesWithText(string(R.string.uninstall)))
         backToPopup()
         assertGone("App menu", compose.onAllNodesWithText(string(R.string.uninstall)))
+    }
+
+    /**
+     * Home pressed while a long-press menu is open closes it (#110): a drawer app's menu,
+     * along with the drawer, and home's own menu.
+     */
+    private fun checkHomeClosesMenus(scenario: ActivityScenario<MainActivity>) {
+        compose.onNodeWithContentDescription(string(R.string.search_hint)).performClick()
+        compose.waitForIdle()
+        val name = "com.example.sheets"
+        val drawerIcons = { compose.onAllNodes(hasText(name) and hasContentDescription(name)) }
+        drawerIcons()[0].performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.waitForIdle()
+        assertShown("App menu", compose.onAllNodesWithText(string(R.string.uninstall)))
+        homePressed(scenario)
+        assertGone("App menu after Home", compose.onAllNodesWithText(string(R.string.uninstall)))
+        assertGone("Drawer after Home", drawerIcons())
+
+        // Home's menu: a long-press on the background (the corner, clear of everything else).
+        compose.onAllNodes(isRoot())[0].performTouchInput { longClick(Offset(4f, 4f)) }
+        compose.waitForIdle()
+        assertShown("Home menu", compose.onAllNodesWithText(string(R.string.wallpaper_and_style)))
+        homePressed(scenario)
+        assertGone("Home menu after Home", compose.onAllNodesWithText(string(R.string.wallpaper_and_style)))
+    }
+
+    /** The Home button pressed while home is showing: the activity gets a new home intent. */
+    private fun homePressed(scenario: ActivityScenario<MainActivity>) {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, home) }
+        compose.waitForIdle()
     }
 
     private fun hasCustomAction(label: String) = SemanticsMatcher("has the action \"$label\"") { node ->

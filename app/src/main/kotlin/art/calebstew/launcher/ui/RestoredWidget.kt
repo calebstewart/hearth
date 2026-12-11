@@ -110,6 +110,7 @@ fun RestoredWidget(tile: Tile.Unavailable, pos: ItemPos, menuActions: List<IconM
             Text(action, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         }
         if (menuOpen) {
+            DismissOnHome { menuOpen = false }
             DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
                 menuActions.forEach { item ->
                     DropdownMenuItem(text = { Text(stringResource(item.label)) }, onClick = { menuOpen = false; item.onClick() })
