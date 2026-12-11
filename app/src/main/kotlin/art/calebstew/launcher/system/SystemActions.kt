@@ -22,6 +22,7 @@ import android.view.View
 import android.widget.Toast
 import androidx.annotation.StringRes
 import art.calebstew.launcher.R
+import art.calebstew.launcher.GlanceSettingsActivity
 import art.calebstew.launcher.SettingsActivity
 import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.AppKey
@@ -263,6 +264,13 @@ class SystemActions(private val context: Context) {
     fun openLauncherSettings() {
         context.startActivity(
             Intent(context, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    /** At a Glance's own settings page (*Customise At a Glance* in the home menu). */
+    fun openGlanceSettings() {
+        context.startActivity(
+            Intent(context, GlanceSettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
 

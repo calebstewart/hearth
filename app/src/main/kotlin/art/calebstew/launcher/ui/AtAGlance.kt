@@ -65,6 +65,7 @@ import art.calebstew.launcher.data.glance.CurrentWeather
 import art.calebstew.launcher.data.glance.EventInstance
 import art.calebstew.launcher.data.glance.EventLineText
 import art.calebstew.launcher.data.glance.EventSelection
+import art.calebstew.launcher.data.glance.GlanceItem
 import art.calebstew.launcher.data.glance.GlanceSettings
 import art.calebstew.launcher.data.glance.WeatherCachePolicy
 import art.calebstew.launcher.data.glance.WeatherRepository
@@ -102,6 +103,10 @@ import java.util.Date
  * tick (date, event countdown, alarm window), calendar changes, alarm and Do Not Disturb
  * broadcasts, media session changes, a per-second tick while a timer runs, and the weather
  * whenever its cache goes stale.
+ *
+ * Each item can be switched off in settings ([GlanceItem]): it's hidden, and none of the
+ * above runs for it. The date always shows; switching At a Glance off altogether is home's
+ * business (it doesn't compose this then).
  */
 @Composable
 fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
@@ -116,48 +121,72 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     val location by glance.location.collectAsStateWithLifecycle()
     val weather by glance.weather.collectAsStateWithLifecycle()
     val unit by glance.unit.collectAsStateWithLifecycle()
+    // The items switched on. Home doesn't show At a Glance at all while it's off.
+    val items by glance.items.collectAsStateWithLifecycle()
     // Empty unless notification access is granted (the listener isn't bound otherwise).
-    val timers by NotificationDotsService.timers.collectAsStateWithLifecycle()
+    val allTimers by NotificationDotsService.timers.collectAsStateWithLifecycle()
     var nowPlaying by remember { mutableStateOf<NowPlaying?>(null) }
     var alarm by remember { mutableStateOf<NextAlarm?>(null) }
     var doNotDisturb by remember { mutableStateOf(false) }
     var forecastOpen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(lifecycleOwner, calendar, weatherRepo) {
+    // Restarted whenever an item is switched on or off: only the items that are on have
+    // listeners, queries or fetches; the others' last values are dropped.
+    LaunchedEffect(lifecycleOwner, calendar, weatherRepo, items) {
+        val showEvent = GlanceItem.Calendar in items
+        val showPlaying = GlanceItem.NowPlaying in items
+        val showDnd = GlanceItem.DoNotDisturb in items
+        // The timer needs the next alarm too, to tell a ringing alarm's notification from a timer.
+        val readAlarm = GlanceItem.Alarm in items || GlanceItem.Timer in items
+        if (!showEvent) event = null
+        if (!showPlaying) nowPlaying = null
+        if (!showDnd) doNotDisturb = false
+        if (!readAlarm) alarm = null
         // STARTED rather than RESUMED so it stays current in multi-window. Coming back to
         // home re-runs this, which also picks up a calendar permission or notification
         // access granted meanwhile.
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            launch { GlanceSystem.nowPlaying(context).collect { nowPlaying = it } }
-            launch {
-                merge(GlanceSystem.alarmChanges(context), GlanceSystem.doNotDisturbChanges(context))
-                    .onStart { emit(Unit) }
-                    .conflate()
-                    .collect {
-                        alarm = GlanceSystem.nextAlarm(context)
-                        doNotDisturb = GlanceSystem.doNotDisturbOn(context)
-                    }
+            if (showPlaying) launch { GlanceSystem.nowPlaying(context).collect { nowPlaying = it } }
+            if (readAlarm || showDnd) {
+                launch {
+                    listOfNotNull(
+                        GlanceSystem.alarmChanges(context).takeIf { readAlarm },
+                        GlanceSystem.doNotDisturbChanges(context).takeIf { showDnd },
+                    ).merge()
+                        .onStart { emit(Unit) }
+                        .conflate()
+                        .collect {
+                            if (readAlarm) alarm = GlanceSystem.nextAlarm(context)
+                            if (showDnd) doNotDisturb = GlanceSystem.doNotDisturbOn(context)
+                        }
+                }
             }
-            launch {
-                glance.location.collectLatest { loc ->
-                    if (loc == null) return@collectLatest
-                    while (true) {
-                        weatherRepo.refreshIfStale()
-                        delay(weatherRepo.nextCheckDelay())
+            if (GlanceItem.Weather in items) {
+                launch {
+                    glance.location.collectLatest { loc ->
+                        if (loc == null) return@collectLatest
+                        while (true) {
+                            weatherRepo.refreshIfStale()
+                            delay(weatherRepo.nextCheckDelay())
+                        }
                     }
                 }
             }
-            merge(minuteTicks(), calendarChanges(context.contentResolver, calendar))
+            // The minute tick keeps the date (and the alarm's 12-hour window) current either way.
+            val changes = if (showEvent) merge(minuteTicks(), calendarChanges(context.contentResolver, calendar)) else minuteTicks()
+            changes
                 .onStart { emit(Unit) }
                 .conflate()
                 .collect {
                     now = System.currentTimeMillis()
-                    event = withContext(Dispatchers.IO) { calendar.next(now) }
+                    if (showEvent) event = withContext(Dispatchers.IO) { calendar.next(now) }
                 }
         }
     }
 
     // A running timer ticks every second, but only while it's running and home is visible.
+    // (With the timer off the listener service doesn't look for them, so there are none.)
+    val timers = if (GlanceItem.Timer in items) allTimers else emptyList()
     val timerRunning = timers.any { it.endsAtMillis > now }
     LaunchedEffect(lifecycleOwner, timerRunning) {
         if (!timerRunning) return@LaunchedEffect
@@ -170,18 +199,20 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     }
 
     val timer = TimerDetection.pick(timers, now, alarm?.triggerAtMillis) { it.endsAtMillis }
-    val headline = Headline.pick(event?.let { EventSelection.describe(it, now) }, timer != null, nowPlaying != null)
+    val shownEvent = event.takeIf { GlanceItem.Calendar in items }
+    val shownPlaying = nowPlaying.takeIf { GlanceItem.NowPlaying in items }
+    val headline = Headline.pick(shownEvent?.let { EventSelection.describe(it, now) }, timer != null, shownPlaying != null)
 
     // Pull left by the tap targets' padding so the text lines up as before.
     Column(modifier.offset(x = -TAP_PADDING)) {
         when (headline) {
-            Headline.Event -> event?.let { e ->
+            Headline.Event -> shownEvent?.let { e ->
                 EventLine(e, now, onClick = { CalendarIntents.openEvent(context, e) }, onLongPress = onLongPress)
             }
             Headline.Timer -> timer?.let { t ->
                 TimerLine(t.endsAtMillis, now, onLongPress) { GlanceSystem.openPendingOrApp(context, t.contentIntent, t.packageName) }
             }
-            Headline.NowPlaying -> nowPlaying?.let { p ->
+            Headline.NowPlaying -> shownPlaying?.let { p ->
                 NowPlayingLine(p, onLongPress) { GlanceSystem.openPendingOrApp(context, p.sessionActivity, p.packageName) }
             }
             null -> Unit
@@ -199,15 +230,15 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
                 style = style.onWallpaper(),
                 modifier = Modifier.tappable(stringResource(R.string.open_calendar), stringResource(R.string.home_options), onLongPress) { CalendarIntents.openCalendar(context) },
             )
-            weather?.takeIf { location != null && WeatherCachePolicy.isDisplayable(it, now) }?.let { w ->
+            weather?.takeIf { GlanceItem.Weather in items && location != null && WeatherCachePolicy.isDisplayable(it, now) }?.let { w ->
                 Spacer(Modifier.size(12.dp))
                 WeatherChip(w, fahrenheit = glance.useFahrenheit(unit), style = style, onLongPress = onLongPress) { forecastOpen = true }
             }
-            alarm?.takeIf { AlarmSelection.shows(it.triggerAtMillis, now) }?.let { a ->
+            alarm?.takeIf { GlanceItem.Alarm in items && AlarmSelection.shows(it.triggerAtMillis, now) }?.let { a ->
                 Spacer(Modifier.size(12.dp))
                 AlarmChip(a, style, onLongPress) { GlanceSystem.openAlarm(context, a) }
             }
-            if (doNotDisturb) {
+            if (doNotDisturb && GlanceItem.DoNotDisturb in items) {
                 Spacer(Modifier.size(8.dp))
                 DoNotDisturbChip(style, onLongPress) { GlanceSystem.openDoNotDisturbSettings(context) }
             }
@@ -216,7 +247,7 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
 
     if (forecastOpen) {
         val loc = location
-        val w = weather?.takeIf { WeatherCachePolicy.isDisplayable(it, now) }
+        val w = weather?.takeIf { GlanceItem.Weather in items && WeatherCachePolicy.isDisplayable(it, now) }
         if (loc == null || w == null) {
             // Weather turned off, or the reading went too old, while the sheet was open.
             SideEffect { forecastOpen = false }

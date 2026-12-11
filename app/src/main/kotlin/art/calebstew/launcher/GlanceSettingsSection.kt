@@ -46,6 +46,9 @@ import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.data.glance.CalendarEvents
+import androidx.annotation.StringRes
+import androidx.compose.material3.Switch
+import art.calebstew.launcher.data.glance.GlanceItem
 import art.calebstew.launcher.data.glance.GlanceSettings
 import art.calebstew.launcher.data.glance.TemperatureUnit
 import art.calebstew.launcher.data.glance.WeatherClient
@@ -53,12 +56,77 @@ import art.calebstew.launcher.data.glance.WeatherLocation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
-/** Settings for At a Glance: calendar access, weather location and temperature units. */
+/** Home settings' At a Glance section: a link to its own page ([GlanceSettingsActivity]). */
 internal fun LazyListScope.glanceSection() {
     section(R.string.settings_glance)
-    item(key = "calendar-access") { CalendarAccessItem() }
-    item(key = "weather-location") { WeatherLocationItem() }
-    item(key = "temperature-unit") { TemperatureUnitItem() }
+    item(key = "glance") {
+        val context = LocalContext.current
+        val glance = rememberGlanceSettings()
+        val enabled by glance.enabled.collectAsStateWithLifecycle()
+        LinkItem(
+            title = stringResource(R.string.customise_glance),
+            summary = stringResource(if (enabled) R.string.settings_glance_on else R.string.settings_glance_off),
+            onClick = { context.startActivity(Intent(context, GlanceSettingsActivity::class.java)) },
+        )
+    }
+}
+
+/**
+ * At a Glance's page: on or off, then a switch for each item, with the item's own settings
+ * under it while it's on (calendar access; the weather's location and units; notification
+ * access for the timer and now playing). The date always shows.
+ */
+internal fun LazyListScope.glancePage(
+    glance: GlanceSettings,
+    enabled: Boolean,
+    items: Set<GlanceItem>,
+    hasNotificationAccess: Boolean,
+    openNotificationAccess: () -> Unit,
+) {
+    item(key = "glance-enabled") {
+        GlanceSwitchItem(R.string.settings_glance_show, R.string.settings_glance_show_summary, checked = enabled, onChange = glance::setEnabled)
+    }
+    section(R.string.settings_glance_items)
+    fun itemSwitch(item: GlanceItem, @StringRes title: Int, @StringRes summary: Int) {
+        item(key = "glance-item-${item.name}") {
+            GlanceSwitchItem(title, summary, checked = item in items, enabled = enabled) { glance.setItem(item, it) }
+        }
+    }
+    // An item's own settings, while it's shown.
+    fun shows(item: GlanceItem) = enabled && item in items
+
+    itemSwitch(GlanceItem.Calendar, R.string.settings_glance_calendar, R.string.settings_glance_calendar_summary)
+    if (shows(GlanceItem.Calendar)) item(key = "calendar-access") { CalendarAccessItem() }
+    itemSwitch(GlanceItem.Weather, R.string.settings_glance_weather, R.string.settings_glance_weather_summary)
+    if (shows(GlanceItem.Weather)) {
+        item(key = "weather-location") { WeatherLocationItem() }
+        item(key = "temperature-unit") { TemperatureUnitItem() }
+    }
+    itemSwitch(GlanceItem.Alarm, R.string.settings_glance_alarm, R.string.settings_glance_alarm_summary)
+    itemSwitch(GlanceItem.Timer, R.string.settings_glance_timer, R.string.settings_glance_timer_summary)
+    itemSwitch(GlanceItem.DoNotDisturb, R.string.settings_glance_dnd, R.string.settings_glance_dnd_summary)
+    itemSwitch(GlanceItem.NowPlaying, R.string.settings_glance_now_playing, R.string.settings_glance_now_playing_summary)
+    if (shows(GlanceItem.Timer) || shows(GlanceItem.NowPlaying)) {
+        item(key = "notification-access") {
+            LinkItem(
+                title = stringResource(R.string.settings_notification_access),
+                summary = stringResource(if (hasNotificationAccess) R.string.settings_notification_access_allowed else R.string.settings_notification_access_not_allowed),
+                onClick = openNotificationAccess,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GlanceSwitchItem(@StringRes title: Int, @StringRes summary: Int, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    // Toggleable list item: the whole row flips the switch, with switch semantics.
+    ListItem(
+        checked = checked,
+        onCheckedChange = onChange,
+        enabled = enabled,
+        supportingContent = { Text(stringResource(summary)) },
+        trailingContent = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
+    ) { Text(stringResource(title)) }
 }
 
 @Composable
