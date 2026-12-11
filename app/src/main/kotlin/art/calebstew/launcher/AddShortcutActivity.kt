@@ -85,6 +85,19 @@ class AddShortcutActivity : ComponentActivity() {
     /** Widget id waiting for the bind permission dialog, or 0. */
     private var pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
 
+    /**
+     * Whether *Add* was tapped already. A second tap (before the sheet goes) must not accept
+     * the request again or, for a widget, allocate a second id.
+     */
+    private var addTapped = false
+
+    /** Runs [add] for the first *Add* tap only. */
+    private fun addOnce(add: () -> Unit) {
+        if (addTapped) return
+        addTapped = true
+        add()
+    }
+
     private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = pendingWidgetId
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID) return@registerForActivityResult finish()
@@ -143,7 +156,7 @@ class AddShortcutActivity : ComponentActivity() {
                         }
                     },
                     appLabel = { appLabel(shortcut.`package`, shortcut.userHandle) },
-                    onAdd = { add(request, shortcut, settings) },
+                    onAdd = { addOnce { add(request, shortcut, settings) } },
                     onCancel = ::finish,
                 )
             }
@@ -187,7 +200,7 @@ class AddShortcutActivity : ComponentActivity() {
                         }
                     },
                     appLabel = { appLabel(info.provider.packageName, info.profile) },
-                    onAdd = { addWidget(request, info, settings) },
+                    onAdd = { addOnce { addWidget(request, info, settings) } },
                     onCancel = ::finish,
                 )
             }

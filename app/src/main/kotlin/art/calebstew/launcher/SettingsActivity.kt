@@ -355,7 +355,12 @@ private fun LazyListScope.hiddenSuggestions(blocked: Set<String>, settings: Laun
 private fun HiddenAppItem(packageName: String, onRestore: () -> Unit) {
     val context = LocalContext.current
     val iconPx = with(LocalDensity.current) { 40.dp.roundToPx() }
-    val (label, icon) = remember(packageName) { appLabelAndIcon(context, packageName, iconPx) }
+    // A system call and an icon render: off the main thread, showing the package name meanwhile.
+    val loaded by produceState<Pair<String, ImageBitmap?>>(packageName to null, packageName, iconPx) {
+        withContext(Dispatchers.IO) { runCatching { appLabelAndIcon(context, packageName, iconPx) }.getOrNull() }
+            ?.let { value = it }
+    }
+    val (label, icon) = loaded
     ListItem(
         leadingContent = {
             Box(Modifier.size(40.dp)) { icon?.let { Image(it, contentDescription = null, Modifier.size(40.dp)) } }

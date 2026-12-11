@@ -529,7 +529,10 @@ private fun AppMenu(
     val haptics = LocalHapticFeedback.current
     val style = LocalIconStyle.current
     val dragIconPx = with(LocalDensity.current) { IconSize.roundToPx() }
-    val shortcuts by produceState(emptyList<ShortcutInfo>(), app.key) { value = vm.actions.shortcuts(app) }
+    // A system call, so off the main thread; the menu's other entries show meanwhile.
+    val shortcuts by produceState(emptyList<ShortcutInfo>(), app.key) {
+        value = withContext(Dispatchers.IO) { vm.actions.shortcuts(app) }
+    }
     DropdownMenu(
         expanded = true,
         onDismissRequest = onDismiss,
