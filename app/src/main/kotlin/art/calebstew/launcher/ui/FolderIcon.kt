@@ -153,6 +153,7 @@ fun FolderIcon(
             FolderPreview(tile, vm, iconSize)
             NotificationDot(dotCount > 0, { dotColor }, Modifier.size(iconSize))
             if (menuOpen) {
+                DismissOnHome { menuOpen = false }
                 DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
                     menuActions.forEach { action ->
                         DropdownMenuItem(text = { Text(stringResource(action.label)) }, onClick = { menuOpen = false; action.onClick() })

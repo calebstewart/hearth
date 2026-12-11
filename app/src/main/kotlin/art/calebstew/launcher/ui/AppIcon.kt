@@ -63,6 +63,7 @@ import art.calebstew.launcher.data.ShortcutKey
 import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.notifications.NotificationDot
 import art.calebstew.launcher.notifications.PackageUser
+import kotlin.math.abs
 
 val IconSize = 56.dp
 
@@ -186,6 +187,11 @@ fun AppIcon(
                 },
             )
             if (menuOpen) {
+                // Home closes it, also mid-drag: the drag was cancelled just before.
+                DismissOnHome {
+                    menuOpen = false
+                    menuHidden = false
+                }
                 // Positions from the menu (its own window) are on screen; drags are tracked
                 // in this window's root coordinates.
                 fun toRoot(screen: Offset): Offset? =
@@ -370,9 +376,11 @@ internal suspend fun AwaitPointerEventScope.trackAfterLongPress(
 }
 
 /**
- * Dragging an item out of a menu: moving past touch slop starts a drag, whether or not the
- * item was held first; holding it ([onArmed], also called as a drag starts without one)
- * means letting go doesn't click it. A tap is left to the item's own click.
+ * Dragging an item out of a menu: moving sideways past touch slop starts a drag straight
+ * away; after holding the item ([onArmed], also called as a drag starts without one), moving
+ * any way does, and letting go doesn't click it. Moving up or down without holding first is
+ * left to the menu, so a menu taller than the screen scrolls from any row (#110). A tap is
+ * left to the item's own click.
  *
  * Events are read in the Initial pass, before the item's click and the menu's scrolling,
  * and consumed once the drag starts (or the item is held), so neither acts on them.
@@ -382,7 +390,7 @@ internal suspend fun AwaitPointerEventScope.trackAfterLongPress(
  * on the shortcut.
  */
 @Composable
-private fun Modifier.dragOutOfMenu(
+internal fun Modifier.dragOutOfMenu(
     key: Any,
     onArmed: () -> Unit,
     onDragStart: (Offset) -> Unit,
@@ -425,6 +433,9 @@ private fun Modifier.dragOutOfMenuInput(
                 result = when {
                     change == null || !change.pressed -> false
                     (change.position - down.position).getDistance() > slop -> {
+                        val moved = change.position - down.position
+                        // Mostly up or down: left unconsumed, so the menu scrolls (#110).
+                        if (abs(moved.y) >= abs(moved.x)) return@withTimeoutOrNull false
                         change.consume()
                         start = change.position
                         true
@@ -493,9 +504,9 @@ private class MenuShortcutDrag(
 )
 
 /**
- * The long-press menu. With [shortcutDrag], its shortcuts can be dragged out (press and move,
- * or long-press and move); while one is ([hidden]), the menu is invisible but stays open,
- * as the drag's gesture is in its window.
+ * The long-press menu. With [shortcutDrag], its shortcuts can be dragged out (press and move
+ * sideways, or long-press and move any way; [dragOutOfMenu]); while one is ([hidden]), the
+ * menu is invisible but stays open, as the drag's gesture is in its window.
  */
 @Composable
 private fun AppMenu(
