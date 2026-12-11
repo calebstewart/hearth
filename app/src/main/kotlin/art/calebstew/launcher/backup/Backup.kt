@@ -6,9 +6,11 @@ import android.app.backup.BackupDataOutput
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.os.UserManager
 import android.util.Log
 import androidx.core.content.edit
+import art.calebstew.launcher.data.HiddenApp
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.data.StoredItem
@@ -47,6 +49,12 @@ object Backup {
     fun onRestoreFinished(context: Context) {
         val launcher = context.getSharedPreferences(LauncherPrefs.PREFS, Context.MODE_PRIVATE)
         launcher.edit(commit = true) { putString(LauncherPrefs.KEY_ORIGIN, RESTORED) }
+        // Apps hidden from the drawer are stored by profile serial, as the layout is: mapped
+        // from the old device's main profile (recorded with the layout) to this one's.
+        runCatching {
+            val from = if (launcher.contains(LauncherPrefs.KEY_MAIN_SERIAL)) launcher.getLong(LauncherPrefs.KEY_MAIN_SERIAL, 0L) else null
+            LauncherSettings.adoptHiddenApps(context, from, mainSerial(context))
+        }.onFailure { Log.w(TAG, "Can't map hidden apps after a restore", it) }
         LauncherSettings.forgetDeviceState(context)
         GlanceSettings.forgetDeviceState(context)
     }
@@ -104,6 +112,9 @@ object Backup {
                     val value = values[key]
                     when {
                         value == null -> remove(key)
+                        // Stored by profile serial: mapped as the layout's are.
+                        file == LauncherSettings.PREFS && key == LauncherSettings.KEY_HIDDEN_APPS && value is Set<*> ->
+                            put(key, HiddenApp.adopt(value.filterIsInstance<String>().toSet(), contents.mainUser, mainSerial(context)))
                         type.isInstance(value) -> put(key, value)
                     }
                 }
@@ -113,6 +124,12 @@ object Backup {
         }
         return true
     }
+
+    /** This install's main profile (the one Hearth runs in), as a serial number. */
+    private fun mainSerial(context: Context): Long =
+        context.getSystemService(UserManager::class.java).getSerialNumberForUser(Process.myUserHandle())
+
+    private const val TAG = "Backup"
 
     private fun SharedPreferences.Editor.put(key: String, value: Any) {
         when (value) {

@@ -47,6 +47,12 @@ object LayoutRestore {
         )
     }
 
+    /**
+     * A single profile serial, as in [adopt]: for other things stored by profile (apps hidden
+     * from the drawer, [HiddenApp.adopt]). [NO_PROFILE] if it can't be any profile here.
+     */
+    fun adoptSerial(serial: Long, from: Long?, to: Long): Long = SerialMap(from ?: DEFAULT_MAIN_SERIAL, to)(serial)
+
     /** A single entry, as in [adopt]: for layouts stored in older formats. */
     fun adoptItem(item: StoredItem, from: Long?, to: Long): StoredItem =
         adoptItem(item, SerialMap(from ?: DEFAULT_MAIN_SERIAL, to)) { false }
