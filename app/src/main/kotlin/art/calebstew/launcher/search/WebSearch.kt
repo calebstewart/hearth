@@ -110,8 +110,11 @@ fun <T> personalCopyOfSameApp(tied: List<T>, identity: (T) -> Any, isPersonal: (
 /** Where a word starts in an app label, for word-prefix matches ("maps" in "Google Maps"). */
 internal val WORD_SEPARATORS = charArrayOf(' ', '-', '.')
 
+/** Combining marks (accents), dropped by [normalizeForSearch]. Built once: it runs per label per keystroke. */
+private val COMBINING_MARKS = Regex("\\p{Mn}+")
+
 /** Case- and accent-insensitive form used for matching app labels. */
 internal fun normalizeForSearch(s: String): String =
     java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
-        .replace(Regex("\\p{Mn}+"), "")
+        .replace(COMBINING_MARKS, "")
         .lowercase()

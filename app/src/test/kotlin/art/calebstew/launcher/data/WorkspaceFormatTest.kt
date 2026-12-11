@@ -147,6 +147,24 @@ class WorkspaceFormatTest {
     }
 
     @Test
+    fun `an unreadable item shrunk to fit a smaller grid is written with its new span`() {
+        val line = """{"container":"Home","page":0,"x":0,"y":0,"spanX":4,"spanY":3,"future":1,"item":{"kind":"gadget"}}"""
+        val fitted = decode(line).fitTo(GridSize(homeColumns = 2, homeRows = 2, dockSlots = 2))
+        assertEquals(Span(2, 2), fitted.items.single().span)
+        val obj = JSONObject(WorkspaceFormat.encode(fitted))
+        assertEquals(2, obj.getInt("spanX"))
+        assertEquals(2, obj.getInt("spanY"))
+        assertEquals(1, obj.getInt("future"))
+        // Read back, it keeps the size it was given, not the one it was stored with.
+        assertEquals(Span(2, 2), decode(WorkspaceFormat.encode(fitted)).items.single().span)
+
+        // Shrunk to one cell: written without span fields, like any single-cell item.
+        val one = decode(line).fitTo(GridSize(homeColumns = 1, homeRows = 1, dockSlots = 1))
+        val oneObj = JSONObject(WorkspaceFormat.encode(one))
+        assertTrue(!oneObj.has("spanX") && !oneObj.has("spanY"))
+    }
+
+    @Test
     fun `an unreadable dock item stored with a page stays as it was`() {
         // Dock positions read as page 0; that alone isn't a move.
         val line = """{"container":"Dock","page":3,"x":1,"y":0,"item":{"kind":"folder"}}"""
@@ -334,5 +352,15 @@ class WorkspaceFormatTest {
         )
         assertEquals(emptyList<StoredItem.Shortcut>(), WorkspaceFormat.shortcutsIn("not json"))
         assertEquals(emptyList<StoredItem.Shortcut>(), WorkspaceFormat.shortcutsIn("""{"item":{"kind":"stack"}}"""))
+    }
+
+    @Test
+    fun `widget ids are found anywhere in a line of a newer format`() {
+        val line = """{"container":"Home","page":0,"x":0,"y":0,"item":{"kind":"stack","items":[""" +
+            """{"kind":"widget","id":7,"provider":"a/.W","user":0},""" +
+            """{"kind":"group","items":[{"kind":"widget","id":12}]},""" +
+            """{"kind":"widget","id":0},{"kind":"widget","id":"9"},{"kind":"app","id":5}]}}"""
+        assertEquals(listOf(7, 12), WorkspaceFormat.widgetIdsIn(line))
+        assertEquals(emptyList<Int>(), WorkspaceFormat.widgetIdsIn("not json"))
     }
 }

@@ -5,10 +5,8 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
-import android.os.Build
 import android.os.Bundle
 import android.os.UserHandle
-import android.os.UserManager
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -48,13 +46,16 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import art.calebstew.launcher.data.AppRepository
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.IconCache
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
+import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.ShortcutKey
 import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.data.WorkspaceItem
+import art.calebstew.launcher.data.mayPlaceOnHome
 import art.calebstew.launcher.ui.LauncherTheme
 import art.calebstew.launcher.ui.loadWidgetPreview
 import art.calebstew.launcher.ui.rememberIconStyle
@@ -84,6 +85,19 @@ class AddShortcutActivity : ComponentActivity() {
 
     /** Widget id waiting for the bind permission dialog, or 0. */
     private var pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+
+    /**
+     * Whether *Add* was tapped already. A second tap (before the sheet goes) must not accept
+     * the request again or, for a widget, allocate a second id.
+     */
+    private var addTapped = false
+
+    /** Runs [add] for the first *Add* tap only. */
+    private fun addOnce(add: () -> Unit) {
+        if (addTapped) return
+        addTapped = true
+        add()
+    }
 
     private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val id = pendingWidgetId
@@ -143,7 +157,7 @@ class AddShortcutActivity : ComponentActivity() {
                         }
                     },
                     appLabel = { appLabel(shortcut.`package`, shortcut.userHandle) },
-                    onAdd = { add(request, shortcut, settings) },
+                    onAdd = { addOnce { add(request, shortcut, settings) } },
                     onCancel = ::finish,
                 )
             }
@@ -187,7 +201,7 @@ class AddShortcutActivity : ComponentActivity() {
                         }
                     },
                     appLabel = { appLabel(info.provider.packageName, info.profile) },
-                    onAdd = { addWidget(request, info, settings) },
+                    onAdd = { addOnce { addWidget(request, info, settings) } },
                     onCancel = ::finish,
                 )
             }
@@ -273,13 +287,12 @@ class AddShortcutActivity : ComponentActivity() {
     }
 
     /**
-     * Whether [user] is private space. Classified like `AppRepository`: only known from
-     * Android 15, and a failed lookup doesn't count as private.
+     * Whether [user]'s shortcuts and widgets may not go on home: private space, or a profile
+     * whose type can't be read (it might be private space). Classified like `AppRepository`
+     * ([AppRepository.knownKindOf]).
      */
     private fun isPrivateSpace(user: UserHandle): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
-            runCatching { launcherApps.getLauncherUserInfo(user)?.userType == UserManager.USER_TYPE_PROFILE_PRIVATE }
-                .getOrDefault(false)
+        !isPlaceable(AppRepository.knownKindOf(launcherApps, user))
 
     private suspend fun appLabel(packageName: String, user: UserHandle): String? = withContext(Dispatchers.IO) {
         runCatching {
@@ -292,6 +305,12 @@ class AddShortcutActivity : ComponentActivity() {
         const val KEY_PENDING_WIDGET = "pendingWidgetId"
     }
 }
+
+/**
+ * Whether a pinned shortcut or widget of a profile of [kind] (null: it couldn't be told) may
+ * be accepted and placed on home: not private space, and never when the kind is unknown.
+ */
+internal fun isPlaceable(kind: ProfileKind?): Boolean = kind != null && mayPlaceOnHome(kind)
 
 /** The confirmation sheet: [image] (the shortcut's icon or widget's preview), [label] and the app's name. */
 @OptIn(ExperimentalMaterial3Api::class)
