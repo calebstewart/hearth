@@ -62,7 +62,7 @@ fun ShortcutIcon(
     vm: LauncherViewModel,
     modifier: Modifier = Modifier,
     showLabel: Boolean = true,
-    iconSize: Dp = IconSize,
+    iconSize: Dp = LocalIconSize.current,
     menuActions: List<IconMenuAction> = emptyList(),
     hidden: Boolean = false,
     onWallpaper: Boolean = true,
