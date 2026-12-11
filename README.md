@@ -11,6 +11,11 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   starting or stopping soon, tomorrow's forecast in the evening, a running timer, the next alarm,
   Do Not Disturb, and what's playing. Turn it off, or any of its items, in its settings
   (long-press it → *Customise At a Glance*).
+- **Returning home** from an app (or turning the screen on): the home page, dock and At a
+  Glance grow from 92% and fade in over 280 ms, as Launcher3 does without Quickstep. Touches
+  work straight away; it's skipped with animations off (*Animator duration scale* at 0 or
+  *Remove animations*) and cut short if the drawer or a drag takes over. The app's own
+  closing animation is the system's.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
   place it on the home grid or dock. **Reflow**, as on Pixel: hold it over occupied home
   cells (anywhere but an icon's middle, which is for folders) and, after a moment, the items
@@ -73,6 +78,17 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   Google* row and, if turned on, Google's search suggestions. The pill has mic (voice
   search) and Google Lens buttons.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
+- **Hide apps from the drawer**: long-press an app in the drawer and choose *Hide app* (also
+  a screen reader action). It leaves the drawer's list (and its fast scroller letters), is
+  no longer suggested, and isn't added to home if reinstalled; icons already on home, in the
+  dock or in folders stay. Search still finds hidden apps (and offers *Unhide app*) unless
+  Home settings → *App drawer* → *Show hidden apps in search* is off; that's on by default,
+  because hiding is about tidying the list, and an app missing from search too looks
+  uninstalled. *Hidden apps* in the same section lists them with Unhide buttons. Hiding is
+  per profile (a work app and its personal copy are separate), kept by profile serial number
+  (an entry of a work profile that isn't there right now is kept), and included in export
+  and import. It isn't a privacy feature: private space has its own lock, and its apps
+  can't be hidden this way.
 - Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
   *Don't suggest app*, *App info* and *Uninstall*. Drag a shortcut out of the menu (press
   and move, or hold and move) to pin it on home, in the dock or in a folder: the menu fades
@@ -135,9 +151,10 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   free home cell.
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), adding new apps to home, dock and drawer suggestion toggles,
-  swipe-down for notifications, home screen rotation, restoring hidden suggestions, Usage
-  access, notification dots, At a Glance (its own page, see below), web search
-  suggestions, contacts in search, wallpaper and default home app.
+  swipe-down for notifications, home screen rotation, restoring hidden suggestions, hidden
+  apps (and whether search shows them), Usage access, notification dots, At a Glance (its
+  own page, see below), web search suggestions, contacts in search, wallpaper and default
+  home app.
 - **Add app icons to home screen** (on by default, as on Pixel; Home settings): a newly
   installed personal or work app gets an icon in the first free home cell (on a new page if
   they're all full), unless it is already on home, in the dock or in a folder. Never for

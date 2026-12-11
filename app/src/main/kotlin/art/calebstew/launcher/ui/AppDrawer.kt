@@ -177,8 +177,12 @@ fun AppDrawer(
 
     // Labels are normalised once per app list, not per app per keystroke.
     val searchLabels = remember(apps) { searchLabels(apps) }
-    val results = remember(apps, private, query, searchLabels) {
-        search(searchable(apps, AppEntry::profile, private), query) { searchLabels[it.key] ?: normalizeForSearch(it.label) }
+    // Apps hidden from the drawer (#120): not in the list; in search if the setting says so.
+    val hidden by vm.hiddenApps.collectAsStateWithLifecycle()
+    val showHiddenInSearch by vm.settings.showHiddenInSearch.collectAsStateWithLifecycle()
+    val isHidden: (AppEntry) -> Boolean = remember(hidden) { { vm.isHidden(it, hidden) } }
+    val results = remember(apps, private, query, searchLabels, isHidden, showHiddenInSearch) {
+        search(searchable(apps, AppEntry::profile, private, isHidden, showHiddenInSearch), query) { searchLabels[it.key] ?: normalizeForSearch(it.label) }
     }
     val privateSpaceName = stringResource(R.string.private_space_search_name)
     val privateTileInResults = searchFindsPrivateSpace(query, private, privateSpaceName)
@@ -188,7 +192,7 @@ fun AppDrawer(
     val locale = LocalConfiguration.current.locales[0]
     val calculation = remember(query, locale) { Calculator.result(query, locale) }
     val entryPoints by vm.searchEntryPoints.collectAsStateWithLifecycle()
-    val pages = remember(apps, work, private) { drawerPages(apps, AppEntry::profile, work, private) }
+    val pages = remember(apps, work, private, isHidden) { drawerPages(apps, AppEntry::profile, work, private, isHidden) }
     val tabs = remember(pages) { pages.map { it.tab } }
     SideEffect { content.tabs = tabs }
 
@@ -362,7 +366,7 @@ fun AppDrawer(
                         }
                     }
                     items(results, key = { "a:" + it.key }) { app ->
-                        AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = drawerDragSource(app))
+                        AppIcon(app, vm, menuActions = drawerMenu(vm, app, hidden = isHidden(app)), dragSource = drawerDragSource(app))
                     }
                     if (privateTileInResults) {
                         item(span = { GridItemSpan(maxLineSpan) }, key = "private-search") {
@@ -910,10 +914,31 @@ private fun suggestionMenu(vm: LauncherViewModel, app: AppEntry) = listOf(
 /** Private space apps can't be placed on home or the dock (as on Pixel), so they don't drag. */
 private fun drawerDragSource(app: AppEntry): DragSource? = if (mayPlaceOnHome(app.profile)) DragSource.New else null
 
-private fun drawerMenu(vm: LauncherViewModel, app: AppEntry): List<IconMenuAction> = buildList {
-    if (!mayPlaceOnHome(app.profile)) return@buildList
-    add(IconMenuAction(R.string.add_to_home_screen) { vm.addToHome(app.key) })
-    if (!vm.isInDock(app.key)) add(IconMenuAction(R.string.pin_to_dock) { vm.pinToDock(app.key) })
+/**
+ * A drawer app's own menu entries (also a screen reader's actions, see [AppIcon]). *Hide app*
+ * takes it out of the drawer's list (#120); a [hidden] app (found by search) offers *Unhide
+ * app* instead. Neither for private space, which has its own lock.
+ */
+@Composable
+private fun drawerMenu(vm: LauncherViewModel, app: AppEntry, hidden: Boolean = false): List<IconMenuAction> {
+    val context = LocalContext.current
+    val hiddenMessage = stringResource(R.string.app_hidden, app.label)
+    if (!mayPlaceOnHome(app.profile)) return emptyList()
+    return buildList {
+        add(IconMenuAction(R.string.add_to_home_screen) { vm.addToHome(app.key) })
+        if (!vm.isInDock(app.key)) add(IconMenuAction(R.string.pin_to_dock) { vm.pinToDock(app.key) })
+        if (!vm.canHide(app)) return@buildList
+        if (hidden) {
+            add(IconMenuAction(R.string.unhide_app) { vm.unhideApp(app) })
+        } else {
+            add(
+                IconMenuAction(R.string.hide_app) {
+                    // Says where it went, and where to get it back (a toast is read out by TalkBack too).
+                    if (vm.hideApp(app)) Toast.makeText(context, hiddenMessage, Toast.LENGTH_LONG).show()
+                },
+            )
+        }
+    }
 }
 
 /** Each app's label in [normalizeForSearch] form, for [search]. */

@@ -90,6 +90,23 @@ class LauncherSettings(context: Context) {
     /** Packages the user asked never to be suggested. */
     val blockedSuggestions: StateFlow<Set<String>> = _blockedSuggestions.asStateFlow()
 
+    private val _hiddenApps = MutableStateFlow(readHidden())
+
+    /**
+     * Apps hidden from the drawer (#120), as [HiddenApp.key]s: package and profile serial.
+     * Entries of profiles that don't resolve right now are kept.
+     */
+    val hiddenApps: StateFlow<Set<String>> = _hiddenApps.asStateFlow()
+
+    private val _showHiddenInSearch = MutableStateFlow(prefs.getBoolean(KEY_HIDDEN_IN_SEARCH, true))
+
+    /**
+     * Drawer search still finds apps hidden from the drawer. On by default: hiding declutters
+     * the list rather than keeping an app secret (private space does that), and an app that
+     * vanished from search too would look uninstalled.
+     */
+    val showHiddenInSearch: StateFlow<Boolean> = _showHiddenInSearch.asStateFlow()
+
     // Held in a field: SharedPreferences only keeps weak references to listeners.
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
@@ -105,6 +122,8 @@ class LauncherSettings(context: Context) {
             KEY_ADD_NEW_APPS -> _addNewApps.value = prefs.getBoolean(key, true)
             KEY_WEB_SUGGESTIONS -> _webSuggestions.value = prefs.getBoolean(key, false)
             KEY_CONTACTS_SEARCH -> _contactsSearch.value = prefs.getBoolean(key, false)
+            KEY_HIDDEN_APPS -> _hiddenApps.value = readHidden()
+            KEY_HIDDEN_IN_SEARCH -> _showHiddenInSearch.value = prefs.getBoolean(key, true)
         }
     }
 
@@ -125,6 +144,21 @@ class LauncherSettings(context: Context) {
     fun setAddNewApps(on: Boolean) = prefs.edit { putBoolean(KEY_ADD_NEW_APPS, on) }
     fun setWebSuggestions(on: Boolean) = prefs.edit { putBoolean(KEY_WEB_SUGGESTIONS, on) }
     fun setContactsSearch(on: Boolean) = prefs.edit { putBoolean(KEY_CONTACTS_SEARCH, on) }
+
+    fun setShowHiddenInSearch(on: Boolean) = prefs.edit { putBoolean(KEY_HIDDEN_IN_SEARCH, on) }
+
+    fun hideApp(app: HiddenApp) = setHidden(readHidden() + app.key)
+    fun unhideApp(app: HiddenApp) = setHidden(readHidden() - app.key)
+    fun unhideAllApps() = setHidden(emptySet())
+
+    // As setBlocked: this instance first, so the app leaves the drawer on the same frame.
+    private fun setHidden(keys: Set<String>) {
+        _hiddenApps.value = keys
+        prefs.edit { putStringSet(KEY_HIDDEN_APPS, keys) }
+    }
+
+    // Copy: the returned set must not be modified or kept across edits.
+    private fun readHidden(): Set<String> = prefs.getStringSet(KEY_HIDDEN_APPS, emptySet())!!.toSet()
 
     fun blockSuggestion(packageName: String) = setBlocked(readBlocked() + packageName)
     fun unblockSuggestion(packageName: String) = setBlocked(readBlocked() - packageName)
@@ -165,6 +199,16 @@ class LauncherSettings(context: Context) {
         fun forgetDeviceState(context: Context) =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) { DEVICE_KEYS.forEach(::remove) }
 
+        /**
+         * Map the stored hidden apps' profile serials ([HiddenApp.adopt]): they were written by
+         * an install whose main profile had serial [from] (null: unknown), and this one's is [to].
+         */
+        fun adoptHiddenApps(context: Context, from: Long?, to: Long) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val stored = prefs.getStringSet(KEY_HIDDEN_APPS, null) ?: return
+            prefs.edit(commit = true) { putStringSet(KEY_HIDDEN_APPS, HiddenApp.adopt(stored.toSet(), from, to)) }
+        }
+
         /** The prefs file: backed up (`Backup`). */
         const val PREFS = "settings"
 
@@ -189,7 +233,16 @@ class LauncherSettings(context: Context) {
                 KEY_ADD_NEW_APPS to Boolean::class,
                 KEY_WEB_SUGGESTIONS to Boolean::class,
                 KEY_CONTACTS_SEARCH to Boolean::class,
+                KEY_HIDDEN_APPS to Set::class,
+                KEY_HIDDEN_IN_SEARCH to Boolean::class,
             )
+
+        /**
+         * Apps hidden from the drawer ([hiddenApps]). Stored by profile serial, so an import
+         * or a restore maps them for this device ([HiddenApp.adopt]).
+         */
+        const val KEY_HIDDEN_APPS = "hidden_apps"
+        private const val KEY_HIDDEN_IN_SEARCH = "hidden_apps_in_search"
         private const val KEY_GRID = "grid"
         private const val KEY_DOCK_SUGGESTIONS = "dock_suggestions"
         private const val KEY_DRAWER_SUGGESTIONS = "drawer_suggestions"

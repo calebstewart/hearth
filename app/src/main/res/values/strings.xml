@@ -28,6 +28,12 @@
     <string name="pin_to_dock">Pin to dock</string>
     <string name="remove_from_dock">Remove from dock</string>
     <string name="dont_suggest_app">Don\'t suggest app</string>
+    <!-- Drawer long-press menu: takes the app out of the app drawer's list (not off home). -->
+    <string name="hide_app">Hide app</string>
+    <!-- Long-press menu of a hidden app found by search: puts it back in the app drawer's list. -->
+    <string name="unhide_app">Unhide app</string>
+    <!-- Shown after hiding an app. %1$s is the app's name. -->
+    <string name="app_hidden">%1$s is hidden from your apps. To show it again, go to Home settings, Hidden apps.</string>
     <string name="app_info">App info</string>
     <string name="uninstall">Uninstall</string>
     <!-- Accessibility: what activating an app or shortcut icon does. -->
@@ -369,6 +375,21 @@
     <string name="settings_hidden_suggestions_summary">These apps are never suggested.</string>
     <string name="settings_restore_all">Restore all</string>
     <string name="settings_restore">Restore</string>
+    <!-- Settings > App drawer: apps hidden from the drawer (#120). -->
+    <string name="settings_app_drawer">App drawer</string>
+    <string name="settings_hidden_in_search">Show hidden apps in search</string>
+    <string name="settings_hidden_in_search_summary">Hidden apps still appear when you search for them</string>
+    <string name="settings_hidden_apps">Hidden apps</string>
+    <string name="settings_hidden_apps_none">None. Long-press an app in the app drawer and choose “Hide app” to hide it.</string>
+    <string name="settings_hidden_apps_summary">Not shown in the app drawer or suggested. Icons already on the home screen stay.</string>
+    <!-- A hidden app whose profile isn't available, or that isn't installed: only its package name is known. -->
+    <string name="settings_hidden_app_unavailable">Not installed, or its profile is off</string>
+    <!-- Second line of a hidden work profile app. -->
+    <string name="settings_hidden_app_work">Work</string>
+    <string name="settings_unhide">Unhide</string>
+    <!-- Accessibility: the Unhide button of one hidden app. %1$s is its name. -->
+    <string name="settings_unhide_app">Unhide %1$s</string>
+    <string name="settings_unhide_all">Unhide all</string>
     <!-- Settings > Backup. The layout and settings are also backed up with Android Backup. -->
     <string name="settings_backup">Backup</string>
     <string name="settings_export">Export layout and settings</string>
