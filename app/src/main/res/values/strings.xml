@@ -26,6 +26,14 @@
     <string name="dont_suggest_app">Don\'t suggest app</string>
     <string name="app_info">App info</string>
     <string name="uninstall">Uninstall</string>
+    <!-- Accessibility: what activating an app or shortcut icon does. -->
+    <string name="icon_open">Open</string>
+    <!-- Accessibility: what long-pressing an icon does (opens its long-press menu). -->
+    <string name="icon_show_options">Show options</string>
+    <!-- Accessibility: description of a work profile app's icon: its name, then this. -->
+    <string name="icon_description_work">%1$s, work</string>
+    <!-- Accessibility: description of a private space app's icon: its name, then this. -->
+    <string name="icon_description_private">%1$s, private</string>
 
     <!-- Folders -->
     <!-- Label of a folder the user hasn't named. -->

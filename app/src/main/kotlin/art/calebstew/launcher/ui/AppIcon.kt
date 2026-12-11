@@ -29,7 +29,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.annotation.StringRes
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import art.calebstew.launcher.data.ProfileKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import art.calebstew.launcher.R
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -71,6 +76,9 @@ data class IconMenuAction(@StringRes val label: Int, val onClick: () -> Unit)
  *  - Long-press shows shortcuts plus [menuActions], App info and Uninstall.
  *  - Long-press then move (when [dragSource] is set) closes the menu and drags the icon,
  *    as Pixel does.
+ *  - A screen reader stops on it once ([iconSemantics]): its name, profile and notification
+ *    count; activating it launches, long-pressing opens the menu, and the menu's entries
+ *    are actions, after [a11yActions] (what dragging does where it's placed).
  *
  * While this icon's own placement is being dragged, it stays composed but invisible, so the
  * gesture that started on it keeps receiving events.
@@ -86,6 +94,7 @@ fun AppIcon(
     menuActions: List<IconMenuAction> = emptyList(),
     dragSource: DragSource? = null,
     hidden: Boolean = false,
+    a11yActions: List<CustomAccessibilityAction> = emptyList(),
     onLaunched: () -> Unit = {},
 ) {
     val view = LocalView.current
@@ -106,18 +115,44 @@ fun AppIcon(
     val dots = vm.notificationDots.collectAsStateWithLifecycle()
     val owner = PackageUser(app.packageName, app.key.user)
     val dot by remember(dots, owner) { derivedStateOf { dots.value[owner] } }
+    val launch = {
+        vm.launch(currentApp, view, bounds)
+        onLaunched()
+    }
+
+    // For a screen reader: the long-press menu's entries as actions. The shortcuts are only
+    // looked up while one is on (the menu looks them up as it opens).
+    val a11yOn = LocalAccessibilityOn.current
+    val a11yShortcuts by produceState(emptyList<ShortcutInfo>(), app.key, a11yOn) {
+        value = if (a11yOn) withContext(Dispatchers.IO) { vm.actions.shortcuts(app) } else emptyList()
+    }
+    val description = appDescription(app, dot?.count ?: 0)
+    val actions = buildList {
+        addAll(a11yActions)
+        a11yShortcuts.forEach { s ->
+            add(CustomAccessibilityAction(shortcutLabel(s)) { vm.actions.launchShortcut(s, bounds).also { if (it) onLaunched() } })
+        }
+        addAll(menuAccessibilityActions(menuActions))
+        add(CustomAccessibilityAction(stringResource(R.string.app_info)) { vm.actions.appInfo(currentApp.key, bounds) })
+        add(CustomAccessibilityAction(stringResource(R.string.uninstall)) { vm.actions.uninstall(currentApp.packageName, currentApp.key.user) })
+    }
 
     Column(
         modifier = modifier
             .graphicsLayer { alpha = if (hidden) 0f else 1f }
             .onGloballyPositioned { coords[0] = it }
+            .iconSemantics(
+                description = description,
+                clickLabel = stringResource(R.string.icon_open),
+                click = launch,
+                longClickLabel = stringResource(R.string.icon_show_options),
+                longClick = { menuOpen = true },
+                actions = actions,
+            )
             .iconGestures(
                 key = app.key,
                 draggable = dragSource != null,
-                onTap = {
-                    vm.launch(currentApp, view, bounds)
-                    onLaunched()
-                },
+                onTap = launch,
                 onLongPress = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     drag.iconHeld = true
@@ -184,6 +219,21 @@ fun AppIcon(
         if (showLabel) IconLabel(app.label, onWallpaper)
     }
 }
+
+/** What a screen reader says for [app]'s icon: its name, its profile unless personal, and [notifications]. */
+@Composable
+private fun appDescription(app: AppEntry, notifications: Int): String {
+    val named = when (app.profile) {
+        ProfileKind.Personal -> app.label
+        ProfileKind.Work -> stringResource(R.string.icon_description_work, app.label)
+        ProfileKind.Private -> stringResource(R.string.icon_description_private, app.label)
+    }
+    if (notifications <= 0) return named
+    return stringResource(R.string.description_with_notifications, named, pluralStringResource(R.plurals.notification_count, notifications, notifications))
+}
+
+/** An app shortcut's name, in its menu and actions. */
+private fun shortcutLabel(shortcut: ShortcutInfo): String = shortcut.shortLabel?.toString() ?: shortcut.id
 
 /** The one-line label under an icon. */
 @Composable
@@ -422,7 +472,7 @@ private fun IconImage(app: AppEntry, vm: LauncherViewModel, size: Dp, showDot: B
     }
     Box(modifier.size(size)) {
         bitmap?.let {
-            Image(it, contentDescription = app.label, modifier = Modifier.size(size))
+            Image(it, contentDescription = null, modifier = Modifier.size(size))
             NotificationDot(showDot, it, Modifier.size(size))
         }
     }
@@ -492,7 +542,7 @@ private fun AppMenu(
                         onDragEnd = shortcutDrag.onEnd,
                         onGestureEnd = shortcutDrag.onFinish,
                     ),
-                text = { Text(s.shortLabel?.toString() ?: s.id, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                text = { Text(shortcutLabel(s), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { ShortcutIcon(s, vm) },
                 onClick = {
                     onDismiss()

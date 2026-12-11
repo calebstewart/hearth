@@ -8,7 +8,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -202,6 +205,7 @@ class HomeSmokeTest(private val env: Env) {
         assertShown("Folder contents", compose.onAllNodesWithText("com.example.docs"))
         back(scenario)
         assertGone("Folder contents", compose.onAllNodesWithText("com.example.docs"))
+        checkHomeIconActions()
 
         // A widget selected: long-pressed, then let go without moving.
         compose.onNodeWithContentDescription("Clock widget").performTouchInput { longClick() }
@@ -219,6 +223,7 @@ class HomeSmokeTest(private val env: Env) {
         if (env.private == Private.None) assertGone("Private space", private) else assertShown("Private space", private)
         val hint = compose.onAllNodesWithText(string(R.string.improve_suggestions))
         if (env.usage) assertGone("Usage access hint", hint) else assertShown("Usage access hint", hint)
+        checkDrawerIcon()
         // Search finds an app's own shortcut (the shortcut index).
         compose.onNode(hasSetTextAction()).performTextInput("compose")
         compose.waitUntil(LOAD_TIMEOUT_MS) { count(compose.onAllNodesWithText(APP_SHORTCUT)) > 0 }
@@ -320,6 +325,57 @@ class HomeSmokeTest(private val env: Env) {
         compose.waitForIdle()
     }
 
+    /**
+     * A screen reader's way into an app's long-press menu on home (#108): the messages app's
+     * shortcut is one of its icon's actions, and starts it.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    private fun checkHomeIconActions() {
+        val messages = hasText("com.example.messages") and hasCustomAction(APP_SHORTCUT)
+        compose.waitUntil(LOAD_TIMEOUT_MS) { count(compose.onAllNodes(messages)) > 0 }
+        compose.onNode(messages).performCustomAccessibilityActionWithLabel(APP_SHORTCUT)
+        compose.waitForIdle()
+        assertEquals(listOf("compose"), FakeSystem.startedShortcuts)
+    }
+
+    /**
+     * An app in the drawer as a screen reader finds it (#108): one stop (the icon and its
+     * label one node, described by the app's name), which launches it when activated, opens
+     * its menu when long-pressed, and has the menu's entries as actions.
+     */
+    @OptIn(ExperimentalTestApi::class)
+    private fun checkDrawerIcon() {
+        val name = "com.example.sheets"
+        val icons = compose.onAllNodes(hasText(name) and hasContentDescription(name))
+        val shown = count(icons)
+        assertTrue("$name isn't in the drawer", shown > 0)
+        // Nothing else says its name: no separate image or label stops.
+        assertEquals(shown, count(compose.onAllNodes(hasText(name) or hasContentDescription(name))))
+        assertEquals(shown, count(compose.onAllNodes(hasContentDescription(name), useUnmergedTree = true)))
+
+        val icon = icons[0]
+        icon.performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        assertEquals(name, FakeSystem.launched.lastOrNull()?.packageName)
+
+        icon.performCustomAccessibilityActionWithLabel(string(R.string.app_info))
+        compose.waitForIdle()
+        assertEquals(listOf(name), FakeSystem.appDetails.map { it.packageName })
+        listOf(R.string.add_to_home_screen, R.string.uninstall).forEach { label ->
+            icon.assert(hasCustomAction(string(label)))
+        }
+
+        icon.performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.waitForIdle()
+        assertShown("App menu", compose.onAllNodesWithText(string(R.string.uninstall)))
+        backToPopup()
+        assertGone("App menu", compose.onAllNodesWithText(string(R.string.uninstall)))
+    }
+
+    private fun hasCustomAction(label: String) = SemanticsMatcher("has the action \"$label\"") { node ->
+        SemanticsActions.CustomActions in node.config && node.config[SemanticsActions.CustomActions].any { it.label == label }
+    }
+
     /** Home's pager turned a page ([SemanticsActions.PageLeft] or PageRight). */
     private fun pages(action: SemanticsPropertyKey<AccessibilityAction<() -> Boolean>>) {
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(action))[0].performSemanticsAction(action)
@@ -394,6 +450,8 @@ class HomeSmokeTest(private val env: Env) {
         }
         if (env.extras) device.setNextAlarm(now + 2 * 60 * 60_000L)
         device.setDoNotDisturb(env.extras)
+        // A screen reader on, so icons offer their apps' shortcuts as actions.
+        device.setAccessibilityOn(true)
 
         val s = device.serial(me)
         fun app(name: String, serial: Long = s) = StoredItem.App("com.example.$name/com.example.$name.Main", serial)

@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.annotation.StringRes
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -48,6 +49,8 @@ import kotlinx.coroutines.CancellationException
  *
  *  - Tap explains why it's unavailable. For a paused work profile it offers to unpause.
  *  - Long-press shows [menuActions] (Remove). It can't be dragged.
+ *  - A screen reader stops on it once ([iconSemantics]): its name and state, with
+ *    [a11yActions] and [menuActions] as actions.
  */
 @Composable
 fun UnavailableIcon(
@@ -58,6 +61,7 @@ fun UnavailableIcon(
     iconSize: Dp = IconSize,
     menuActions: List<IconMenuAction> = emptyList(),
     onWallpaper: Boolean = true,
+    a11yActions: List<CustomAccessibilityAction> = emptyList(),
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -70,18 +74,28 @@ fun UnavailableIcon(
         else -> if (tile.label != null) stringResource(R.string.unavailable_description, label) else label
     }
 
+    val explain = {
+        if (tile.reason == UnavailableReason.WorkPaused) {
+            askUnpause = true
+        } else {
+            Toast.makeText(context, explanation(tile), Toast.LENGTH_LONG).show()
+        }
+    }
+
     Column(
         modifier = modifier
+            .iconSemantics(
+                description = description,
+                clickLabel = null,
+                click = explain,
+                longClickLabel = stringResource(R.string.icon_show_options),
+                longClick = { menuOpen = true },
+                actions = a11yActions + menuAccessibilityActions(menuActions),
+            )
             .iconGestures(
                 key = tile.item,
                 draggable = false,
-                onTap = {
-                    if (tile.reason == UnavailableReason.WorkPaused) {
-                        askUnpause = true
-                    } else {
-                        Toast.makeText(context, explanation(tile), Toast.LENGTH_LONG).show()
-                    }
-                },
+                onTap = explain,
                 onLongPress = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     drag.iconHeld = true
@@ -98,9 +112,9 @@ fun UnavailableIcon(
         Box(Modifier.size(iconSize)) {
             val bitmap = lastKnownIcon(tile, vm, iconSize)
             if (bitmap != null) {
-                Image(bitmap, contentDescription = description, colorFilter = Greyscale, alpha = DISABLED_ALPHA, modifier = Modifier.size(iconSize))
+                Image(bitmap, contentDescription = null, colorFilter = Greyscale, alpha = DISABLED_ALPHA, modifier = Modifier.size(iconSize))
             } else {
-                GenericIcon(tile.reason, description, iconSize)
+                GenericIcon(tile.reason, iconSize)
             }
             if (menuOpen) {
                 DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
@@ -175,9 +189,12 @@ internal fun lastKnownIcon(tile: Tile.Unavailable, vm: LauncherViewModel, size: 
     return bitmap
 }
 
-/** A grey disc with a glyph: a pause sign for paused work apps, otherwise a "not available" sign. */
+/**
+ * A grey disc with a glyph: a pause sign for paused work apps, otherwise a "not available"
+ * sign. Not described: the icon it's in says what it is.
+ */
 @Composable
-internal fun GenericIcon(reason: UnavailableReason, description: String, size: Dp) {
+internal fun GenericIcon(reason: UnavailableReason, size: Dp) {
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier
@@ -187,7 +204,7 @@ internal fun GenericIcon(reason: UnavailableReason, description: String, size: D
     ) {
         Icon(
             painterResource(if (reason == UnavailableReason.WorkPaused) R.drawable.ic_pause else R.drawable.ic_block),
-            contentDescription = description,
+            contentDescription = null,
             tint = colors.onSurfaceVariant,
             modifier = Modifier.size(size * 0.45f),
         )
