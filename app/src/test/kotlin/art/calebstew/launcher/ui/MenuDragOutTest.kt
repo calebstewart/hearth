@@ -39,11 +39,11 @@ class MenuDragOutTest {
     private val ended = mutableListOf<Int>()
     private lateinit var scroll: ScrollState
 
-    private fun menu() {
+    private fun menu(rows: Int = ROWS) {
         rule.setContent {
             scroll = rememberScrollState()
             Column(Modifier.height(200.dp).verticalScroll(scroll)) {
-                repeat(ROWS) { i ->
+                repeat(rows) { i ->
                     Text(
                         "Shortcut $i",
                         Modifier
@@ -71,6 +71,21 @@ class MenuDragOutTest {
         rule.waitForIdle()
 
         assertTrue("didn't scroll", scroll.value > 0)
+        assertEquals(emptyList<Int>(), started)
+        assertEquals(emptyList<Int>(), clicked)
+    }
+
+    @Test
+    fun verticalMoveOnAShortMenuNeitherDragsNorClicks() {
+        // Nothing to scroll: the move is still left to the menu, and isn't a tap either.
+        menu(rows = 2)
+        rule.onNodeWithText("Shortcut 0").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -(viewConfiguration.touchSlop + 10f)))
+            up()
+        }
+        rule.waitForIdle()
+
         assertEquals(emptyList<Int>(), started)
         assertEquals(emptyList<Int>(), clicked)
     }
