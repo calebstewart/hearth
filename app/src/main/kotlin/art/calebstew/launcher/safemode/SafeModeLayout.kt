@@ -1,8 +1,10 @@
 package art.calebstew.launcher.safemode
 
 import android.content.Context
+import android.util.Log
 import androidx.core.content.edit
 import art.calebstew.launcher.data.Container
+import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.WorkspaceFormat
 import org.json.JSONObject
 
@@ -15,8 +17,10 @@ import org.json.JSONObject
  * `LauncherPrefs.referencedWidgetIds` counts the widgets in the backup as in use, so the
  * start-up orphan sweep doesn't free their ids while they could still be restored.
  *
- * Only used from safe mode, where nothing in the process has loaded the layout (the home
- * view model never starts), and "Try again" starts a new process after it.
+ * Only used from safe mode, where the home view model never starts, and "Try again" starts a
+ * new process after it. Another screen of the process may have loaded the layout before
+ * (the pin sheet, Settings): after each change it is told to load it again
+ * ([LauncherPrefs.storedLayoutChanged]), so it can't write the old layout back.
  */
 object SafeModeLayout {
     /** `LauncherPrefs`' prefs file and current layout key. */
@@ -41,6 +45,7 @@ object SafeModeLayout {
         val backup = prefs.getString(KEY_BACKUP, null) ?: return false
         val current = prefs.getString(KEY_LAYOUT, null).orEmpty()
         prefs.edit(commit = true) { putString(KEY_LAYOUT, backup).putString(KEY_BACKUP, current) }
+        changed()
     }.isSuccess
 
     /**
@@ -61,7 +66,19 @@ object SafeModeLayout {
             if (!keepsBackup(current, backup)) putString(KEY_BACKUP, current)
             putString(KEY_LAYOUT, change(current))
         }
+        changed()
     }.isSuccess
+
+    /**
+     * A layout this process loaded before is loaded again. The change is written already:
+     * failing to load it (it shouldn't) doesn't make the reset fail; the next change through
+     * [LauncherPrefs] checks again.
+     */
+    private fun changed() {
+        runCatching { LauncherPrefs.storedLayoutChanged() }.onFailure { Log.w(TAG, "Can't load the changed layout", it) }
+    }
+
+    private const val TAG = "SafeModeLayout"
 
     /**
      * Whether a reset of [current] keeps the existing [backup] rather than replacing it:

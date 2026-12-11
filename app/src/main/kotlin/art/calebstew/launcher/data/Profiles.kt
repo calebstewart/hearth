@@ -73,6 +73,22 @@ fun mayRecordLaunch(kind: ProfileKind): Boolean = kind != ProfileKind.Private
 /** Whether an app may be placed on the home grid or dock. Not from private space, as on Pixel. */
 fun mayPlaceOnHome(kind: ProfileKind): Boolean = kind != ProfileKind.Private
 
+/**
+ * Whether items of [profile] may be placed on, or shown on, the home grid or dock: a listed
+ * profile ([isMainProfile]: the one Hearth runs in, always personal, even before the
+ * profiles are listed) whose kind is known and isn't private space. A profile whose type
+ * couldn't be read ([ProfileInfo.kindKnown] false) might be private space, so nothing of it
+ * goes on home, as nothing of it is added as a new install ([tracksNewInstalls]).
+ */
+fun mayPlaceOnHome(profile: ProfileInfo?, isMainProfile: Boolean = false): Boolean =
+    isMainProfile || (profile != null && profile.kindKnown && mayPlaceOnHome(profile.kind))
+
+/**
+ * The kind a placed item's profile counts as for [unavailableReason]: null (nothing can be
+ * said) if the profile isn't listed, or its kind isn't known.
+ */
+fun ProfileInfo?.knownKind(): ProfileKind? = this?.takeIf { it.kindKnown }?.kind
+
 /** Why an item placed on home or in the dock shows as a greyed placeholder. */
 enum class UnavailableReason {
     /** Its work profile is paused. Tapping offers to unpause. */

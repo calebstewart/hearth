@@ -16,6 +16,7 @@ import android.os.UserManager
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -135,10 +136,27 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
     }
 
     fun reload() {
-        scope.launch(reloadDispatcher) {
+        listInBackground {
             val now = System.currentTimeMillis()
             val profiles = queryProfiles()
             _state.value = AppsState(query(profiles), profiles, now)
+        }
+    }
+
+    /**
+     * Run [list] off the main thread, one listing at a time. A listing that fails (a system
+     * service throwing) is logged and leaves the last state as it was: the next change lists
+     * again. It must never crash home, whatever scope it runs in.
+     */
+    private fun listInBackground(list: () -> Unit) {
+        scope.launch(reloadDispatcher) {
+            try {
+                list()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Can't list apps", e)
+            }
         }
     }
 
@@ -148,7 +166,7 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
      * when locked" setting has no broadcast. Cheap: a few binder calls, no app lists.
      */
     fun refreshProfiles() {
-        scope.launch(reloadDispatcher) {
+        listInBackground {
             val now = System.currentTimeMillis()
             val profiles = queryProfiles()
             if (profiles != _state.value.profiles) _state.value = AppsState(query(profiles), profiles, now)

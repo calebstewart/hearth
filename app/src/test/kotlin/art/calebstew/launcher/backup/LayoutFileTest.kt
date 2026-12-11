@@ -28,6 +28,14 @@ class LayoutFileTest {
     }
 
     @Test
+    fun `the install that wrote a file round-trips, and is unknown when absent`() {
+        val contents = LayoutFile.Contents("", 0, emptyMap(), install = "abc-123")
+        assertEquals("abc-123", LayoutFile.decode(LayoutFile.encode(contents))!!.install)
+        assertNull(LayoutFile.decode("""{"format":"hearth-layout","version":1,"layout":""}""")!!.install)
+        assertNull(LayoutFile.decode("""{"format":"hearth-layout","version":1,"layout":"","install":5}""")!!.install)
+    }
+
+    @Test
     fun `a missing main profile serial stays unknown`() {
         assertNull(LayoutFile.decode(LayoutFile.encode(LayoutFile.Contents("", null, emptyMap())))!!.mainUser)
     }
