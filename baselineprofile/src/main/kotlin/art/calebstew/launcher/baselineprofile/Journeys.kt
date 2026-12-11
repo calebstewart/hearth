@@ -57,8 +57,10 @@ fun MacrobenchmarkScope.useHome() {
         device.waitForIdle()
     }
 
-    // Search: typing filters apps, shortcuts and the calculator as you go.
-    device.findObject(By.pkg(packageName).focused(true))?.let { field ->
+    // Search: typing filters apps, shortcuts and the calculator as you go. Scrolling the list
+    // unfocuses the field (as does swiping the drawer open with the keyboard setting off,
+    // #123): found by class rather than focus.
+    device.findObject(By.pkg(packageName).clazz("android.widget.EditText"))?.let { field ->
         for (query in listOf("c", "cl", "clo", "12*3")) {
             field.text = query
             device.waitForIdle()

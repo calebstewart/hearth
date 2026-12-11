@@ -137,6 +137,13 @@ class LauncherSettings(context: Context) {
      * isn't installed or its profile is off: the button then just doesn't show.
      */
     val pillApp: StateFlow<String?> = _pillApp.asStateFlow()
+    private val _keyboardOnSwipe = MutableStateFlow(prefs.getBoolean(KEY_KEYBOARD_ON_SWIPE, true))
+
+    /**
+     * Swiping the drawer open also focuses search and shows the keyboard, once it has settled
+     * open (#123). On by default, as Hearth always did; tapping the search pill always does.
+     */
+    val keyboardOnSwipe: StateFlow<Boolean> = _keyboardOnSwipe.asStateFlow()
 
     // Held in a field: SharedPreferences only keeps weak references to listeners.
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -158,6 +165,7 @@ class LauncherSettings(context: Context) {
             KEY_HIDDEN_IN_SEARCH -> _showHiddenInSearch.value = prefs.getBoolean(key, true)
             KEY_PILL_BUTTON -> _pillButton.value = PillButton.of(prefs.getString(key, null))
             KEY_PILL_APP -> _pillApp.value = prefs.getString(key, null)
+            KEY_KEYBOARD_ON_SWIPE -> _keyboardOnSwipe.value = prefs.getBoolean(key, true)
         }
     }
 
@@ -181,6 +189,7 @@ class LauncherSettings(context: Context) {
     fun setContactsSearch(on: Boolean) = prefs.edit { putBoolean(KEY_CONTACTS_SEARCH, on) }
 
     fun setShowHiddenInSearch(on: Boolean) = prefs.edit { putBoolean(KEY_HIDDEN_IN_SEARCH, on) }
+    fun setKeyboardOnSwipe(on: Boolean) = prefs.edit { putBoolean(KEY_KEYBOARD_ON_SWIPE, on) }
 
     /** What the pill's button does. The picked app stays stored, for choosing *App* again. */
     fun setPillButton(choice: PillButton) = prefs.edit { putString(KEY_PILL_BUTTON, choice.key) }
@@ -297,6 +306,7 @@ class LauncherSettings(context: Context) {
                 KEY_HIDDEN_IN_SEARCH to Boolean::class,
                 KEY_PILL_BUTTON to String::class,
                 KEY_PILL_APP to String::class,
+                KEY_KEYBOARD_ON_SWIPE to Boolean::class,
             )
 
         /**
@@ -312,6 +322,7 @@ class LauncherSettings(context: Context) {
          * restore maps it for this device ([PillApp.adopt]).
          */
         const val KEY_PILL_APP = "pill_app"
+        private const val KEY_KEYBOARD_ON_SWIPE = "drawer_keyboard_on_swipe"
         private const val KEY_GRID = "grid"
         private const val KEY_DOCK_SUGGESTIONS = "dock_suggestions"
         private const val KEY_DRAWER_SUGGESTIONS = "drawer_suggestions"
