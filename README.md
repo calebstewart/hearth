@@ -11,6 +11,11 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   starting or stopping soon, tomorrow's forecast in the evening, a running timer, the next alarm,
   Do Not Disturb, and what's playing. Turn it off, or any of its items, in its settings
   (long-press it → *Customise At a Glance*).
+- **Returning home** from an app (or turning the screen on): the home page, dock and At a
+  Glance grow from 92% and fade in over 280 ms, as Launcher3 does without Quickstep. Touches
+  work straight away; it's skipped with animations off (*Animator duration scale* at 0 or
+  *Remove animations*) and cut short if the drawer or a drag takes over. The app's own
+  closing animation is the system's.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
   place it on the home grid or dock. **Reflow**, as on Pixel: hold it over occupied home
   cells (anywhere but an icon's middle, which is for folders) and, after a moment, the items
