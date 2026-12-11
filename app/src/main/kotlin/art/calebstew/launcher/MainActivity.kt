@@ -144,8 +144,11 @@ class MainActivity : ComponentActivity() {
         // Home pressed while already visible (activities are paused, not stopped, before
         // onNewIntent): animate back to the home screen. From another app we were stopped,
         // and onStop already reset the drawer.
+        // Not when the pin sheet brings home forward for a drag from it (#124): that would
+        // cancel the drag.
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
-            intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)
+            intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME) &&
+            !isPinDrag(intent)
         ) {
             events.tryEmit(HomeEvent.HomePressed)
         }
@@ -230,8 +233,14 @@ class MainActivity : ComponentActivity() {
 
     private fun toast(@StringRes message: Int) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
-    private companion object {
-        const val TAG = "MainActivity"
-        const val REQUEST_CONFIGURE_WIDGET = 0x4ea9
+    companion object {
+        private const val TAG = "MainActivity"
+        private const val REQUEST_CONFIGURE_WIDGET = 0x4ea9
+
+        /** Set on the intent that brings home forward for a drag from the pin sheet (#124). */
+        const val EXTRA_PIN_DRAG = "art.calebstew.launcher.extra.PIN_DRAG"
+
+        /** Never throws: anyone can send home an intent, with extras that can't be read. */
+        private fun isPinDrag(intent: Intent): Boolean = runCatching { intent.getBooleanExtra(EXTRA_PIN_DRAG, false) }.getOrDefault(false)
     }
 }

@@ -459,7 +459,25 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * @return [to] with its page renumbered for any empty page the move removed (the page
      *   to show afterwards), or null if the drop was rejected.
      */
-    fun drop(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean = false, reflow: Boolean = false): ItemPos? {
+    fun drop(item: WorkspaceItem, origin: ItemOrigin, to: ItemPos, intoFolder: Boolean = false, reflow: Boolean = false): ItemPos? =
+        drop(item, origin, to, intoFolder, reflow) { pinned.pin(it) }
+
+    /**
+     * Drop shortcut [item], dragged from the pin sheet (`PinDrag`, #124), at [to], as [drop]
+     * does a new one. It's pinned by [accept]ing the app's request, only once the drop is
+     * known to be possible; if that fails, it isn't placed.
+     */
+    fun dropPinRequest(item: WorkspaceItem.Shortcut, accept: () -> Boolean, to: ItemPos, intoFolder: Boolean = false, reflow: Boolean = false): ItemPos? =
+        drop(item, ItemOrigin.New, to, intoFolder, reflow) { accept() }
+
+    private fun drop(
+        item: WorkspaceItem,
+        origin: ItemOrigin,
+        to: ItemPos,
+        intoFolder: Boolean,
+        reflow: Boolean,
+        pin: (ShortcutKey) -> Boolean,
+    ): ItemPos? {
         var landed = to
         val ok = prefs.updateWorkspace { ws ->
             dropResult(ws, item, origin, to, intoFolder, reflow = reflow)
@@ -467,7 +485,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 // A shortcut dragged out of an app's menu is pinned now that it has somewhere
                 // to go; if it can't be, it isn't placed (it would only be dropped again as
                 // no longer pinned).
-                ?.takeIf { item !is WorkspaceItem.Shortcut || origin !is ItemOrigin.New || pinned.pin(item.key) }
+                ?.takeIf { item !is WorkspaceItem.Shortcut || origin !is ItemOrigin.New || pin(item.key) }
                 ?.also { landed = to.copy(page = it.pageAfterRemovingEmpty(to.page)) }
         }
         return if (ok) landed else null
