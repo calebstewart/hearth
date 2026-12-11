@@ -28,10 +28,15 @@ class IconCache(context: Context) {
     /** A shortcut's icon can change while its key stays the same. */
     private data class ShortcutVersion(val key: ShortcutKey, val changed: Long)
 
-    fun peek(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap? = cache.get(Key(app.key, sizePx, style))
+    /** An archived app's icon (with the system's restore overlay) is another icon than once it's restored. */
+    private data class Archived(val key: AppKey)
+
+    private fun AppEntry.iconId(): Any = if (isArchived) Archived(key) else key
+
+    fun peek(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap? = cache.get(Key(app.iconId(), sizePx, style))
 
     suspend fun icon(app: AppEntry, sizePx: Int, style: IconStyle): ImageBitmap {
-        val key = Key(app.key, sizePx, style)
+        val key = Key(app.iconId(), sizePx, style)
         return cache.get(key) ?: withContext(Dispatchers.IO) {
             renderer.render(app.info.getIcon(density), app.key.user, sizePx, style).asImageBitmap()
                 .also { cache.put(key, it) }
