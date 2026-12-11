@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,18 +60,35 @@ internal val LabelHeight = IconLabelGap + IconLabelLineHeight.value.dp
 /** Icons never shrink below this, even if the cell is smaller. */
 internal val MinIconSize = 24.dp
 
+/**
+ * On home in portrait, icons shrink down to this to keep their labels; in shorter cells the
+ * label goes instead, and the icon fits the cell alone (#109).
+ */
+internal val MinLabelledIconSize = 40.dp
+
+/** How far below an icon its label reaches ([LabelHeight]), at [density]'s font scale. */
+internal fun labelHeight(density: Density): Dp = IconLabelGap + with(density) { IconLabelLineHeight.toDp() }
+
 /** How an icon is drawn in a cell: its size, and whether its label shows. */
 internal data class IconFit(val size: Dp, val showLabel: Boolean)
 
 /**
- * The largest icon (up to [IconSize]) that fits a [cellW] x [cellH] cell. The label shows only
- * if there's room for it under a full-size icon; otherwise the icon shrinks to fit alone, as
- * Launcher3 drops workspace labels in landscape on phones.
+ * The largest icon (up to [IconSize]) that fits a [cellW] x [cellH] cell, with a label
+ * [labelHeight] tall under it. The label shows if the icon above it can still be at least
+ * [minLabelled]; otherwise it goes, and the icon fits the cell alone. Narrow cells shrink the
+ * icon but keep the label (it ellipsizes).
+ *
+ * Home in portrait shrinks icons down to [MinLabelledIconSize] before dropping labels. In
+ * landscape ([minLabelled] = [IconSize]) labels go as soon as a full-size icon and its label
+ * don't fit, as Launcher3 drops workspace labels in landscape on phones.
  */
-internal fun fitIcon(cellW: Dp, cellH: Dp): IconFit {
+internal fun fitIcon(cellW: Dp, cellH: Dp, labelHeight: Dp = LabelHeight, minLabelled: Dp = MinLabelledIconSize): IconFit {
     val padded = IconPadding * 2
-    val labelled = cellH >= IconSize + padded + LabelHeight
-    val height = if (labelled) cellH - padded - LabelHeight else cellH - padded
+    val labelled = cellH - padded - labelHeight >= minLabelled
+    val height = if (labelled) cellH - padded - labelHeight else cellH - padded
     val size = minOf(IconSize, height, cellW - padded).coerceAtLeast(MinIconSize)
     return IconFit(size, labelled)
 }
+
+/** An unlabelled dock icon in a slot [slotW] wide: as big as fits, up to [IconSize]. The dock's row is as tall as its icons. */
+internal fun fitDockIcon(slotW: Dp): Dp = minOf(IconSize, slotW - IconPadding * 2).coerceAtLeast(MinIconSize)

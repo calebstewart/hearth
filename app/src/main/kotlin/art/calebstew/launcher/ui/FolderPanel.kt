@@ -550,7 +550,7 @@ private data class FolderLayout(val columns: Int, val rows: Int, val pages: Int,
  * up to about [PAGE_SIZE] items a page. The grid is never bigger than the panel.
  */
 private fun folderLayout(count: Int, maxWidth: Dp, maxHeight: Dp, nameHeight: Dp, density: Density): FolderLayout {
-    val label = IconLabelGap + with(density) { IconLabelLineHeight.toDp() }
+    val label = labelHeight(density)
     val minCellWidth = IconSize + IconPadding * 2 + CELL_SLACK
     val minCellHeight = IconSize + IconPadding * 2 + label
     val gridWidth = (maxWidth - PANEL_PADDING_X * 2).coerceAtLeast(0.dp)
