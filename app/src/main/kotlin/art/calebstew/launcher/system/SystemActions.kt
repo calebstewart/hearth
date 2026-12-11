@@ -221,7 +221,34 @@ class SystemActions(private val context: Context) {
         voice = firstResolving(voiceSearchIntents()),
         lens = firstResolving(lensIntents())
             ?: runCatching { context.packageManager.getLaunchIntentForPackage(LENS_APP) }.getOrNull(),
+        playStore = firstResolving(playStoreIntents(PLAY_PROBE_QUERY)) != null,
     )
+
+    /**
+     * Search Google Play for [query]: in the Play Store app, else Google Play's search page in
+     * the browser. Hearth itself sends nothing anywhere; the app or page that opens does the
+     * searching. A toast if neither opens.
+     */
+    fun searchPlayStore(query: String): Boolean {
+        val q = query.trim()
+        if (q.isEmpty()) return false
+        return context.startFirstOrToast(playStoreIntents(q), R.string.play_store_search_failed)
+    }
+
+    private fun playStoreIntents(query: String): List<Intent> = listOf(
+        Intent(Intent.ACTION_VIEW, WebSearch.playStoreUri(query).toUri()).setPackage(PLAY_STORE),
+        Intent(Intent.ACTION_VIEW, WebSearch.playStoreWebUrl(query).toUri()).addCategory(Intent.CATEGORY_BROWSABLE),
+    ).map { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+
+    /** The Settings screens drawer search may offer (see [resolveSettingsScreens]). Off the main thread. */
+    fun settingsScreens(): List<SettingsShortcut> = resolveSettingsScreens(context)
+
+    /** Whether developer options are on, for search's *Developer options* row. */
+    fun developerOptionsOn(): Boolean = developerOptionsEnabled(context)
+
+    /** Open a Settings screen from search. A toast if it didn't open. */
+    fun openSettingsScreen(shortcut: SettingsShortcut): Boolean =
+        context.startFirstOrToast(listOf(Intent(shortcut.intent)), R.string.open_settings_failed)
 
     /**
      * Voice search, preferring the Google app's (it then shows the results itself): its
@@ -308,8 +335,17 @@ class SystemActions(private val context: Context) {
 
         /** The standalone Google Lens app, on phones that have it. */
         const val LENS_APP = "com.google.ar.lens"
+
+        /** The Play Store app, whose `market://search` the "Search in Play Store" row opens. */
+        const val PLAY_STORE = "com.android.vending"
+
+        /** Any query, to check whether a Play Store search would open (never started). */
+        const val PLAY_PROBE_QUERY = "apps"
     }
 }
 
-/** What the search pill's mic and Lens buttons start; null hides the button. */
-data class SearchEntryPoints(val voice: Intent? = null, val lens: Intent? = null)
+/**
+ * What the search pill's mic and Lens buttons start (null hides the button), and whether
+ * drawer search's "Search in Play Store" row can open anything ([SystemActions.searchPlayStore]).
+ */
+data class SearchEntryPoints(val voice: Intent? = null, val lens: Intent? = null, val playStore: Boolean = false)

@@ -1,0 +1,289 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Drawer search's Settings rows (#119, system/SettingsScreens.kt): each screen's title, as
+    the Settings app names it, and keywords people might type instead. Keywords match from
+    the start of any of their words, ignoring case and accents, so "dark" finds "dark theme";
+    translations should use the words people would search for in that language.
+-->
+<resources>
+    <!-- Secondary line of a Settings search result: where it opens. -->
+    <string name="settings_result_source">Settings</string>
+    <!-- Search results row under "Search on Google": searches the Play Store for the typed text. -->
+    <string name="search_play_store">Search “%1$s” in Play Store</string>
+    <string name="play_store_search_failed">Couldn\'t open the Play Store</string>
+
+    <string name="settings_wifi">Wi-Fi</string>
+    <string-array name="settings_wifi_keywords">
+        <item>wifi</item>
+        <item>wireless</item>
+        <item>wlan</item>
+        <item>internet</item>
+        <item>network</item>
+        <item>hotspot</item>
+    </string-array>
+
+    <string name="settings_bluetooth">Bluetooth</string>
+    <string-array name="settings_bluetooth_keywords">
+        <item>bt</item>
+        <item>pair</item>
+        <item>headphones</item>
+        <item>earbuds</item>
+        <item>connected devices</item>
+    </string-array>
+
+    <string name="settings_mobile_network">Mobile network</string>
+    <string-array name="settings_mobile_network_keywords">
+        <item>mobile data</item>
+        <item>cellular</item>
+        <item>SIM</item>
+        <item>carrier</item>
+        <item>roaming</item>
+        <item>APN</item>
+        <item>4G</item>
+        <item>5G</item>
+        <item>LTE</item>
+    </string-array>
+
+    <string name="settings_network">Network &amp; internet</string>
+    <string-array name="settings_network_keywords">
+        <item>connections</item>
+        <item>ethernet</item>
+        <item>private DNS</item>
+        <item>data saver</item>
+    </string-array>
+
+    <string name="settings_data_usage">Data usage</string>
+    <string-array name="settings_data_usage_keywords">
+        <item>mobile data</item>
+        <item>data limit</item>
+        <item>data warning</item>
+    </string-array>
+
+    <string name="settings_airplane_mode">Airplane mode</string>
+    <string-array name="settings_airplane_mode_keywords">
+        <item>flight mode</item>
+        <item>aeroplane mode</item>
+        <item>offline</item>
+    </string-array>
+
+    <string name="settings_nfc">NFC</string>
+    <string-array name="settings_nfc_keywords">
+        <item>tap to pay</item>
+        <item>contactless</item>
+        <item>near field</item>
+        <item>payments</item>
+    </string-array>
+
+    <string name="settings_cast">Cast</string>
+    <string-array name="settings_cast_keywords">
+        <item>screen mirroring</item>
+        <item>chromecast</item>
+        <item>project screen</item>
+    </string-array>
+
+    <string name="settings_vpn">VPN</string>
+    <string-array name="settings_vpn_keywords">
+        <item>virtual private network</item>
+        <item>proxy</item>
+    </string-array>
+
+    <string name="settings_display">Display</string>
+    <string-array name="settings_display_keywords">
+        <item>screen</item>
+        <item>brightness</item>
+        <item>adaptive brightness</item>
+        <item>dark theme</item>
+        <item>dark mode</item>
+        <item>screen timeout</item>
+        <item>font size</item>
+        <item>display size</item>
+        <item>auto-rotate</item>
+        <item>refresh rate</item>
+    </string-array>
+
+    <string name="settings_night_light">Night Light</string>
+    <string-array name="settings_night_light_keywords">
+        <item>blue light</item>
+        <item>eye comfort</item>
+        <item>night mode</item>
+        <item>warm colors</item>
+    </string-array>
+
+    <string-array name="settings_wallpaper_keywords">
+        <item>wallpaper</item>
+        <item>background</item>
+        <item>theme</item>
+        <item>colors</item>
+        <item>colours</item>
+    </string-array>
+
+    <string name="settings_sound">Sound &amp; vibration</string>
+    <string-array name="settings_sound_keywords">
+        <item>volume</item>
+        <item>ringtone</item>
+        <item>vibrate</item>
+        <item>silent</item>
+        <item>audio</item>
+        <item>haptics</item>
+    </string-array>
+
+    <string name="settings_notifications">Notifications</string>
+    <string-array name="settings_notifications_keywords">
+        <item>alerts</item>
+        <item>app notifications</item>
+        <item>notification dots</item>
+        <item>lock screen</item>
+    </string-array>
+
+    <string name="settings_do_not_disturb">Do Not Disturb</string>
+    <string-array name="settings_do_not_disturb_keywords">
+        <item>DND</item>
+        <item>quiet</item>
+        <item>silence</item>
+        <item>modes</item>
+        <item>focus</item>
+    </string-array>
+
+    <string name="settings_battery">Battery</string>
+    <string-array name="settings_battery_keywords">
+        <item>power</item>
+        <item>battery usage</item>
+        <item>charging</item>
+        <item>battery percentage</item>
+    </string-array>
+
+    <string name="settings_battery_saver">Battery Saver</string>
+    <string-array name="settings_battery_saver_keywords">
+        <item>power saving</item>
+        <item>low power</item>
+        <item>extend battery</item>
+    </string-array>
+
+    <string name="settings_storage">Storage</string>
+    <string-array name="settings_storage_keywords">
+        <item>space</item>
+        <item>free up space</item>
+        <item>disk</item>
+        <item>files</item>
+    </string-array>
+
+    <string name="settings_apps">Apps</string>
+    <string-array name="settings_apps_keywords">
+        <item>applications</item>
+        <item>app info</item>
+        <item>uninstall</item>
+        <item>force stop</item>
+        <item>permissions</item>
+    </string-array>
+
+    <string name="settings_default_apps">Default apps</string>
+    <string-array name="settings_default_apps_keywords">
+        <item>default browser</item>
+        <item>home app</item>
+        <item>launcher</item>
+        <item>phone app</item>
+        <item>SMS app</item>
+    </string-array>
+
+    <string name="settings_location">Location</string>
+    <string-array name="settings_location_keywords">
+        <item>GPS</item>
+        <item>location services</item>
+    </string-array>
+
+    <string name="settings_security">Security</string>
+    <string-array name="settings_security_keywords">
+        <item>screen lock</item>
+        <item>password</item>
+        <item>PIN</item>
+        <item>pattern</item>
+        <item>fingerprint</item>
+        <item>face unlock</item>
+        <item>biometrics</item>
+    </string-array>
+
+    <string name="settings_privacy">Privacy</string>
+    <string-array name="settings_privacy_keywords">
+        <item>permission manager</item>
+        <item>camera access</item>
+        <item>microphone access</item>
+        <item>ads</item>
+    </string-array>
+
+    <string name="settings_accounts">Passwords &amp; accounts</string>
+    <string-array name="settings_accounts_keywords">
+        <item>accounts</item>
+        <item>sync</item>
+        <item>Google account</item>
+        <item>autofill</item>
+    </string-array>
+
+    <string name="settings_accessibility">Accessibility</string>
+    <string-array name="settings_accessibility_keywords">
+        <item>TalkBack</item>
+        <item>screen reader</item>
+        <item>magnification</item>
+        <item>captions</item>
+        <item>color correction</item>
+        <item>high contrast</item>
+        <item>Select to Speak</item>
+    </string-array>
+
+    <string name="settings_languages">Languages</string>
+    <string-array name="settings_languages_keywords">
+        <item>language</item>
+        <item>locale</item>
+        <item>region</item>
+    </string-array>
+
+    <string name="settings_keyboard">On-screen keyboard</string>
+    <string-array name="settings_keyboard_keywords">
+        <item>keyboard</item>
+        <item>input method</item>
+        <item>typing</item>
+        <item>Gboard</item>
+    </string-array>
+
+    <string name="settings_date_time">Date &amp; time</string>
+    <string-array name="settings_date_time_keywords">
+        <item>clock</item>
+        <item>time zone</item>
+        <item>timezone</item>
+        <item>24-hour format</item>
+    </string-array>
+
+    <string name="settings_developer_options">Developer options</string>
+    <string-array name="settings_developer_options_keywords">
+        <item>USB debugging</item>
+        <item>ADB</item>
+        <item>animation scale</item>
+    </string-array>
+
+    <string name="settings_system_update">System update</string>
+    <string-array name="settings_system_update_keywords">
+        <item>software update</item>
+        <item>upgrade</item>
+        <item>Android version</item>
+    </string-array>
+
+    <string name="settings_about_phone">About phone</string>
+    <string-array name="settings_about_phone_keywords">
+        <item>device name</item>
+        <item>phone number</item>
+        <item>model</item>
+        <item>build number</item>
+        <item>IMEI</item>
+        <item>Android version</item>
+    </string-array>
+
+    <!-- Hearth's own settings (title: home_settings). -->
+    <string-array name="settings_home_keywords">
+        <item>Hearth</item>
+        <item>launcher</item>
+        <item>home screen</item>
+        <item>app drawer</item>
+        <item>icons</item>
+        <item>grid</item>
+        <item>At a Glance</item>
+    </string-array>
+</resources>
