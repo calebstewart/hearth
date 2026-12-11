@@ -42,6 +42,14 @@ object WidgetCatalog {
             .map { it.second }
     }
 
+    /**
+     * The groups of one app in one profile ([pkg] and [owner]), for the picker opened from
+     * that app's *Widgets* menu entry: never another profile's copy of the same app. Null
+     * [pkg] keeps every group.
+     */
+    fun <G, U> forApp(groups: List<G>, pkg: String?, owner: U?, packageName: (G) -> String, user: (G) -> U): List<G> =
+        if (pkg == null) groups else groups.filter { packageName(it) == pkg && user(it) == owner }
+
     /** 0: starts with [q]; 1: a word starts with it; 2: contains it; null: no match. */
     private fun rank(label: String, q: String): Int? {
         val l = normalizeForSearch(label)

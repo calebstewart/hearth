@@ -78,7 +78,12 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   (personal and work, never private space) with previews and sizes. A search field filters
   them by app or widget name (ignoring case and accents), and a *Suggested* section leads
   with widgets from the apps you use most (the same predictions as the app suggestions),
-  topped up with common ones such as clock, calendar and weather. Tap one to add it to
+  topped up with common ones such as clock, calendar and weather. An app with widgets
+  also has *Widgets* in its long-press menu (home, dock, drawer or folder; also a screen
+  reader action), as on Pixel: it closes the menu and the drawer and opens the picker on
+  that app's widgets alone (that profile's copy), under a header naming it with *All
+  widgets* to show the rest. Never for private space apps. Which apps have widgets is
+  looked up off the main thread and again as apps or widget providers change. Tap one to add it to
   the first home area it fits (a new page if none has room), or touch & hold it and drag
   it to a chosen spot: the picker steps aside, an outline shows the widget's footprint,
   and holding at the edge turns the page. Only after a drop on a home cell is the widget
