@@ -150,6 +150,27 @@ class WidgetSelectionUiTest {
         assertTrue(ui.selection is WidgetSelection.Selected)
     }
 
+    // #122: a tap that only deselects a widget isn't the wallpaper's
+
+    @Test
+    fun `the background's tap sees the selection from before its touch deselected it`() {
+        val ui = widgetUi()
+        ui.selection = WidgetSelection.Selected(1)
+        val seen = mutableListOf<Boolean>()
+        rule.setContent {
+            val root = remember { arrayOfNulls<LayoutCoordinates>(1) }
+            Box(Modifier.fillMaxSize().onGloballyPositioned { root[0] = it }.deselectsWidgetElsewhere(ui) { root[0] }) {
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onTap = { seen += ui.selectedAtDown }) })
+            }
+        }
+        rule.onRoot().performTouchInput { click(center) }
+        rule.waitForIdle()
+        assertEquals(WidgetSelection.None, ui.selection)
+        rule.onRoot().performTouchInput { click(center) }
+        rule.waitForIdle()
+        assertEquals(listOf(true, false), seen)
+    }
+
     // #55
 
     @Test
