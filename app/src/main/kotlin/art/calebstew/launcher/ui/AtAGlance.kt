@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -94,7 +95,8 @@ import java.util.Date
  * 12 hours, and Do Not Disturb when it's on. Each item is hidden when it doesn't apply or
  * isn't permitted.
  *
- * Each item opens its app or settings when tapped. Long-pressing any of them calls
+ * Each item opens its app or settings when tapped; the weather opens [ForecastSheet], built
+ * from the cached reading (there's no standard intent for "the weather app"). Long-pressing any of them calls
  * [onLongPress] (the home menu): as tap targets they'd otherwise swallow the background's
  * long-press. Everything refreshes only while home is visible (STARTED): a once-a-minute
  * tick (date, event countdown, alarm window), calendar changes, alarm and Do Not Disturb
@@ -119,6 +121,7 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     var nowPlaying by remember { mutableStateOf<NowPlaying?>(null) }
     var alarm by remember { mutableStateOf<NextAlarm?>(null) }
     var doNotDisturb by remember { mutableStateOf(false) }
+    var forecastOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(lifecycleOwner, calendar, weatherRepo) {
         // STARTED rather than RESUMED so it stays current in multi-window. Coming back to
@@ -198,7 +201,7 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
             )
             weather?.takeIf { location != null && WeatherCachePolicy.isDisplayable(it, now) }?.let { w ->
                 Spacer(Modifier.size(12.dp))
-                WeatherChip(w, fahrenheit = glance.useFahrenheit(unit), style = style)
+                WeatherChip(w, fahrenheit = glance.useFahrenheit(unit), style = style, onLongPress = onLongPress) { forecastOpen = true }
             }
             alarm?.takeIf { AlarmSelection.shows(it.triggerAtMillis, now) }?.let { a ->
                 Spacer(Modifier.size(12.dp))
@@ -208,6 +211,19 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
                 Spacer(Modifier.size(8.dp))
                 DoNotDisturbChip(style, onLongPress) { GlanceSystem.openDoNotDisturbSettings(context) }
             }
+        }
+    }
+
+    if (forecastOpen) {
+        val loc = location
+        val w = weather?.takeIf { WeatherCachePolicy.isDisplayable(it, now) }
+        if (loc == null || w == null) {
+            // Weather turned off, or the reading went too old, while the sheet was open.
+            SideEffect { forecastOpen = false }
+        } else {
+            // Read with the reading it was saved with; decoded only now, not at start-up.
+            val forecast = remember(w.fetchedAtMillis) { glance.forecast() }
+            ForecastSheet(loc, w, forecast, fahrenheit = glance.useFahrenheit(unit), now = now, onDismiss = { forecastOpen = false })
         }
     }
 }
@@ -320,11 +336,13 @@ private fun EventLine(event: EventInstance, now: Long, onClick: () -> Unit, onLo
 }
 
 @Composable
-private fun WeatherChip(weather: CurrentWeather, fahrenheit: Boolean, style: TextStyle) {
+private fun WeatherChip(weather: CurrentWeather, fahrenheit: Boolean, style: TextStyle, onLongPress: () -> Unit, onClick: () -> Unit) {
     val temperature = displayTemperature(weather.temperatureC, fahrenheit).let { stringResource(it.format, it.degrees) }
     val description = stringResource(R.string.weather_description, stringResource(weather.condition.label), temperature)
     Row(
-        Modifier.clearAndSetSemantics { contentDescription = description },
+        Modifier
+            .tappable(stringResource(R.string.open_forecast), stringResource(R.string.home_options), onLongPress, onClick)
+            .clearAndSetSemantics { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         WeatherGlyph(weather.condition, weather.isDay, Modifier.size(22.dp))

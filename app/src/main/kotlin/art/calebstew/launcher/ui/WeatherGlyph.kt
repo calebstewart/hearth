@@ -36,6 +36,12 @@ fun WeatherGlyph(condition: WeatherCondition, isDay: Boolean, modifier: Modifier
     }
 }
 
+/** The same symbol in one [color] without the shadow, for use on a surface (the forecast sheet). */
+@Composable
+fun WeatherGlyph(condition: WeatherCondition, isDay: Boolean, color: Color, modifier: Modifier = Modifier) {
+    Glyph(condition, isDay, color, modifier)
+}
+
 @Composable
 private fun Glyph(condition: WeatherCondition, isDay: Boolean, color: Color, modifier: Modifier) {
     // Offscreen so BlendMode.Clear can cut a gap between a cloud and what's behind it.
