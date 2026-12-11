@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import art.calebstew.launcher.ui.HomeEvent
 import art.calebstew.launcher.ui.HomeReveal
 import art.calebstew.launcher.ui.HomeScreen
+import art.calebstew.launcher.ui.PinDrags
 import art.calebstew.launcher.ui.LauncherTheme
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.pendingOnCreate
@@ -257,6 +258,11 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_PIN_DRAG = "art.calebstew.launcher.extra.PIN_DRAG"
 
         /** Never throws: anyone can send home an intent, with extras that can't be read. */
-        private fun isPinDrag(intent: Intent): Boolean = runCatching { intent.getBooleanExtra(EXTRA_PIN_DRAG, false) }.getOrDefault(false)
+        /**
+         * The pin sheet's home intent for a drag from it. Anyone can send home an intent, so
+         * the extra counts only while a pin drag has just begun in this process.
+         */
+        private fun isPinDrag(intent: Intent): Boolean =
+            PinDrags.starting && runCatching { intent.getBooleanExtra(EXTRA_PIN_DRAG, false) }.getOrDefault(false)
     }
 }

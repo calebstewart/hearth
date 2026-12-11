@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
+import android.os.Build
 import android.os.Bundle
 import android.os.UserHandle
 import android.util.Log
@@ -211,8 +212,17 @@ class AddShortcutActivity : ComponentActivity() {
         if (addTapped) return false
         val item = WorkspaceItem.Shortcut(ShortcutKey(shortcut.`package`, shortcut.id, shortcut.userHandle))
         val drag = PinDrags.begin(item, icon) { request.isValid && request.accept() }
-        // Same app, so no DRAG_FLAG_GLOBAL: other apps' windows never see it.
-        val started = runCatching { view.startDragAndDrop(PinDrags.clipData(drag), InvisibleDragShadow(view), null, 0) }
+        // Home's window is another window than this sheet's: without a global flag the system
+        // delivers a drag only to the window it started in (DragState.isValidDropTarget), so
+        // home would never see it. From Android 15, only this app's windows see it; before
+        // that other apps' windows may too, but they get nothing useful: no content, and an
+        // id that's random and means something only in this process (PinDrags.find).
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            View.DRAG_FLAG_GLOBAL_SAME_APPLICATION
+        } else {
+            View.DRAG_FLAG_GLOBAL
+        }
+        val started = runCatching { view.startDragAndDrop(PinDrags.clipData(drag), InvisibleDragShadow(view), null, flags) }
             .onFailure { Log.w(TAG, "starting the drag of ${shortcut.id} failed", it) }
             .getOrDefault(false)
         if (!started) {

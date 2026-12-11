@@ -36,6 +36,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /**
  * A shortcut dragged from the pin sheet onto home (#124), on the real home screen
@@ -136,6 +138,35 @@ class PinDragTest {
 
         assertEquals(1, accepts)
         assertEquals(listOf(ItemPos(Home, 1, 0, 0)), shortcutsPlaced())
+    }
+
+    @Test
+    fun `the extra on a home intent counts only while a pin drag is starting`() = launch { scenario ->
+        val drag = beginPinDrag()
+        val at = secondCell()
+        send(scenario, DragEvent.ACTION_DRAG_STARTED, drag, at)
+        // Long after the sheet's own intent could come: this one is anyone's, and Home
+        // pressed, which cancels the drag.
+        ShadowSystemClock.advanceBy(Duration.ofMillis(PinDrags.START_WINDOW_MS + 1))
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).putExtra(MainActivity.EXTRA_PIN_DRAG, true)
+        scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, home) }
+        compose.waitForIdle()
+        send(scenario, DragEvent.ACTION_DRAG_LOCATION, drag, at)
+        send(scenario, DragEvent.ACTION_DROP, drag, at)
+        send(scenario, DragEvent.ACTION_DRAG_ENDED, drag, at)
+
+        assertEquals(0, accepts)
+        assertTrue(shortcutsPlaced().isEmpty())
+    }
+
+    @Test
+    fun `a pin drag that didn't reach home in time can't be taken up later`() {
+        val drag = PinDrags.begin(WorkspaceItem.Shortcut(ShortcutKey("p", "s", android.os.Process.myUserHandle())), null) { true }
+        val description = PinDrags.clipData(drag).description
+        assertEquals(drag, PinDrags.find(description))
+        ShadowSystemClock.advanceBy(Duration.ofMillis(PinDrags.START_WINDOW_MS + 1))
+        assertNull(PinDrags.find(description))
+        PinDrags.end(drag)
     }
 
     @Test

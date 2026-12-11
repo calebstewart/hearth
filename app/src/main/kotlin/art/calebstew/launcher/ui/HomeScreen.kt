@@ -215,7 +215,6 @@ fun HomeScreen(
         }
     }
 
-    val context = LocalContext.current
     LaunchedEffect(events) {
         events.collect {
             if (it == HomeEvent.Returned) {

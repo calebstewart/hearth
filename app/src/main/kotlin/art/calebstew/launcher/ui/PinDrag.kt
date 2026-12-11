@@ -18,7 +18,8 @@ import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import art.calebstew.launcher.data.WorkspaceItem
-import java.util.concurrent.atomic.AtomicLong
+import android.os.SystemClock
+import java.security.SecureRandom
 
 /**
  * A shortcut another app asked to pin, dragged from the pin sheet (`AddShortcutActivity`)
@@ -57,14 +58,33 @@ object PinDrags {
     /** What a pin drag carries, so home tells it from any other drag. */
     const val MIME_TYPE = "application/vnd.art.calebstew.launcher.pin-shortcut"
 
-    private val ids = AtomicLong()
+    /**
+     * How long after [begin] home may still take a pin drag up. The system hands the drag to
+     * home's window as it appears, well within this; a drag that never reached home must not
+     * be found by a later one.
+     */
+    const val START_WINDOW_MS = 10_000L
+
+    /** Ids aren't guessable, so another app's drag can't pose as a pin drag. */
+    private val random = SecureRandom()
 
     @Volatile
     private var current: PinDrag? = null
 
+    @Volatile
+    private var begunAt = 0L
+
     /** A new pin drag, replacing any earlier one (which never reached home). */
+    @Synchronized
     fun begin(item: WorkspaceItem.Shortcut, icon: ImageBitmap?, accept: () -> Boolean): PinDrag =
-        PinDrag(ids.incrementAndGet(), item, icon, accept).also { current = it }
+        PinDrag(random.nextLong(), item, icon, accept).also {
+            begunAt = SystemClock.uptimeMillis()
+            current = it
+        }
+
+    /** Whether a pin drag has just begun, and home may be about to take it up. */
+    val starting: Boolean
+        get() = current != null && SystemClock.uptimeMillis() - begunAt <= START_WINDOW_MS
 
     /** The drag's data: no content, just the [PinDrag.id] as the label. */
     fun clipData(drag: PinDrag): ClipData =
@@ -72,6 +92,7 @@ object PinDrags {
 
     /** The pin drag that [description] (a drag's) is of, if it's still in progress. */
     fun find(description: ClipDescription?): PinDrag? {
+        if (!starting) return null
         val drag = current ?: return null
         if (description == null || !description.hasMimeType(MIME_TYPE)) return null
         return drag.takeIf { description.label?.toString() == it.id.toString() }
