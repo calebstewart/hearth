@@ -66,7 +66,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -439,25 +438,21 @@ private fun FolderItem(vm: LauncherViewModel, ui: FolderUi, tile: Tile.Folder, p
     val hidden = drag.isDragSource(tile.folder.id, index)
     val remove = listOf(IconMenuAction(R.string.remove) { vm.removeFromFolder(pos, index, item) })
 
-    // For screen readers, instead of dragging.
+    // For screen readers, instead of dragging (the icon adds its menu's Remove after them).
     val count = tile.children.size
     val earlier = stringResource(R.string.move_earlier)
     val later = stringResource(R.string.move_later)
     val toHome = stringResource(R.string.move_to_home_screen)
-    val removeLabel = stringResource(R.string.remove)
-    val actions = Modifier.semantics(mergeDescendants = true) {
-        customActions = buildList {
-            if (index > 0) add(CustomAccessibilityAction(earlier) { vm.moveInFolder(pos, index, index - 1, item) })
-            if (index < count - 1) add(CustomAccessibilityAction(later) { vm.moveInFolder(pos, index, index + 1, item) })
-            add(CustomAccessibilityAction(toHome) { vm.moveOutOfFolder(pos, index, item) != null })
-            add(CustomAccessibilityAction(removeLabel) { vm.removeFromFolder(pos, index, item) })
-        }
+    val actions = buildList {
+        if (index > 0) add(CustomAccessibilityAction(earlier) { vm.moveInFolder(pos, index, index - 1, item) })
+        if (index < count - 1) add(CustomAccessibilityAction(later) { vm.moveInFolder(pos, index, index + 1, item) })
+        add(CustomAccessibilityAction(toHome) { vm.moveOutOfFolder(pos, index, item) != null })
     }
     when (child) {
         is Tile.App -> AppIcon(
             app = child.app,
             vm = vm,
-            modifier = actions,
+            a11yActions = actions,
             onWallpaper = false,
             showLabel = icon.showLabel,
             iconSize = icon.size,
@@ -470,7 +465,7 @@ private fun FolderItem(vm: LauncherViewModel, ui: FolderUi, tile: Tile.Folder, p
             shortcut = child.shortcut,
             dragSource = source,
             vm = vm,
-            modifier = actions,
+            a11yActions = actions,
             showLabel = icon.showLabel,
             iconSize = icon.size,
             hidden = hidden,
@@ -481,7 +476,7 @@ private fun FolderItem(vm: LauncherViewModel, ui: FolderUi, tile: Tile.Folder, p
         is Tile.Unavailable -> UnavailableIcon(
             tile = child,
             vm = vm,
-            modifier = actions,
+            a11yActions = actions,
             showLabel = icon.showLabel,
             iconSize = icon.size,
             menuActions = remove,

@@ -28,6 +28,8 @@ import android.content.pm.ShortcutInfo
 import android.database.ContentObserver
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.graphics.Rect
+import android.os.Bundle
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -40,6 +42,7 @@ import android.os.UserManager
 import android.provider.CalendarContract
 import android.service.notification.StatusBarNotification
 import android.text.SpannableString
+import android.view.accessibility.AccessibilityManager
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.LauncherPrefs
@@ -207,6 +210,9 @@ class FakeDevice(private val app: Application) {
             .commit()
     }
 
+    /** An accessibility service (a screen reader) turned on or off. */
+    fun setAccessibilityOn(on: Boolean) = shadowOf(app.getSystemService(AccessibilityManager::class.java)).setEnabled(on)
+
     fun grantCalendar() = shadowOf(app).grantPermissions(Manifest.permission.READ_CALENDAR)
 
     /**
@@ -368,10 +374,18 @@ object FakeSystem {
     val quiet: MutableSet<UserHandle> = ConcurrentHashMap.newKeySet()
     val shortcuts = CopyOnWriteArrayList<ShortcutInfo>()
 
+    /** What home started through LauncherApps: apps, apps' details in settings, and shortcuts (by id). */
+    val launched = CopyOnWriteArrayList<ComponentName>()
+    val appDetails = CopyOnWriteArrayList<ComponentName>()
+    val startedShortcuts = CopyOnWriteArrayList<String>()
+
     fun clear() {
         profileTypes.clear()
         quiet.clear()
         shortcuts.clear()
+        launched.clear()
+        appDetails.clear()
+        startedShortcuts.clear()
     }
 }
 
@@ -405,6 +419,21 @@ class LauncherAppsShadow : ShadowLauncherApps() {
         return FakeSystem.shortcuts.filter {
             it.userHandle == user && (pkg == null || it.`package` == pkg) && (ids == null || it.id in ids) && wanted(it)
         }
+    }
+
+    @Implementation
+    protected fun startMainActivity(component: ComponentName, user: UserHandle, sourceBounds: Rect?, opts: Bundle?) {
+        FakeSystem.launched += component
+    }
+
+    @Implementation
+    override fun startAppDetailsActivity(component: ComponentName, user: UserHandle, sourceBounds: Rect?, opts: Bundle?) {
+        FakeSystem.appDetails += component
+    }
+
+    @Implementation
+    override fun startShortcut(shortcut: ShortcutInfo, sourceBounds: Rect?, startActivityOptions: Bundle?) {
+        FakeSystem.startedShortcuts += shortcut.id
     }
 }
 

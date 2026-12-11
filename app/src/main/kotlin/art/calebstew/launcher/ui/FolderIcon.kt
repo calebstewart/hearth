@@ -106,7 +106,8 @@ fun FolderIcon(
         described
     }
     val openLabel = stringResource(R.string.open_folder)
-    val actionLabels = menuActions.map { stringResource(it.label) }
+    val showOptionsLabel = stringResource(R.string.icon_show_options)
+    val menuA11yActions = menuAccessibilityActions(menuActions)
     val dotColor = MaterialTheme.colorScheme.primary
 
     Column(
@@ -116,9 +117,8 @@ fun FolderIcon(
             .clearAndSetSemantics {
                 contentDescription = description
                 onClick(label = openLabel) { open(); true }
-                onLongClick { menuOpen = true; true }
-                customActions = listOf(CustomAccessibilityAction(openLabel) { open(); true }) +
-                    menuActions.zip(actionLabels) { action, label -> CustomAccessibilityAction(label) { action.onClick(); true } }
+                onLongClick(label = showOptionsLabel) { menuOpen = true; true }
+                customActions = listOf(CustomAccessibilityAction(openLabel) { open(); true }) + menuA11yActions
             }
             .iconGestures(
                 key = tile.itemKey,
@@ -222,7 +222,7 @@ internal fun TileImage(tile: Tile, vm: LauncherViewModel, size: Dp, modifier: Mo
             if (bitmap != null) {
                 Image(bitmap, contentDescription = null, colorFilter = Greyscale, alpha = DISABLED_ALPHA, modifier = Modifier.size(size))
             } else {
-                GenericIcon(tile.reason, description = "", size = size)
+                GenericIcon(tile.reason, size = size)
             }
         }
         is Tile.Folder, is Tile.Widget -> Unit
