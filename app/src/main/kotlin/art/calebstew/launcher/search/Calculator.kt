@@ -32,10 +32,11 @@ import kotlin.math.pow
  *
  * Numbers joined by `-` or `/` with no spaces are often phone numbers or dates rather than
  * sums, so these shapes aren't expressions either (see [looksLikePhoneOrDate]): three or
- * more numbers (`2024-12-10`, `12/10/2024`, `1-800-555-1234`), two numbers of three or more
- * digits each (`555-1234`), two two-digit numbers that could be a day and month (`12/10`),
- * and a four-digit number then a two-digit month (`2024-12`). With spaces they are sums
- * (`555 - 1234`, `12 / 10`), and so is anything else (`12/4`, `5-3`, `100-5`, `8/4*2`).
+ * more numbers (`2024-12-10`, `12/10/2024`, `1-800-555-1234`), a number of three or more
+ * digits then one of four or more (`555-1234`), two two-digit numbers that could be a day and
+ * month (`12/10`), and a year from 1900 to 2099 then a two-digit month (`2024-12`). With
+ * spaces they are sums (`555 - 1234`, `12 / 10`), and so is anything else (`12/4`, `5-3`,
+ * `100-5`, `1000-250`, `1500-12`, `8/4*2`).
  */
 object Calculator {
     /** Longer queries aren't evaluated. */
@@ -81,9 +82,9 @@ object Calculator {
         val parts = q.removePrefix("+").split('-', '/')
         if (parts.size >= 3) return true
         val (a, b) = parts
-        return (a.length >= 3 && b.length >= 3) ||
+        return (a.length >= 3 && b.length >= 4) ||
             (q.contains('/') && a.length == 2 && b.length == 2 && couldBeDayAndMonth(a.toInt(), b.toInt())) ||
-            (a.length == 4 && b.length == 2 && b.toInt() in 1..12)
+            (a.length == 4 && a.toInt() in 1900..2099 && b.length == 2 && b.toInt() in 1..12)
     }
 
     private fun couldBeDayAndMonth(a: Int, b: Int): Boolean = a in 1..31 && b in 1..31 && minOf(a, b) <= 12

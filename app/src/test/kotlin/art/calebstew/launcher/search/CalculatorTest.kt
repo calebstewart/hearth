@@ -88,6 +88,9 @@ class CalculatorTest {
         assertEquals(2002.0, eval("2024 - 12 - 10")!!, 0.0)
         assertEquals(2012.0, eval("2024-12.5+0.5")!!, 0.0)
         assertEquals(-1.0, eval("+2-3")!!, 0.0)
+        assertEquals(750.0, eval("1000-250")!!, 0.0) // the second number is too short for a phone number
+        assertEquals(2.0, eval("250/125")!!, 0.0)
+        assertEquals(1488.0, eval("1500-12")!!, 0.0) // not a year
     }
 
     @Test
