@@ -74,8 +74,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   and swiping down from the edge scrolls rather than closing the drawer. With TalkBack, the
   first app of each letter is a heading, so heading navigation jumps letter by letter.
 - **Unified search** (see below): "Search your phone and more" shows a calculator result,
-  matching apps and app shortcuts, matching contacts (if turned on), then a *Search “…” on
-  Google* row and, if turned on, Google's search suggestions. The pill has mic (voice
+  matching apps and app shortcuts, matching contacts (if turned on), matching Settings
+  screens, then a *Search “…” on Google* row, a *Search “…” in Play Store* row and, if turned
+  on, Google's search suggestions. The pill has mic (voice
   search) and Google Lens buttons.
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - **Hide apps from the drawer**: long-press an app in the drawer and choose *Hide app* (also
@@ -280,10 +281,27 @@ shows:
    later; to stop, turn the setting off (or remove the permission in Hearth's App info). Contact
    results don't hold back web suggestions: what you type is still sent to Google if those
    are on.
-5. **Search “…” on Google**: opens the Google app's own search for what you typed, not a browser
+5. **Settings** (from 2 letters): up to 3 Settings screens, with a gear. Pixel searches the
+   Settings app's own index, which needs a system permission, so Hearth has its own list of
+   the screens apps may open: Wi-Fi, Bluetooth, Mobile network, Network & internet, Data
+   usage, Airplane mode, NFC, Cast, VPN, Display, Night Light, Wallpaper & style, Sound &
+   vibration, Notifications, Do Not Disturb, Battery, Battery Saver, Storage, Apps, Default
+   apps, Location, Security, Privacy, Passwords & accounts, Accessibility, Languages,
+   On-screen keyboard, Date & time, Developer options (only while they're on), System update,
+   About phone, and Hearth's own Home settings. Each matches by its title and by keywords
+   ("dark theme" finds Display, "talkback" Accessibility): a title starting with what you
+   typed first, then a word in a title, then a keyword, ignoring case and accents. Titles and
+   keywords are string resources, so they can be translated. Only screens something on the
+   phone opens are offered (checked off the main thread when apps change, and for developer
+   options each time the drawer opens). Tap one to open it. They come after people and before
+   the web, as on Pixel.
+6. **Search “…” on Google**: opens the Google app's own search for what you typed, not a browser
    tab. Without the Google app it falls back to its other search entry points, then whatever
    app handles web searches, then a Google results page in the browser.
-6. **Web suggestions** (off by default; Home settings → *Search* → *Web suggestions*):
+7. **Search “…” in Play Store**: opens the Play Store app's search for what you typed, or,
+   without it, Google Play's search page in the browser. Hidden when neither is there. Hearth
+   sends nothing itself; the Play Store or the page does the searching once you tap.
+8. **Web suggestions** (off by default; Home settings → *Search* → *Web suggestions*):
    Google's autocomplete suggestions for what you typed. Tap one to search for it in the
    Google app, or its arrow to put it in the search box. There's no public API for the
    Google app's own suggestions, so these come from Google's autocomplete service
@@ -301,7 +319,8 @@ named exactly what you typed, or else the only one whose name starts with it, or
 only one with a word starting with it. The same app in the personal and work profiles counts
 as one match, and opens the personal copy (two different apps with the same name don't).
 Otherwise (several matches, or none) it searches Google. Typing to find a hidden private
-space never searches the web.
+space never searches the web. Only apps count: shortcuts, contacts, Settings screens and the
+Play Store row are only opened by tapping them.
 
 The pill's **mic** starts voice search: the Google app's when it's installed, otherwise any
 app that offers voice web search. The **Lens** button opens Google Lens (in the Google app,

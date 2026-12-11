@@ -53,6 +53,12 @@ object WebSearch {
             .take(limit)
     }
 
+    /** The Play Store app's search for [query] (apps only), for the "Search in Play Store" row. */
+    fun playStoreUri(query: String): String = "market://search?q=${encode(query.trim())}&c=apps"
+
+    /** Google Play's search page for [query], in the browser when the Play Store app isn't there. */
+    fun playStoreWebUrl(query: String): String = "https://play.google.com/store/search?q=${encode(query.trim())}&c=apps"
+
     private fun encode(s: String): String = URLEncoder.encode(s, "UTF-8")
 }
 
@@ -77,6 +83,9 @@ sealed interface SubmitAction<out T> {
  *
  * When the best tier has several apps, [breakTie] may still pick one of them (see
  * [personalCopyOfSameApp]: the personal copy of an app that is also in the work profile).
+ *
+ * Only apps count: shortcut, contact, Settings and Play Store rows are never opened by the
+ * search key, however well they match (they're tapped instead).
  */
 fun <T> submitAction(
     results: List<T>,

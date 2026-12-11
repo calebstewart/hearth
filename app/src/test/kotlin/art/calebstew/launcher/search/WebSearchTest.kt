@@ -50,6 +50,12 @@ class WebSearchTest {
     }
 
     @Test
+    fun `play store urls encode the query`() {
+        assertEquals("market://search?q=m%C3%BCnchen+%26+co%3F%23&c=apps", WebSearch.playStoreUri(" münchen & co?# "))
+        assertEquals("https://play.google.com/store/search?q=a%2Bb&c=apps", WebSearch.playStoreWebUrl("a+b"))
+    }
+
+    @Test
     fun `only queries of a sensible length are sent`() {
         assertFalse(WebSearch.maySuggest(""))
         assertFalse(WebSearch.maySuggest(" a "))
