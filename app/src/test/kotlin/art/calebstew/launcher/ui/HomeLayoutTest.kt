@@ -96,6 +96,18 @@ class HomeLayoutTest {
     }
 
     @Test
+    fun `with names hidden icons fit the cell alone, up to the normal size`() {
+        // Tall cells: same size as with a label (no growth), just no label.
+        assertEquals(IconFit(IconSize, showLabel = false), fitIcon(80.dp, 110.dp, labels = false))
+        // Short portrait rows: the icon takes the label's height back.
+        assertEquals(IconFit(IconSize, showLabel = false), fitIcon(68.8.dp, 77.dp, labels = false))
+        assertEquals(IconFit(50.dp, showLabel = false), fitIcon(68.8.dp, 62.dp, labels = false))
+        // Landscape too, and the width still limits it.
+        assertEquals(IconFit(IconSize, showLabel = false), fitIcon(150.dp, 80.dp, minLabelled = IconSize, labels = false))
+        assertEquals(IconFit(38.dp, showLabel = false), fitIcon(50.dp, 200.dp, labels = false))
+    }
+
+    @Test
     fun `icons never shrink below the minimum`() {
         assertEquals(MinIconSize, fitIcon(10.dp, 10.dp).size)
         assertEquals(MinIconSize, fitDockIcon(10.dp))

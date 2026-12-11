@@ -43,6 +43,11 @@ class LauncherSettings(context: Context) {
     private val _themedIcons = MutableStateFlow(prefs.getBoolean(KEY_THEMED_ICONS, false))
     val themedIcons: StateFlow<Boolean> = _themedIcons.asStateFlow()
 
+    private val _homeLabels = MutableStateFlow(prefs.getBoolean(KEY_HOME_LABELS, true))
+
+    /** Home grid icons show their app names ("App names on home screen"). The drawer and folders always do. */
+    val homeLabels: StateFlow<Boolean> = _homeLabels.asStateFlow()
+
     private val _iconShape = MutableStateFlow(readIconShape())
     val iconShape: StateFlow<IconShape> = _iconShape.asStateFlow()
 
@@ -95,6 +100,7 @@ class LauncherSettings(context: Context) {
             KEY_BLOCKED -> _blockedSuggestions.value = readBlocked()
             KEY_THEMED_ICONS -> _themedIcons.value = prefs.getBoolean(key, false)
             KEY_ICON_SHAPE -> _iconShape.value = readIconShape()
+            KEY_HOME_LABELS -> _homeLabels.value = prefs.getBoolean(key, true)
             KEY_ALLOW_ROTATION -> _allowRotation.value = prefs.getBoolean(key, false)
             KEY_ADD_NEW_APPS -> _addNewApps.value = prefs.getBoolean(key, true)
             KEY_WEB_SUGGESTIONS -> _webSuggestions.value = prefs.getBoolean(key, false)
@@ -114,6 +120,7 @@ class LauncherSettings(context: Context) {
     fun setSwipeDownForNotifications(on: Boolean) = prefs.edit { putBoolean(KEY_SWIPE_DOWN, on) }
     fun setThemedIcons(on: Boolean) = prefs.edit { putBoolean(KEY_THEMED_ICONS, on) }
     fun setIconShape(shape: IconShape) = prefs.edit { putString(KEY_ICON_SHAPE, shape.name) }
+    fun setHomeLabels(on: Boolean) = prefs.edit { putBoolean(KEY_HOME_LABELS, on) }
     fun setAllowRotation(on: Boolean) = prefs.edit { putBoolean(KEY_ALLOW_ROTATION, on) }
     fun setAddNewApps(on: Boolean) = prefs.edit { putBoolean(KEY_ADD_NEW_APPS, on) }
     fun setWebSuggestions(on: Boolean) = prefs.edit { putBoolean(KEY_WEB_SUGGESTIONS, on) }
@@ -177,6 +184,7 @@ class LauncherSettings(context: Context) {
                 KEY_BLOCKED to Set::class,
                 KEY_THEMED_ICONS to Boolean::class,
                 KEY_ICON_SHAPE to String::class,
+                KEY_HOME_LABELS to Boolean::class,
                 KEY_ALLOW_ROTATION to Boolean::class,
                 KEY_ADD_NEW_APPS to Boolean::class,
                 KEY_WEB_SUGGESTIONS to Boolean::class,
@@ -189,6 +197,7 @@ class LauncherSettings(context: Context) {
         private const val KEY_BLOCKED = "blocked_suggestions"
         private const val KEY_THEMED_ICONS = "themed_icons"
         private const val KEY_ICON_SHAPE = "icon_shape"
+        private const val KEY_HOME_LABELS = "home_labels"
         private const val KEY_ALLOW_ROTATION = "allow_rotation"
         private const val KEY_ADD_NEW_APPS = "add_new_apps"
         private const val KEY_WEB_SUGGESTIONS = "web_suggestions"

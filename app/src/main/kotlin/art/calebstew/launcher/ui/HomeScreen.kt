@@ -566,15 +566,17 @@ private fun HomeGrid(
     val intoFolder by remember(drag) { derivedStateOf { (drag.target as? DropTarget.IntoFolder)?.pos } }
     val widgetUi = LocalWidgetUi.current
     val folderUi = LocalFolderUi.current
+    val homeLabels by vm.settings.homeLabels.collectAsStateWithLifecycle()
 
     BoxWithConstraints(modifier) {
         val cellW = maxWidth / grid.homeColumns
         val cellH = maxHeight / grid.homeRows
         // Icons shrink, then lose their labels, to fit their cells (#109); the cells themselves
-        // (and so what widgets are told below) don't change.
+        // (and so what widgets are told below) don't change. With app names hidden (#113)
+        // there are no labels, and icons fit their cells alone.
         val density = LocalDensity.current
         val label = labelHeight(density)
-        val icon = fitIcon(cellW, cellH, label, minLabelled = if (compact) IconSize else MinLabelledIconSize)
+        val icon = fitIcon(cellW, cellH, label, minLabelled = if (compact) IconSize else MinLabelledIconSize, labels = homeLabels)
         // An icon sits above its cell's centre by half its label (the gap and one line).
         val iconOffsetY = if (icon.showLabel) -with(density) { label.toPx() } / 2 else 0f
         SideEffect { drag.iconOffsetYPx = iconOffsetY }

@@ -297,6 +297,8 @@
     <string name="icon_shape_circle">Circle</string>
     <string name="icon_shape_squircle">Squircle</string>
     <string name="icon_shape_rounded_square">Rounded square</string>
+    <string name="settings_home_labels">App names on home screen</string>
+    <string name="settings_home_labels_summary">The app drawer and folders always show names</string>
     <string name="settings_notification_dots">Notification dots</string>
     <string name="settings_notification_dots_on">On: apps with notifications show a dot. Turn off by removing notification access.</string>
     <string name="settings_notification_dots_off">Off: allow notification access to show a dot on apps with notifications</string>
