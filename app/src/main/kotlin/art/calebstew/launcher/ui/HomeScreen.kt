@@ -1,6 +1,7 @@
 package art.calebstew.launcher.ui
 
 import android.appwidget.AppWidgetProviderInfo
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.animateColorAsState
@@ -161,6 +162,22 @@ fun HomeScreen(
         if (dropped && (target is DropTarget.Cell || target is DropTarget.IntoFolder)) wallpaper.drop(session.pointer)
         dropped
     }
+    // A shortcut dragged here from the pin sheet (#124): placed, and its request accepted,
+    // only if it lands somewhere; *Cancel* or letting go elsewhere leaves it unaccepted.
+    val context = LocalContext.current
+    val onPinDropped: (PinDrag, DropTarget?) -> Unit = { pin, target ->
+        val landed = when (target) {
+            is DropTarget.Cell -> vm.dropPinRequest(pin.item, pin::accept, target.pos, reflow = target.reflow)
+            is DropTarget.IntoFolder -> vm.dropPinRequest(pin.item, pin::accept, target.pos, intoFolder = true)
+            else -> null
+        }
+        if (landed != null) {
+            haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+            if (landed.container == Container.Home) pages.showAfterDrop(landed.page)
+        } else if (target is DropTarget.Cell || target is DropTarget.IntoFolder) {
+            Toast.makeText(context, R.string.add_shortcut_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
     pages.isDragging = { drag.session != null }
     drag.homePage = { pages.pager.currentPage }
     with(LocalDensity.current) {
@@ -198,7 +215,6 @@ fun HomeScreen(
         }
     }
 
-    val context = LocalContext.current
     LaunchedEffect(events) {
         events.collect {
             if (it == HomeEvent.Returned) {
@@ -303,10 +319,12 @@ fun HomeScreen(
     }
 
     val iconStyle = rememberIconStyle(vm.settings)
+    val iconSize = rememberIconSize(vm.settings)
 
     CompositionLocalProvider(
         LocalDragController provides drag,
         LocalIconStyle provides iconStyle,
+        LocalIconSize provides iconSize,
         LocalWidgetUi provides widgetUi,
         LocalFolderUi provides folderUi,
         LocalOverlayDismissal provides overlays,
@@ -314,7 +332,7 @@ fun HomeScreen(
         LocalShowAppWidgets provides showAppWidgets,
         LocalAccessibilityOn provides rememberAccessibilityOn(),
     ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().pinDragTarget(drag, onPinDropped)) {
             val heightPx = constraints.maxHeight.toFloat()
             val landscape = constraints.maxWidth > constraints.maxHeight
             val density = LocalDensity.current
@@ -667,7 +685,9 @@ private fun HomeGrid(
         // there are no labels, and icons fit their cells alone.
         val density = LocalDensity.current
         val label = labelHeight(density)
-        val icon = fitIcon(cellW, cellH, label, minLabelled = if (compact) IconSize else MinLabelledIconSize, labels = homeLabels)
+        // Up to the icon size setting (#125): it changes the icons, not the cells.
+        val maxIcon = LocalIconSize.current
+        val icon = fitIcon(cellW, cellH, label, minLabelled = if (compact) maxIcon else MinLabelledIconSize, labels = homeLabels, maxSize = maxIcon)
         // An icon sits above its cell's centre by half its label (the gap and one line).
         val iconOffsetY = if (icon.showLabel) -with(density) { label.toPx() } / 2 else 0f
         SideEffect { drag.iconOffsetYPx = iconOffsetY }
@@ -799,7 +819,7 @@ private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier) {
 
     // Unlabelled, and as tall as its icons: only the slots' width limits them, not home's rows.
     BoxWithConstraints(modifier) {
-        val iconSize = fitDockIcon(maxWidth / slots.size.coerceAtLeast(1))
+        val iconSize = fitDockIcon(maxWidth / slots.size.coerceAtLeast(1), LocalIconSize.current)
         Row(Modifier.fillMaxWidth()) {
             slots.forEach { slot ->
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -1028,13 +1048,14 @@ private fun DragOverlay(drag: DragController) {
         )
         return
     }
-    val half = with(LocalDensity.current) { (IconSize / 2).roundToPx() }
+    val iconSize = LocalIconSize.current
+    val half = with(LocalDensity.current) { (iconSize / 2).roundToPx() }
     val iconModifier = Modifier
         .offset {
             val p = session.pointer
             if (p.isSpecified) IntOffset(p.x.roundToInt() - half, p.y.roundToInt() - half) else IntOffset.Zero
         }
-        .size(IconSize)
+        .size(iconSize)
         .graphicsLayer {
             scaleX = DRAG_SCALE
             scaleY = DRAG_SCALE

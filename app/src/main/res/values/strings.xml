@@ -209,6 +209,8 @@
     <string name="private_shortcut_rejected">Private space shortcuts can\'t be added to the home screen</string>
     <string name="private_widget_rejected">Private space widgets can\'t be added to the home screen</string>
     <string name="add_shortcut_failed">Couldn\'t add the shortcut</string>
+    <!-- Under the shortcut in the pin sheet: it can be dragged onto home (#124). -->
+    <string name="pin_drag_hint">Touch &amp; hold to place it yourself</string>
     <string name="already_on_home_screen">Already on the home screen</string>
 
     <!-- At a Glance -->
@@ -350,6 +352,12 @@
     <string name="icon_shape_circle">Circle</string>
     <string name="icon_shape_squircle">Squircle</string>
     <string name="icon_shape_rounded_square">Rounded square</string>
+    <string name="settings_icon_size">Icon size</string>
+    <string name="settings_icon_size_summary">On home, in the dock, app drawer and folders. Icons shrink where the grid has no room.</string>
+    <string name="icon_size_small">Small</string>
+    <string name="icon_size_medium">Medium</string>
+    <string name="icon_size_large">Large</string>
+    <string name="icon_size_extra_large">Extra large</string>
     <string name="settings_home_labels">App names on home screen</string>
     <string name="settings_home_labels_summary">The app drawer and folders always show names</string>
     <string name="settings_notification_dots">Notification dots</string>

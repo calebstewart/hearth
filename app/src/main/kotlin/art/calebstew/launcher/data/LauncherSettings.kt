@@ -2,7 +2,9 @@ package art.calebstew.launcher.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.annotation.StringRes
 import androidx.core.content.edit
+import art.calebstew.launcher.R
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +19,17 @@ enum class GridPreset(val columns: Int, val rows: Int) {
     ;
 
     val size: GridSize get() = GridSize(homeColumns = columns, homeRows = rows, dockSlots = columns)
+}
+
+/**
+ * Icon sizes offered in settings (#125), in dp: what icons on home, in the dock, the drawer
+ * and folders are drawn at where they fit. Smaller cells still shrink them (`fitIcon`).
+ */
+enum class IconSizePreset(val dp: Int, @StringRes val label: Int) {
+    Small(48, R.string.icon_size_small),
+    Medium(56, R.string.icon_size_medium),
+    Large(64, R.string.icon_size_large),
+    ExtraLarge(72, R.string.icon_size_extra_large),
 }
 
 /**
@@ -50,6 +63,11 @@ class LauncherSettings(context: Context) {
 
     private val _iconShape = MutableStateFlow(readIconShape())
     val iconShape: StateFlow<IconShape> = _iconShape.asStateFlow()
+
+    private val _iconSize = MutableStateFlow(readIconSize())
+
+    /** How big icons are drawn, where they fit. */
+    val iconSize: StateFlow<IconSizePreset> = _iconSize.asStateFlow()
 
     private val _addNewApps = MutableStateFlow(prefs.getBoolean(KEY_ADD_NEW_APPS, true))
 
@@ -118,6 +136,7 @@ class LauncherSettings(context: Context) {
             KEY_THEMED_ICONS -> _themedIcons.value = prefs.getBoolean(key, false)
             KEY_ICON_SHAPE -> _iconShape.value = readIconShape()
             KEY_HOME_LABELS -> _homeLabels.value = prefs.getBoolean(key, true)
+            KEY_ICON_SIZE -> _iconSize.value = readIconSize()
             KEY_ALLOW_ROTATION -> _allowRotation.value = prefs.getBoolean(key, false)
             KEY_ADD_NEW_APPS -> _addNewApps.value = prefs.getBoolean(key, true)
             KEY_WEB_SUGGESTIONS -> _webSuggestions.value = prefs.getBoolean(key, false)
@@ -139,6 +158,7 @@ class LauncherSettings(context: Context) {
     fun setSwipeDownForNotifications(on: Boolean) = prefs.edit { putBoolean(KEY_SWIPE_DOWN, on) }
     fun setThemedIcons(on: Boolean) = prefs.edit { putBoolean(KEY_THEMED_ICONS, on) }
     fun setIconShape(shape: IconShape) = prefs.edit { putString(KEY_ICON_SHAPE, shape.name) }
+    fun setIconSize(size: IconSizePreset) = prefs.edit { putString(KEY_ICON_SIZE, size.name) }
     fun setHomeLabels(on: Boolean) = prefs.edit { putBoolean(KEY_HOME_LABELS, on) }
     fun setAllowRotation(on: Boolean) = prefs.edit { putBoolean(KEY_ALLOW_ROTATION, on) }
     fun setAddNewApps(on: Boolean) = prefs.edit { putBoolean(KEY_ADD_NEW_APPS, on) }
@@ -187,6 +207,10 @@ class LauncherSettings(context: Context) {
         prefs.getString(KEY_ICON_SHAPE, null)?.let { name -> IconShape.entries.firstOrNull { it.name == name } }
             ?: IconShape.System
 
+    private fun readIconSize(): IconSizePreset =
+        prefs.getString(KEY_ICON_SIZE, null)?.let { name -> IconSizePreset.entries.firstOrNull { it.name == name } }
+            ?: IconSizePreset.Medium
+
     private fun readGrid(): GridPreset =
         prefs.getString(KEY_GRID, null)?.let { name -> GridPreset.entries.firstOrNull { it.name == name } }
             ?: GridPreset.G5x5
@@ -229,6 +253,7 @@ class LauncherSettings(context: Context) {
                 KEY_THEMED_ICONS to Boolean::class,
                 KEY_ICON_SHAPE to String::class,
                 KEY_HOME_LABELS to Boolean::class,
+                KEY_ICON_SIZE to String::class,
                 KEY_ALLOW_ROTATION to Boolean::class,
                 KEY_ADD_NEW_APPS to Boolean::class,
                 KEY_WEB_SUGGESTIONS to Boolean::class,
@@ -251,6 +276,7 @@ class LauncherSettings(context: Context) {
         private const val KEY_THEMED_ICONS = "themed_icons"
         private const val KEY_ICON_SHAPE = "icon_shape"
         private const val KEY_HOME_LABELS = "home_labels"
+        private const val KEY_ICON_SIZE = "icon_size"
         private const val KEY_ALLOW_ROTATION = "allow_rotation"
         private const val KEY_ADD_NEW_APPS = "add_new_apps"
         private const val KEY_WEB_SUGGESTIONS = "web_suggestions"

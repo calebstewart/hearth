@@ -98,11 +98,17 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   other pinned shortcuts. Work apps' shortcuts can be dragged; private space's can't.
 - **Pinned shortcuts** from other apps, such as Chrome's *Add to home screen* or a contact's
   *Add to home*: Hearth shows a confirmation sheet, then puts the shortcut in the first free
-  home cell (on a later page if the first is full). Shortcuts can be moved like apps (home
-  pages or dock); long-press for *Remove*, which also unpins it. If the app disables a
-  shortcut it turns grey and a tap shows the app's reason; if the app deletes it, or is
-  uninstalled, it disappears. Shortcuts don't get notification dots. Only the default home
-  app is offered these requests.
+  home cell (on a later page if the first is full). Or touch and hold the shortcut in the
+  sheet and move: home comes forward with the shortcut under your finger, to drop on any
+  cell, page (turn pages at the edges), dock slot or folder, as on Pixel. The app's request
+  is only accepted on such a drop; *Cancel* or letting go elsewhere adds nothing. Shortcuts
+  can be moved like apps (home pages or dock); long-press for *Remove*, which also unpins
+  it. If the app disables a shortcut it turns grey and a tap shows the app's reason; if the
+  app deletes it, or is uninstalled, it disappears. Shortcuts don't get notification dots.
+  Only the default home app is offered these requests.
+- Pinned and app shortcuts (on home, in the dock and folders, in search, and while dragged)
+  carry their **app's icon as a small badge** in the bottom-end corner, as on Pixel, in the
+  same shape and theme as app icons; a work shortcut's work badge sits on that app badge.
 - **Widgets**: long-press the home background → *Widgets* lists every app's widgets
   (personal and work, never private space) with previews and sizes. A search field filters
   them by app or widget name (ignoring case and accents), and a *Suggested* section leads
@@ -176,6 +182,12 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   or camera cutout. Settings and the pin-confirmation sheet rotate freely either way.
 - Themed (monochrome) icons in your wallpaper colours, and an icon-shape choice (system,
   circle, squircle, rounded square). Older non-adaptive icons sit on a matching shape.
+- **Icon size** (Icons settings): Small (48 dp), Medium (56 dp, the default), Large (64 dp)
+  or Extra large (72 dp), for icons on home, in the dock, drawer and folders, and while
+  dragging; the preview above shows the choice. It's the most an icon grows to: cells with
+  no room still shrink icons, and then drop their labels, as before. The grid's cells don't
+  change, but the dock is as tall as its icons, so a bigger size takes a little from home's
+  rows (and widgets are told their new size).
 - **App names on home screen** (on by default; Icons settings): turn it off for unlabelled
   home icons, as on Pixel. Icons stay the same size (short rows no longer shrink them to
   fit a name); the drawer and folders keep their names, and screen readers still read them.
@@ -684,8 +696,8 @@ are only comparable with each other.
 
 - Widgets: reflow icons out of a widget's way
   instead of looking for the nearest free area (as Pixel does); live resizing.
-- Pinned shortcuts: drag one from the confirmation sheet straight to a chosen cell, as Pixel
-  does, and badge shortcut icons with their app's icon.
+- Pinned widgets: drag one from the confirmation sheet straight to a chosen area, as
+  shortcuts can be.
 - Folders: open the panel next to its icon with an expand animation, page through large
   folders instead of scrolling, suggest a name from the apps' categories, and give screen
   readers a way to make folders and move items without dragging.

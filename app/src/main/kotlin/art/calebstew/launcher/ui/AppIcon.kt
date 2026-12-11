@@ -67,6 +67,7 @@ import art.calebstew.launcher.notifications.NotificationDot
 import art.calebstew.launcher.notifications.PackageUser
 import kotlin.math.abs
 
+/** The default icon size (Medium); the icon size setting is [LocalIconSize]. */
 val IconSize = 56.dp
 
 /** Extra long-press menu entries that depend on where the icon is shown. */
@@ -95,7 +96,7 @@ fun AppIcon(
     modifier: Modifier = Modifier,
     onWallpaper: Boolean = false,
     showLabel: Boolean = true,
-    iconSize: Dp = IconSize,
+    iconSize: Dp = LocalIconSize.current,
     menuActions: List<IconMenuAction> = emptyList(),
     dragSource: DragSource? = null,
     hidden: Boolean = false,
@@ -540,7 +541,7 @@ private fun AppMenu(
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
     val style = LocalIconStyle.current
-    val dragIconPx = with(LocalDensity.current) { IconSize.roundToPx() }
+    val dragIconPx = with(LocalDensity.current) { LocalIconSize.current.roundToPx() }
     // A system call, so off the main thread; the menu's other entries show meanwhile.
     val shortcuts by produceState(emptyList<ShortcutInfo>(), app.key) {
         value = withContext(Dispatchers.IO) { vm.actions.shortcuts(app) }

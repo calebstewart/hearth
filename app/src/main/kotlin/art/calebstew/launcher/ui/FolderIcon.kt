@@ -78,7 +78,7 @@ fun FolderIcon(
     onOpen: (anchor: Rect?) -> Unit,
     modifier: Modifier = Modifier,
     showLabel: Boolean = true,
-    iconSize: Dp = IconSize,
+    iconSize: Dp = LocalIconSize.current,
     menuActions: List<IconMenuAction> = emptyList(),
     hidden: Boolean = false,
 ) {
@@ -134,7 +134,7 @@ fun FolderIcon(
                     val root = coords[0]?.takeIf { it.isAttached }?.localToRoot(local) ?: return@iconGestures
                     val dragged = current
                     drag.start(dragged.folder, DragSource.Placed(currentPos), icon = null, pointer = root) {
-                        FolderPreview(dragged, vm, IconSize)
+                        FolderPreview(dragged, vm, LocalIconSize.current)
                     }
                 },
                 onDrag = { local ->
@@ -236,7 +236,7 @@ internal fun TileImage(tile: Tile, vm: LauncherViewModel, size: Dp, modifier: Mo
  * it lines up with the icon in that cell.
  */
 @Composable
-fun FolderDropPreview(showLabel: Boolean, modifier: Modifier = Modifier, iconSize: Dp = IconSize) {
+fun FolderDropPreview(showLabel: Boolean, modifier: Modifier = Modifier, iconSize: Dp = LocalIconSize.current) {
     val style = LocalIconStyle.current
     val shape = remember(style.shape) { style.shape.toComposeShape() }
     val scale = remember { Animatable(1f) }

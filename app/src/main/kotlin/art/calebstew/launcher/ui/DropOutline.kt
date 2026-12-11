@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
  * the icon that will appear there.
  */
 @Composable
-fun DropOutline(showLabel: Boolean, modifier: Modifier = Modifier, iconSize: Dp = IconSize) {
+fun DropOutline(showLabel: Boolean, modifier: Modifier = Modifier, iconSize: Dp = LocalIconSize.current) {
     val style = LocalIconStyle.current
     val shape = remember(style.shape) { style.shape.toComposeShape() }
     Column(modifier.padding(vertical = IconPadding), horizontalAlignment = Alignment.CenterHorizontally) {

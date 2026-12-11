@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.data.IconShape
 import art.calebstew.launcher.data.IconStyle
@@ -28,6 +30,20 @@ fun rememberIconStyle(settings: LauncherSettings): IconStyle {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     return remember(shape, themed, configuration) { IconStyle.from(context, shape, themed) }
+}
+
+/**
+ * The icon size setting (#125): how big icons are drawn where they fit. Cells that are too
+ * small still shrink them ([fitIcon]); where nothing limits them (the drag image, the long-press
+ * menu's drag icons) it's the size they are drawn at. [IconSize] (Medium) if not provided.
+ */
+val LocalIconSize = staticCompositionLocalOf { IconSize }
+
+/** The icon size setting, as a [Dp]. */
+@Composable
+fun rememberIconSize(settings: LauncherSettings): Dp {
+    val preset by settings.iconSize.collectAsStateWithLifecycle()
+    return preset.dp.dp
 }
 
 /** A Compose [Shape] for an [IconShape] (assumes a square layout). */

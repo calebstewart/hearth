@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -70,6 +71,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -706,15 +708,24 @@ private fun DrawerGrid(
 ) {
     // Only the bottom: the drawer already keeps clear of side insets (SideInsets).
     val navBar = DrawerBottomInsets.asPaddingValues()
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        state = state,
-        contentPadding = PaddingValues(bottom = navBar.calculateBottomPadding() + extraBottomPadding),
-        modifier = Modifier
+    BoxWithConstraints(
+        Modifier
             .fillMaxSize()
             .padding(horizontal = 8.dp),
-        content = content,
-    )
+    ) {
+        // The icon size setting (#125), as far as the columns have room for it (Medium and
+        // Small are never shrunk, as before).
+        val iconSize = fitDrawerIcon(maxWidth / columns.coerceAtLeast(1), LocalIconSize.current)
+        CompositionLocalProvider(LocalIconSize provides iconSize) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                state = state,
+                contentPadding = PaddingValues(bottom = navBar.calculateBottomPadding() + extraBottomPadding),
+                modifier = Modifier.fillMaxSize(),
+                content = content,
+            )
+        }
+    }
 }
 
 /** How many grid items [suggestionRow] adds for [suggestions] apps. */
