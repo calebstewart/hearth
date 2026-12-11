@@ -67,6 +67,15 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
      */
     private val repinTried = HashSet<ShortcutKey>()
 
+    /**
+     * Held shortcuts their app has since listed ([LauncherApps.Callback.onShortcutsChanged]),
+     * so they were pinned again once more then: an app's manifest shortcuts may be published
+     * only after the install callback, and its dynamic ones only once it has run. Once per
+     * shortcut (until its app is installed again), so the change pinning itself reports can't
+     * loop. Only used on [dispatcher].
+     */
+    private val repinListed = HashSet<ShortcutKey>()
+
     /** One query at a time, in order, so a stale result never overwrites a newer one. */
     private val dispatcher = Dispatchers.IO.limitedParallelism(1)
 
@@ -75,13 +84,13 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
 
     private val callback = object : LauncherApps.Callback() {
         override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) =
-            refresh(packageName, user)
+            refresh(packageName, user, listed = runCatching { shortcuts.mapTo(HashSet()) { it.id } }.getOrNull())
         // Uninstalls are handled by the workspace's uninstall check (see canQuery).
         override fun onPackageRemoved(packageName: String, user: UserHandle) = Unit
         override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = Unit
         // A newly installed app (a restored one, say) may have the shortcuts that weren't
-        // there to pin before: worth pinning again. Not on onShortcutsChanged, which pinning
-        // itself causes.
+        // there to pin before: worth pinning again. onShortcutsChanged, which pinning itself
+        // causes, only does that once per shortcut ([repinListed]).
         override fun onPackageAdded(packageName: String, user: UserHandle) = refresh(packageName, user, installed = true)
         override fun onPackageChanged(packageName: String, user: UserHandle) = refresh(packageName, user)
         override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) =
@@ -112,9 +121,25 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
         refresh(keys)
     }
 
-    private fun refresh(packageName: String, user: UserHandle, installed: Boolean = false) {
+    /**
+     * Requery [packageName]'s placed shortcuts. [installed]: the app was (re)installed, so
+     * pinning its held shortcuts is tried again. [listed]: the ids the app has now; a held
+     * shortcut among them is pinned again the first time it is seen there ([repinListed]).
+     */
+    private fun refresh(packageName: String, user: UserHandle, installed: Boolean = false, listed: Set<String>? = null) {
         val keys = placed.filter { it.packageName == packageName && it.user == user }
-        if (installed && keys.isNotEmpty()) scope.launch(dispatcher) { repinTried.removeAll(keys.toSet()) }
+        if (keys.isNotEmpty() && (installed || listed != null)) {
+            scope.launch(dispatcher) {
+                if (installed) {
+                    repinTried.removeAll(keys.toSet())
+                    repinListed.removeAll(keys.toSet())
+                } else if (listed != null) {
+                    val nowHeld = held
+                    val newlyListed = keys.filter { it in nowHeld && it in repinTried && it.id in listed && repinListed.add(it) }
+                    repinTried.removeAll(newlyListed.toSet())
+                }
+            }
+        }
         refresh(keys)
     }
 
@@ -130,6 +155,7 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
             val stillPlaced = placed
             held = (held - found - gone.remove + gone.hold).filterTo(HashSet()) { it in stillPlaced }
             repinTried.retainAll(stillPlaced)
+            repinListed.retainAll(stillPlaced)
             if (gone.repin.isNotEmpty()) repin(gone.repin)
             if (gone.remove.isNotEmpty()) onGone(gone.remove)
         }

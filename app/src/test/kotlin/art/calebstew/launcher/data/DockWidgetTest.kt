@@ -116,6 +116,9 @@ class DockWidgetTest {
         val targets = (0..2).flatMap { size.positions(Container.Home, it) } + size.positions(Container.Dock)
         var accepted = 0
         for ((key, origin) in sources) for (to in targets) for (intoFolder in listOf(false, true)) for (reflow in listOf(false, true)) {
+            // The drop rules themselves keep widgets out, not only checkedDrop's outcome check.
+            layout.dropItem(key, origin, to, size, rules, intoFolder, Span.ONE, reflow) { it.mayDock }
+                ?.assertNoWidgetInDock("unchecked: $key from $origin to $to (folder $intoFolder, reflow $reflow)")
             val out = layout.drop(key, origin, to, intoFolder, reflow) ?: continue
             accepted++
             out.assertNoWidgetInDock("$key from $origin to $to (folder $intoFolder, reflow $reflow)")

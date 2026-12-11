@@ -397,8 +397,9 @@ install:
 - **Shortcuts**: a launcher only sees the shortcuts it pinned itself, and a restored or
   imported layout's were pinned by another install. While the layout settles, a shortcut
   found not pinned is pinned again (`LauncherApps.pinShortcuts`, keeping the app's other
-  pins; only as the default home app), once, and again when its app is installed: that
-  brings back each shortcut its app still has. Until then it stays as a placeholder rather
+  pins; only as the default home app), once, again when its app is installed, and again
+  the first time the app lists it (manifest shortcuts can be published after the install,
+  dynamic ones once the app has run): that brings back each shortcut its app still has. Until then it stays as a placeholder rather
   than being removed; after the 72 hours, one still not pinned goes as usual. The rule is
   `goneShortcuts` (`data/ShortcutSync.kt`).
 
