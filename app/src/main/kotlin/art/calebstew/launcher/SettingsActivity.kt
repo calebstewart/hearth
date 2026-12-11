@@ -10,6 +10,12 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import android.os.Bundle
 import android.os.Process
+import android.os.UserManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import art.calebstew.launcher.data.AppRepository
+import art.calebstew.launcher.data.HiddenApp
+import art.calebstew.launcher.data.ProfileKind
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -104,6 +110,7 @@ private fun SettingsScreen(
     val drawerSuggestions by settings.drawerSuggestions.collectAsStateWithLifecycle()
     val swipeDown by settings.swipeDownForNotifications.collectAsStateWithLifecycle()
     val blocked by settings.blockedSuggestions.collectAsStateWithLifecycle()
+    val hiddenApps by settings.hiddenApps.collectAsStateWithLifecycle()
     // Large screens always rotate (see homeOrientation), so there's nothing to choose there.
     val rotationOption = LocalConfiguration.current.smallestScreenWidthDp < ROTATING_SMALLEST_WIDTH_DP
 
@@ -261,6 +268,18 @@ private fun SettingsScreen(
             }
             hiddenSuggestions(blocked, settings)
 
+            section(R.string.settings_app_drawer)
+            item(key = "hidden-in-search") {
+                val showHidden by settings.showHiddenInSearch.collectAsStateWithLifecycle()
+                SwitchItem(
+                    title = stringResource(R.string.settings_hidden_in_search),
+                    summary = stringResource(R.string.settings_hidden_in_search_summary),
+                    checked = showHidden,
+                    onChange = settings::setShowHiddenInSearch,
+                )
+            }
+            hiddenApps(hiddenApps, settings)
+
             section(R.string.settings_search)
             item(key = "web-suggestions") {
                 val webSuggestions by settings.webSuggestions.collectAsStateWithLifecycle()
@@ -385,6 +404,79 @@ private fun appLabelAndIcon(context: android.content.Context, packageName: Strin
         ?: return packageName to null
     val icon = info.getBadgedIcon(context.resources.displayMetrics.densityDpi).toBitmap(iconPx, iconPx).asImageBitmap()
     return info.label.toString() to icon
+}
+
+/**
+ * Apps hidden from the drawer (#120), stored as [keys] ([HiddenApp.key]), each with an
+ * Unhide button. Entries whose profile isn't available right now are listed too (by package
+ * name), so they can still be unhidden.
+ */
+private fun LazyListScope.hiddenApps(keys: Set<String>, settings: LauncherSettings) {
+    val apps = keys.mapNotNull(HiddenApp::parse).sortedWith(compareBy(HiddenApp::packageName, HiddenApp::userSerial))
+    item(key = "hidden-apps-header") {
+        ListItem(
+            supportingContent = {
+                Text(stringResource(if (keys.isEmpty()) R.string.settings_hidden_apps_none else R.string.settings_hidden_apps_summary))
+            },
+            trailingContent = if (keys.size > 1) {
+                { TextButton(onClick = settings::unhideAllApps) { Text(stringResource(R.string.settings_unhide_all)) } }
+            } else {
+                null
+            },
+        ) { Text(stringResource(R.string.settings_hidden_apps)) }
+    }
+    items(apps, key = { "hidden-app:" + it.key }) { app ->
+        HiddenFromDrawerItem(app, onUnhide = { settings.unhideApp(app) })
+    }
+}
+
+/** A hidden app as looked up: [label] null if it isn't installed in a profile available now. */
+private class LoadedHiddenApp(val label: String?, val icon: ImageBitmap?, val work: Boolean)
+
+@Composable
+private fun HiddenFromDrawerItem(app: HiddenApp, onUnhide: () -> Unit) {
+    val context = LocalContext.current
+    val iconPx = with(LocalDensity.current) { 40.dp.roundToPx() }
+    // System calls and an icon render: off the main thread, showing the package name meanwhile.
+    val loaded by produceState<LoadedHiddenApp?>(null, app, iconPx) {
+        value = withContext(Dispatchers.IO) { runCatching { loadHiddenApp(context, app, iconPx) }.getOrNull() }
+            ?: LoadedHiddenApp(null, null, work = false)
+    }
+    val label = loaded?.label ?: app.packageName
+    val summary = when {
+        loaded == null -> null
+        loaded?.label == null -> stringResource(R.string.settings_hidden_app_unavailable)
+        loaded?.work == true -> stringResource(R.string.settings_hidden_app_work)
+        else -> null
+    }
+    val unhideDescription = stringResource(R.string.settings_unhide_app, label)
+    ListItem(
+        leadingContent = {
+            Box(Modifier.size(40.dp)) { loaded?.icon?.let { Image(it, contentDescription = null, Modifier.size(40.dp)) } }
+        },
+        supportingContent = summary?.let { { Text(it) } },
+        trailingContent = {
+            // Says which app: TalkBack reads the button on its own.
+            TextButton(onClick = onUnhide, modifier = Modifier.semantics { contentDescription = unhideDescription }) {
+                Text(stringResource(R.string.settings_unhide))
+            }
+        },
+    ) { Text(label) }
+}
+
+private fun loadHiddenApp(context: android.content.Context, app: HiddenApp, iconPx: Int): LoadedHiddenApp {
+    val user = context.getSystemService(UserManager::class.java).getUserForSerialNumber(app.userSerial)
+        ?: return LoadedHiddenApp(null, null, work = false)
+    val launcherApps = context.getSystemService(LauncherApps::class.java)
+    // Personal and work profiles only: an entry whose serial is private space's here (say,
+    // a work entry imported from another device) never shows a private app's name or icon.
+    val kind = AppRepository.knownKindOf(launcherApps, user)
+    if (kind != ProfileKind.Personal && kind != ProfileKind.Work) return LoadedHiddenApp(null, null, work = false)
+    val info = launcherApps.getActivityList(app.packageName, user).firstOrNull()
+        ?: return LoadedHiddenApp(null, null, work = false)
+    // Badged: a work app's icon has the work badge.
+    val icon = info.getBadgedIcon(context.resources.displayMetrics.densityDpi).toBitmap(iconPx, iconPx).asImageBitmap()
+    return LoadedHiddenApp(info.label.toString(), icon, work = kind == ProfileKind.Work)
 }
 
 internal fun LazyListScope.section(@StringRes title: Int) {

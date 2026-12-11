@@ -135,9 +135,19 @@ fun mayShowLastKnown(reason: UnavailableReason): Boolean = reason == Unavailable
  * The apps search may match. Private space apps only while it is unlocked, as on Pixel: they
  * are on screen in the drawer then anyway. While it is locked the system doesn't list them at
  * all, so this is a second line of defence.
+ *
+ * Apps hidden from the drawer ([isHidden]) are left out unless [showHidden] (*Show hidden
+ * apps in search*). Private space's never count as hidden: they follow its lock alone.
  */
-fun <T> searchable(apps: List<T>, profileOf: (T) -> ProfileKind, private: PrivateSpaceState): List<T> =
-    if (private == PrivateSpaceState.Unlocked) apps else apps.filterNot { profileOf(it) == ProfileKind.Private }
+fun <T> searchable(
+    apps: List<T>,
+    profileOf: (T) -> ProfileKind,
+    private: PrivateSpaceState,
+    isHidden: (T) -> Boolean = { false },
+    showHidden: Boolean = true,
+): List<T> = apps.filter { app ->
+    if (profileOf(app) == ProfileKind.Private) private == PrivateSpaceState.Unlocked else showHidden || !isHidden(app)
+}
 
 /**
  * Whether search should offer the locked "Private" tile for [query]: the first three or more
@@ -180,14 +190,19 @@ data class DrawerPage<T>(val tab: DrawerTab, val sections: List<DrawerSection<T>
  * Private space goes at the bottom of the Personal page: [DrawerSection.PrivateLocked] while
  * locked, [DrawerSection.PrivateApps] while unlocked, and nothing when absent or hidden.
  * Private apps appear nowhere else, and only while private space is unlocked.
+ *
+ * Personal and work apps hidden from the drawer ([isHidden], #120) aren't listed. Private
+ * space's apps are listed whatever [isHidden] says: hiding never changes private space.
  */
 fun <T> drawerPages(
     apps: List<T>,
     profileOf: (T) -> ProfileKind,
     work: WorkProfileState,
     private: PrivateSpaceState = PrivateSpaceState.Absent,
+    isHidden: (T) -> Boolean = { false },
 ): List<DrawerPage<T>> {
-    val (privateApps, others) = apps.partition { profileOf(it) == ProfileKind.Private }
+    val (privateApps, all) = apps.partition { profileOf(it) == ProfileKind.Private }
+    val others = all.filterNot(isHidden)
     val privateSection = when (private) {
         PrivateSpaceState.Locked -> DrawerSection.PrivateLocked
         PrivateSpaceState.Unlocked -> DrawerSection.PrivateApps(privateApps)
