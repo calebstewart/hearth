@@ -141,6 +141,9 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   or camera cutout. Settings and the pin-confirmation sheet rotate freely either way.
 - Themed (monochrome) icons in your wallpaper colours, and an icon-shape choice (system,
   circle, squircle, rounded square). Older non-adaptive icons sit on a matching shape.
+- **App names on home screen** (on by default; Icons settings): turn it off for unlabelled
+  home icons, as on Pixel. Icons stay the same size (short rows no longer shrink them to
+  fit a name); the drawer and folders keep their names, and screen readers still read them.
 - Work profile: the drawer gets **Personal** and **Work** tabs (tap or swipe), with a
   *Pause work apps* button and a paused state that can unpause them. Search covers both
   profiles (work apps are badged); suggestions are personal only.
