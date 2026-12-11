@@ -18,6 +18,8 @@
     <string name="wallpaper_picker_failed">Couldn\'t open the wallpaper picker</string>
     <string name="open_settings_failed">Couldn\'t open Settings</string>
     <string name="widgets">Widgets</string>
+    <!-- Home menu entry when opened by long-pressing At a Glance: opens its settings. -->
+    <string name="customise_glance">Customise At a Glance</string>
     <!-- Accessibility action for long-pressing At a Glance: opens the home menu. -->
     <string name="home_options">Home options</string>
 
@@ -346,7 +348,29 @@
 
     <!-- Settings: At a Glance -->
     <string name="settings_glance">At a Glance</string>
-    <string name="settings_calendar">Calendar</string>
+    <!-- Home settings' link to the At a Glance page, with whether it's shown. -->
+    <string name="settings_glance_on">On: the date and what\'s coming up, at the top of the home screen</string>
+    <string name="settings_glance_off">Off</string>
+    <string name="settings_glance_show">Show At a Glance</string>
+    <string name="settings_glance_show_summary">The date and what\'s coming up, at the top of the home screen</string>
+    <!-- Section heading for the items At a Glance can show (the date always shows). -->
+    <string name="settings_glance_items">What it shows</string>
+    <string name="settings_glance_calendar">Calendar event</string>
+    <string name="settings_glance_calendar_summary">Your next event in the next few hours</string>
+    <string name="settings_glance_weather">Weather</string>
+    <string name="settings_glance_weather_summary">Current conditions where you choose; tap them for the forecast</string>
+    <string name="settings_glance_alarm">Next alarm</string>
+    <string name="settings_glance_alarm_summary">An alarm set for the next 12 hours</string>
+    <string name="settings_glance_timer">Timer</string>
+    <string name="settings_glance_timer_summary">A running timer from your clock app. Needs notification access.</string>
+    <string name="settings_glance_dnd">Do Not Disturb</string>
+    <string name="settings_glance_dnd_summary">An icon while Do Not Disturb is on</string>
+    <string name="settings_glance_now_playing">Now playing</string>
+    <string name="settings_glance_now_playing_summary">What\'s playing in a music or podcast app. Needs notification access.</string>
+    <string name="settings_notification_access">Notification access</string>
+    <string name="settings_notification_access_allowed">Allowed</string>
+    <string name="settings_notification_access_not_allowed">Not allowed: tap to show timers and what\'s playing</string>
+    <string name="settings_calendar">Calendar access</string>
     <string name="settings_calendar_allowed">Allowed: your next event in the next few hours appears on the home screen</string>
     <string name="settings_calendar_not_allowed">Not allowed: tap to show your next event on the home screen</string>
     <string name="settings_weather_location">Weather location</string>

@@ -13,6 +13,8 @@ import android.os.UserHandle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import art.calebstew.launcher.data.glance.GlanceItem
+import art.calebstew.launcher.data.glance.GlanceSettings
 import art.calebstew.launcher.data.glance.TimerDetection
 import art.calebstew.launcher.data.glance.TimerMetrics
 import art.calebstew.launcher.data.glance.TimerNotification
@@ -21,10 +23,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -78,7 +85,8 @@ data class RunningTimer(
  * are rarely more than a few dozen, and re-reading avoids keeping incremental state in sync.
  *
  * It also publishes clock apps' running [timers] for At a Glance, re-read only when a
- * notification that could be a timer changes. (Its component is what grants At a Glance
+ * notification that could be a timer changes, and only while At a Glance shows timers
+ * (it and its timer item are on, [GlanceSettings]). (Its component is what grants At a Glance
  * access to media sessions too, see GlanceSystem.nowPlaying.)
  */
 class NotificationDotsService : NotificationListenerService() {
@@ -101,6 +109,13 @@ class NotificationDotsService : NotificationListenerService() {
     @Volatile
     private var timerKeys: Set<String> = emptySet()
 
+    // Whether At a Glance shows timers (it's on, and so is its timer): if not, none are read.
+    @Volatile
+    private var timersWanted = false
+
+    // Held for the service's life: its preference listener is only weakly referenced.
+    private val glance by lazy { GlanceSettings(this) }
+
     override fun onListenerConnected() {
         canceller = cancelFn
         scope?.cancel()
@@ -112,9 +127,27 @@ class NotificationDotsService : NotificationListenerService() {
                 }
             }
             launch {
-                timerRefresh.collect {
-                    val timers = readTimers()
-                    synchronized(lock) { if (isActive) _timers.value = timers }
+                // Only while At a Glance shows timers: otherwise nothing is read, and none are published.
+                // Unreadable settings mustn't take the service (and home's process) down: timers stay on then.
+                val shown = runCatching { glance.shownItems }
+                    .onFailure { Log.w(TAG, "can't read At a Glance settings", it) }
+                    .getOrElse { flowOf(setOf(GlanceItem.Timer)) }
+                shown.map { GlanceItem.Timer in it }.distinctUntilChanged().collectLatest { wanted ->
+                    timersWanted = wanted
+                    if (!wanted) {
+                        // After any read in flight has finished (collectLatest waits for it).
+                        synchronized(lock) {
+                            timerKeys = emptySet()
+                            if (isActive) _timers.value = emptyList()
+                        }
+                        return@collectLatest
+                    }
+                    val reading = currentCoroutineContext()
+                    timerRefresh.tryEmit(Unit)
+                    timerRefresh.collect {
+                        val timers = readTimers()
+                        synchronized(lock) { if (reading.isActive) _timers.value = timers }
+                    }
                 }
             }
         }
@@ -141,9 +174,10 @@ class NotificationDotsService : NotificationListenerService() {
         if (mayChangeTimers(sbn)) timerRefresh.tryEmit(Unit)
     }
 
-    // Only clock apps' and alarm-category notifications can be timers; skip the rest.
+    // Only clock apps' and alarm-category notifications can be timers; skip the rest, and
+    // everything while At a Glance doesn't show timers.
     private fun mayChangeTimers(sbn: StatusBarNotification?): Boolean =
-        sbn == null || sbn.key in timerKeys || TimerDetection.mayBeTimer(sbn.packageName, sbn.notification.category)
+        timersWanted && (sbn == null || sbn.key in timerKeys || TimerDetection.mayBeTimer(sbn.packageName, sbn.notification.category))
 
     private fun mayChangeDots(sbn: StatusBarNotification?): Boolean {
         if (sbn == null) return true

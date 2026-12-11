@@ -5,9 +5,26 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import androidx.core.text.util.LocalePreferences
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.reflect.KClass
+
+/**
+ * What At a Glance can show besides the date, each with its own switch in settings (all on
+ * by default). Nothing runs for an item that's off: no listener, receiver, observer, query
+ * or fetch.
+ */
+enum class GlanceItem(internal val key: String) {
+    Calendar("show_calendar"),
+    Weather("show_weather"),
+    Alarm("show_alarm"),
+    Timer("show_timer"),
+    DoNotDisturb("show_dnd"),
+    NowPlaying("show_now_playing"),
+}
 
 /**
  * At a Glance preferences and the cached weather reading, in their own prefs file.
@@ -25,6 +42,20 @@ class GlanceSettings(context: Context) {
 
     private val _unit = MutableStateFlow(readUnit())
     val unit: StateFlow<TemperatureUnit> = _unit.asStateFlow()
+
+    private val _enabled = MutableStateFlow(readEnabled())
+
+    /** Whether At a Glance is shown at all. Off, home has no At a Glance (and runs none of it). */
+    val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
+    private val _items = MutableStateFlow(readItems())
+
+    /** The items switched on, whether or not At a Glance itself is ([enabled]). */
+    val items: StateFlow<Set<GlanceItem>> = _items.asStateFlow()
+
+    /** What At a Glance shows: [items], or nothing while it's off. */
+    val shownItems: Flow<Set<GlanceItem>>
+        get() = combine(enabled, items) { on, items -> if (on) items else emptySet() }.distinctUntilChanged()
 
     private val _weather = MutableStateFlow(readWeather())
 
@@ -51,6 +82,8 @@ class GlanceSettings(context: Context) {
             KEY_LOCATION_NAME, KEY_LOCATION_DETAIL, KEY_LAT, KEY_LON -> _location.value = readLocation()
             KEY_UNIT -> _unit.value = readUnit()
             KEY_WEATHER_AT -> _weather.value = readWeather()
+            KEY_ENABLED -> _enabled.value = readEnabled()
+            in ITEM_KEYS -> _items.value = readItems()
         }
     }
 
@@ -76,6 +109,10 @@ class GlanceSettings(context: Context) {
         remove(KEY_WEATHER_AT)
         remove(KEY_FORECAST)
     }
+
+    fun setEnabled(on: Boolean) = prefs.edit { putBoolean(KEY_ENABLED, on) }
+
+    fun setItem(item: GlanceItem, on: Boolean) = prefs.edit { putBoolean(item.key, on) }
 
     fun setUnit(unit: TemperatureUnit) = prefs.edit { putString(KEY_UNIT, unit.name) }
 
@@ -117,6 +154,13 @@ class GlanceSettings(context: Context) {
             longitude = Double.fromBits(prefs.getLong(KEY_LON, 0L)),
         )
     }
+
+    // A stored value of another type (a hand-edited backup) reads as the default rather than throwing.
+    private fun readBoolean(key: String): Boolean = runCatching { prefs.getBoolean(key, true) }.getOrDefault(true)
+
+    private fun readEnabled(): Boolean = readBoolean(KEY_ENABLED)
+
+    private fun readItems(): Set<GlanceItem> = GlanceItem.entries.filterTo(LinkedHashSet()) { readBoolean(it.key) }
 
     private fun readUnit(): TemperatureUnit =
         prefs.getString(KEY_UNIT, null)?.let { name -> TemperatureUnit.entries.firstOrNull { it.name == name } }
@@ -164,7 +208,10 @@ class GlanceSettings(context: Context) {
                 KEY_LAT to Long::class,
                 KEY_LON to Long::class,
                 KEY_UNIT to String::class,
-            )
+                KEY_ENABLED to Boolean::class,
+            ) + GlanceItem.entries.associate { it.key to Boolean::class }
+        private val ITEM_KEYS: Set<String> = GlanceItem.entries.mapTo(HashSet()) { it.key }
+        private const val KEY_ENABLED = "enabled"
         private const val KEY_LOCATION_NAME = "location_name"
         private const val KEY_LOCATION_DETAIL = "location_detail"
         private const val KEY_LAT = "location_lat"
