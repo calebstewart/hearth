@@ -81,6 +81,26 @@ class DrawerState(
         animateTo(to, velocityPx)
     }
 
+    /** A predictive back gesture starts while the drawer shows. */
+    fun startBack() = BackGesture()
+
+    /**
+     * Predictive back on the drawer: it sinks slightly as the gesture goes on, then closes.
+     * If the gesture is cancelled, it goes back to where it was heading when the gesture
+     * started: open, or on its way closed (#110).
+     */
+    inner class BackGesture internal constructor() {
+        private val start = progress
+        private val before = target
+
+        /** The gesture is [fraction] (0 to 1) of the way along. */
+        fun onProgress(fraction: Float) = snapTo(start * (1f - BACK_PEEK * fraction))
+
+        fun onBack() = close()
+
+        fun onCancel() = animateTo(before)
+    }
+
     fun open() = animateTo(1f)
     fun close() = animateTo(0f)
 
@@ -149,6 +169,9 @@ class DrawerContentState {
         tabGrids.values.forEach { it.requestScrollToItem(0) }
     }
 }
+
+/** How far the drawer sinks while a back gesture is in progress (fraction of travel). */
+private const val BACK_PEEK = 0.12f
 
 @Composable
 fun rememberDrawerContentState(): DrawerContentState = remember { DrawerContentState() }

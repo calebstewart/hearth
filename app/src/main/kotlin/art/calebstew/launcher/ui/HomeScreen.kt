@@ -157,6 +157,7 @@ fun HomeScreen(
         // drag.iconOffsetYPx is set by HomeGrid, which knows whether icons have labels.
     }
     val folderUi = remember { FolderUi() }
+    val overlays = remember { OverlayDismissal() }
 
     val widgetUi = remember { WidgetUi(vm.widgets) }
     DisposableEffect(widgetUi) { onDispose { widgetUi.clear() } }
@@ -174,6 +175,8 @@ fun HomeScreen(
             widgetUi.deselect()
             folderUi.close()
             pickerOpen = false
+            // Long-press menus and dialogs too (#110).
+            overlays.dismissAll()
             when (it) {
                 // Pixel: Home closes the drawer, or if home is already showing, goes to page 0.
                 HomeEvent.HomePressed -> if (drawer.progress > 0f) drawer.close() else launch { pages.pager.animateScrollToPage(0) }
@@ -243,14 +246,14 @@ fun HomeScreen(
     BackHandler(enabled = folderUi.openId != null) { folderUi.animateClose() }
 
     // Predictive back: the drawer sinks slightly with the back gesture, then closes or
-    // springs back if the gesture is cancelled.
+    // goes back to where it was heading if the gesture is cancelled.
     PredictiveBackHandler(enabled = drawerShowing) { backEvents ->
-        val start = drawer.progress
+        val back = drawer.startBack()
         try {
-            backEvents.collect { e -> drawer.snapTo(start * (1f - BACK_PEEK * e.progress)) }
-            drawer.close()
+            backEvents.collect { e -> back.onProgress(e.progress) }
+            back.onBack()
         } catch (e: CancellationException) {
-            drawer.open()
+            back.onCancel()
             throw e
         }
     }
@@ -262,6 +265,7 @@ fun HomeScreen(
         LocalIconStyle provides iconStyle,
         LocalWidgetUi provides widgetUi,
         LocalFolderUi provides folderUi,
+        LocalOverlayDismissal provides overlays,
         LocalReAddWidget provides onReAddWidget,
         LocalAccessibilityOn provides rememberAccessibilityOn(),
     ) {
@@ -398,9 +402,6 @@ internal fun Modifier.hiddenFromAccessibility(hidden: Boolean): Modifier =
 /** How far home content drifts up as the drawer opens (fraction of screen height). */
 private const val HOME_PARALLAX = 0.06f
 
-/** How far the drawer sinks while a back gesture is in progress (fraction of travel). */
-private const val BACK_PEEK = 0.12f
-
 /** Space between the home grid and the dock, where the page dots appear. */
 private val PAGE_INDICATOR_HEIGHT = 12.dp
 
@@ -490,6 +491,7 @@ private fun HomeContent(
         }
 
         Box(Modifier.align(Alignment.Center)) {
+            if (menuOpen) DismissOnHome { menuOpen = false }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.wallpaper_and_style)) }, onClick = { menuOpen = false; vm.actions.openWallpaperPicker() })
                 DropdownMenuItem(text = { Text(stringResource(R.string.widgets)) }, onClick = { menuOpen = false; onWidgets() })

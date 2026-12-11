@@ -117,6 +117,7 @@ fun UnavailableIcon(
                 GenericIcon(tile.reason, iconSize)
             }
             if (menuOpen) {
+                DismissOnHome { menuOpen = false }
                 DropdownMenu(expanded = true, onDismissRequest = { menuOpen = false }) {
                     menuActions.forEach { action ->
                         DropdownMenuItem(text = { Text(stringResource(action.label)) }, onClick = { menuOpen = false; action.onClick() })
@@ -128,6 +129,7 @@ fun UnavailableIcon(
     }
 
     if (askUnpause) {
+        DismissOnHome { askUnpause = false }
         AlertDialog(
             onDismissRequest = { askUnpause = false },
             title = { Text(stringResource(R.string.work_apps_paused)) },
