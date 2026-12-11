@@ -29,6 +29,13 @@ import kotlin.math.pow
  * (`2024`, `-5` or `(3)` aren't), and anything else (letters, a second number with only a
  * space between, as in a phone number "555 1234") makes it not one. Division by zero and
  * results that overflow give no result either.
+ *
+ * Numbers joined by `-` or `/` with no spaces are often phone numbers or dates rather than
+ * sums, so these shapes aren't expressions either (see [looksLikePhoneOrDate]): three or
+ * more numbers (`2024-12-10`, `12/10/2024`, `1-800-555-1234`), two numbers of three or more
+ * digits each (`555-1234`), two two-digit numbers that could be a day and month (`12/10`),
+ * and a four-digit number then a two-digit month (`2024-12`). With spaces they are sums
+ * (`555 - 1234`, `12 / 10`), and so is anything else (`12/4`, `5-3`, `100-5`, `8/4*2`).
  */
 object Calculator {
     /** Longer queries aren't evaluated. */
@@ -40,7 +47,7 @@ object Calculator {
     /** The value of [query] if it is an expression, else null. */
     fun evaluate(query: String, locale: Locale = Locale.getDefault()): Double? {
         val q = query.trim()
-        if (q.isEmpty() || q.length > MAX_LENGTH) return null
+        if (q.isEmpty() || q.length > MAX_LENGTH || looksLikePhoneOrDate(q)) return null
         val tokens = tokenize(q, decimalSeparators(locale)) ?: return null
         val parser = Parser(tokens)
         val value = runCatching { parser.parseAll() }.getOrNull() ?: return null
@@ -64,6 +71,22 @@ object Calculator {
         val pattern = if (magnitude >= 1e15 || magnitude < 1e-9) "0.###########E0" else "0.###############"
         return DecimalFormat(pattern, symbols).format(rounded)
     }
+
+    /** Unspaced numbers joined only by `-` or `/`, with an optional leading `+`. */
+    private val JOINED_NUMBERS = Regex("""\+?\d+(?:[-/]\d+)+""")
+
+    /** Whether [q] has a phone number's or a date's shape (see the class docs). */
+    internal fun looksLikePhoneOrDate(q: String): Boolean {
+        if (!JOINED_NUMBERS.matches(q)) return false
+        val parts = q.removePrefix("+").split('-', '/')
+        if (parts.size >= 3) return true
+        val (a, b) = parts
+        return (a.length >= 3 && b.length >= 3) ||
+            (q.contains('/') && a.length == 2 && b.length == 2 && couldBeDayAndMonth(a.toInt(), b.toInt())) ||
+            (a.length == 4 && b.length == 2 && b.toInt() in 1..12)
+    }
+
+    private fun couldBeDayAndMonth(a: Int, b: Int): Boolean = a in 1..31 && b in 1..31 && minOf(a, b) <= 12
 
     private fun decimalSeparators(locale: Locale): Set<Char> {
         val symbols = DecimalFormatSymbols.getInstance(locale)

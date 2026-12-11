@@ -30,13 +30,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -107,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.R
+import art.calebstew.launcher.data.AppKey
 import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.DrawerPage
 import art.calebstew.launcher.data.DrawerSection
@@ -166,7 +168,11 @@ fun AppDrawer(
     val keyboard = LocalSoftwareKeyboardController.current
     val view = LocalView.current
 
-    val results = remember(apps, private, query) { search(searchable(apps, AppEntry::profile, private), query) }
+    // Labels are normalised once per app list, not per app per keystroke.
+    val searchLabels = remember(apps) { searchLabels(apps) }
+    val results = remember(apps, private, query, searchLabels) {
+        search(searchable(apps, AppEntry::profile, private), query) { searchLabels[it.key] ?: normalizeForSearch(it.label) }
+    }
     val privateSpaceName = stringResource(R.string.private_space_search_name)
     val privateTileInResults = searchFindsPrivateSpace(query, private, privateSpaceName)
     // App shortcuts come from a cache kept current in the background; matching is in memory.
@@ -622,7 +628,7 @@ private fun DrawerPageContent(
                 onClick = { setWorkPaused(true) },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
+                    .windowInsetsPadding(DrawerBottomInsets)
                     .padding(16.dp),
             ) {
                 Text(stringResource(R.string.pause_work_apps))
@@ -630,6 +636,14 @@ private fun DrawerPageContent(
         }
     }
 }
+
+/**
+ * What the drawer's list and Pause button keep clear of at the bottom: the navigation bar,
+ * but not while the keyboard is up, as the drawer already sits above it (imePadding) and the
+ * keyboard covers the navigation bar.
+ */
+private val DrawerBottomInsets: WindowInsets
+    @Composable get() = WindowInsets.navigationBars.exclude(WindowInsets.ime)
 
 @Composable
 private fun DrawerGrid(
@@ -639,7 +653,7 @@ private fun DrawerGrid(
     content: LazyGridScope.() -> Unit,
 ) {
     // Only the bottom: the drawer already keeps clear of side insets (SideInsets).
-    val navBar = WindowInsets.navigationBars.asPaddingValues()
+    val navBar = DrawerBottomInsets.asPaddingValues()
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         state = state,
@@ -852,13 +866,20 @@ private fun drawerMenu(vm: LauncherViewModel, app: AppEntry): List<IconMenuActio
     if (!vm.isInDock(app.key)) add(IconMenuAction(R.string.pin_to_dock) { vm.pinToDock(app.key) })
 }
 
-/** Case/accent-insensitive match; prefix and word-prefix matches rank first. */
-internal fun search(apps: List<AppEntry>, query: String): List<AppEntry> {
+/** Each app's label in [normalizeForSearch] form, for [search]. */
+internal fun searchLabels(apps: List<AppEntry>): Map<AppKey, String> = apps.associate { it.key to normalizeForSearch(it.label) }
+
+/** Case/accent-insensitive match; prefix and word-prefix matches rank first. [labelOf] gives an app's normalised label. */
+internal fun search(
+    apps: List<AppEntry>,
+    query: String,
+    labelOf: (AppEntry) -> String = { normalizeForSearch(it.label) },
+): List<AppEntry> {
     val q = normalizeForSearch(query.trim())
     if (q.isEmpty()) return apps
     return apps
         .mapNotNull { app ->
-            val label = normalizeForSearch(app.label)
+            val label = labelOf(app)
             val rank = when {
                 label.startsWith(q) -> 0
                 label.split(*WORD_SEPARATORS).any { it.startsWith(q) } -> 1

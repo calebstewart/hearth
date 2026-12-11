@@ -19,6 +19,9 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Log
 import android.view.View
+import android.widget.Toast
+import androidx.annotation.StringRes
+import art.calebstew.launcher.R
 import art.calebstew.launcher.SettingsActivity
 import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.AppKey
@@ -28,6 +31,27 @@ import art.calebstew.launcher.search.WebSearch
 import androidx.core.net.toUri
 
 private const val TAG = "SystemActions"
+
+/**
+ * Start the first of [intents] that can be started. If none can (no handler, or refused), a
+ * toast says so instead of the app crashing. False then.
+ */
+internal fun Context.startFirstOrToast(intents: List<Intent>, @StringRes failed: Int): Boolean {
+    val started = intents.any { intent ->
+        try {
+            startActivity(intent)
+            true
+        } catch (e: ActivityNotFoundException) {
+            Log.i(TAG, "no handler for ${intent.action}", e)
+            false
+        } catch (e: SecurityException) {
+            Log.w(TAG, "${intent.action} refused", e)
+            false
+        }
+    }
+    if (!started) Toast.makeText(this, failed, Toast.LENGTH_SHORT).show()
+    return started
+}
 
 /** Thin wrappers around platform calls the UI needs. */
 class SystemActions(private val context: Context) {
@@ -124,9 +148,7 @@ class SystemActions(private val context: Context) {
         val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
             .setData(Uri.fromParts("package", context.packageName, null))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }.onFailure {
-            context.startActivity(intent.setData(null))
-        }
+        context.startFirstOrToast(listOf(intent, Intent(intent).setData(null)), R.string.open_settings_failed)
     }
 
     /** Notification access for [NotificationDotsService], straight to Hearth's own page. */
@@ -137,9 +159,8 @@ class SystemActions(private val context: Context) {
                 NotificationDotsService.component(context).flattenToString(),
             )
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }.onFailure {
-            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+        val fallback = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startFirstOrToast(listOf(intent, fallback), R.string.open_settings_failed)
     }
 
     /**
@@ -236,7 +257,7 @@ class SystemActions(private val context: Context) {
     fun openWallpaperPicker() {
         val intent = Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), null)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        context.startFirstOrToast(listOf(intent), R.string.wallpaper_picker_failed)
     }
 
     fun openLauncherSettings() {
@@ -246,7 +267,9 @@ class SystemActions(private val context: Context) {
     }
 
     fun openHomeSettings() {
-        context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val home = Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val defaultApps = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startFirstOrToast(listOf(home, defaultApps), R.string.open_settings_failed)
     }
 
     /**

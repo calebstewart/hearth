@@ -15,6 +15,8 @@
     <!-- Home screen -->
     <string name="home_settings">Home settings</string>
     <string name="wallpaper_and_style">Wallpaper &amp; style</string>
+    <string name="wallpaper_picker_failed">Couldn\'t open the wallpaper picker</string>
+    <string name="open_settings_failed">Couldn\'t open Settings</string>
     <string name="widgets">Widgets</string>
     <!-- Accessibility action for long-pressing At a Glance: opens the home menu. -->
     <string name="home_options">Home options</string>
