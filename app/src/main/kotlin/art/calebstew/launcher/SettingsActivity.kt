@@ -286,6 +286,15 @@ private fun SettingsScreen(
             hiddenSuggestions(blocked, settings)
 
             section(R.string.settings_app_drawer)
+            item(key = "keyboard-on-swipe") {
+                val keyboardOnSwipe by settings.keyboardOnSwipe.collectAsStateWithLifecycle()
+                SwitchItem(
+                    title = stringResource(R.string.settings_keyboard_on_swipe),
+                    summary = stringResource(R.string.settings_keyboard_on_swipe_summary),
+                    checked = keyboardOnSwipe,
+                    onChange = settings::setKeyboardOnSwipe,
+                )
+            }
             item(key = "hidden-in-search") {
                 val showHidden by settings.showHiddenInSearch.collectAsStateWithLifecycle()
                 SwitchItem(

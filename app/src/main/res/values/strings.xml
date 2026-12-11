@@ -383,6 +383,9 @@
     <string name="settings_restore">Restore</string>
     <!-- Settings > App drawer: apps hidden from the drawer (#120). -->
     <string name="settings_app_drawer">App drawer</string>
+    <!-- Settings > App drawer: focus search when the drawer is swiped open (#123). -->
+    <string name="settings_keyboard_on_swipe">Show keyboard when opening the drawer</string>
+    <string name="settings_keyboard_on_swipe_summary">Swiping up to the app drawer gets search ready to type. Tapping the search bar always does.</string>
     <string name="settings_hidden_in_search">Show hidden apps in search</string>
     <string name="settings_hidden_in_search_summary">Hidden apps still appear when you search for them</string>
     <string name="settings_hidden_apps">Hidden apps</string>

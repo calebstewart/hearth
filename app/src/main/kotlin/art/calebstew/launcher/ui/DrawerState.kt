@@ -51,21 +51,40 @@ class DrawerState(
 
     val isOpen: Boolean get() = target == 1f
 
+    /**
+     * How the drawer was opened: [DrawerOpening.Tap] (the search pill) or
+     * [DrawerOpening.Swipe] (a drag let go towards open); null while closed or closing. It
+     * changes only when the drawer turns towards open, so a drag that goes back to open or a
+     * cancelled back gesture doesn't count as opening again.
+     */
+    var opening by mutableStateOf<DrawerOpening?>(null)
+        private set
+
+    /**
+     * Fully open and at rest: no finger on it and no animation running. A drag or a back
+     * gesture clears it until the drawer comes to rest open again.
+     */
+    var isSettledOpen by mutableStateOf(false)
+        private set
+
     private var animation: Job? = null
 
     /** Stop any running animation so a new touch can grab the drawer mid-flight. */
     fun stop() {
         animation?.cancel()
+        isSettledOpen = false
     }
 
     /** Positive [deltaPx] = finger moving down (closing). */
     fun dragBy(deltaPx: Float) {
         animation?.cancel()
+        isSettledOpen = false
         progress = (progress - deltaPx / travelPx).coerceIn(0f, 1f)
     }
 
     fun snapTo(value: Float) {
         animation?.cancel()
+        isSettledOpen = false
         progress = value.coerceIn(0f, 1f)
     }
 
@@ -78,6 +97,7 @@ class DrawerState(
             abs(velocityPx) > flingThresholdPx -> if (velocityPx < 0) 1f else 0f
             else -> if (progress > 0.5f) 1f else 0f
         }
+        if (to == 1f && !isOpen) opening = DrawerOpening.Swipe
         animateTo(to, velocityPx)
     }
 
@@ -101,18 +121,27 @@ class DrawerState(
         fun onCancel() = animateTo(before)
     }
 
-    fun open() = animateTo(1f)
+    /** Opens the drawer from a tap on the search pill. */
+    fun open() {
+        if (!isOpen) opening = DrawerOpening.Tap
+        animateTo(1f)
+    }
+
     fun close() = animateTo(0f)
 
     fun snapClosed() {
         animation?.cancel()
         target = 0f
+        opening = null
+        isSettledOpen = false
         progress = 0f
     }
 
     private fun animateTo(to: Float, velocityPx: Float = 0f) {
         animation?.cancel()
         target = to
+        if (to == 0f) opening = null
+        isSettledOpen = false
         animation = scope.launch {
             animate(
                 initialValue = progress,
@@ -121,8 +150,19 @@ class DrawerState(
                 initialVelocity = -velocityPx / travelPx,
                 animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 400f),
             ) { value, _ -> progress = value }
+            // Not reached if cancelled (a finger grabbed the drawer, or another target).
+            isSettledOpen = to == 1f
         }
     }
+}
+
+/** How the drawer was opened, which decides whether search takes focus ([DrawerState.opening]). */
+enum class DrawerOpening {
+    /** The search pill was tapped: search gets focus and the keyboard straight away. */
+    Tap,
+
+    /** Swiped open: search gets focus once the drawer settles, if the setting is on (#123). */
+    Swipe,
 }
 
 /**

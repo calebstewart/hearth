@@ -125,6 +125,14 @@ class LauncherSettings(context: Context) {
      */
     val showHiddenInSearch: StateFlow<Boolean> = _showHiddenInSearch.asStateFlow()
 
+    private val _keyboardOnSwipe = MutableStateFlow(prefs.getBoolean(KEY_KEYBOARD_ON_SWIPE, false))
+
+    /**
+     * Swiping the drawer open also focuses search and shows the keyboard, once it has settled
+     * open (#123). Off by default, as on Pixel; tapping the search pill always does.
+     */
+    val keyboardOnSwipe: StateFlow<Boolean> = _keyboardOnSwipe.asStateFlow()
+
     // Held in a field: SharedPreferences only keeps weak references to listeners.
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
@@ -143,6 +151,7 @@ class LauncherSettings(context: Context) {
             KEY_CONTACTS_SEARCH -> _contactsSearch.value = prefs.getBoolean(key, false)
             KEY_HIDDEN_APPS -> _hiddenApps.value = readHidden()
             KEY_HIDDEN_IN_SEARCH -> _showHiddenInSearch.value = prefs.getBoolean(key, true)
+            KEY_KEYBOARD_ON_SWIPE -> _keyboardOnSwipe.value = prefs.getBoolean(key, false)
         }
     }
 
@@ -166,6 +175,7 @@ class LauncherSettings(context: Context) {
     fun setContactsSearch(on: Boolean) = prefs.edit { putBoolean(KEY_CONTACTS_SEARCH, on) }
 
     fun setShowHiddenInSearch(on: Boolean) = prefs.edit { putBoolean(KEY_HIDDEN_IN_SEARCH, on) }
+    fun setKeyboardOnSwipe(on: Boolean) = prefs.edit { putBoolean(KEY_KEYBOARD_ON_SWIPE, on) }
 
     fun hideApp(app: HiddenApp) = setHidden(readHidden() + app.key)
     fun unhideApp(app: HiddenApp) = setHidden(readHidden() - app.key)
@@ -260,6 +270,7 @@ class LauncherSettings(context: Context) {
                 KEY_CONTACTS_SEARCH to Boolean::class,
                 KEY_HIDDEN_APPS to Set::class,
                 KEY_HIDDEN_IN_SEARCH to Boolean::class,
+                KEY_KEYBOARD_ON_SWIPE to Boolean::class,
             )
 
         /**
@@ -268,6 +279,7 @@ class LauncherSettings(context: Context) {
          */
         const val KEY_HIDDEN_APPS = "hidden_apps"
         private const val KEY_HIDDEN_IN_SEARCH = "hidden_apps_in_search"
+        private const val KEY_KEYBOARD_ON_SWIPE = "drawer_keyboard_on_swipe"
         private const val KEY_GRID = "grid"
         private const val KEY_DOCK_SUGGESTIONS = "dock_suggestions"
         private const val KEY_DRAWER_SUGGESTIONS = "drawer_suggestions"
