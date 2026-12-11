@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import androidx.annotation.StringRes
 import art.calebstew.launcher.R
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -24,6 +25,7 @@ import androidx.core.graphics.drawable.toDrawable
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sin
 
@@ -107,14 +109,52 @@ data class IconStyle(
  *  - adaptive icons: background and foreground layers clipped to the chosen shape;
  *  - themed: the monochrome layer tinted on the theme background (if the app has one);
  *  - legacy (non-adaptive) icons: shrunk onto a white (or theme) shape so the set matches;
- *  - work-profile apps get the system badge on top.
+ *  - work-profile apps get the system badge on top;
+ *  - shortcuts get their app's icon as a small badge in the bottom-end corner ([renderShortcut]).
  */
 class IconRenderer(private val context: Context) {
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { color = Color.argb(0x40, 0, 0, 0) }
     private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT)
     }
 
     fun render(icon: Drawable, user: UserHandle, sizePx: Int, style: IconStyle): Bitmap {
+        val bitmap = shaped(icon, sizePx, style)
+        return if (user == Process.myUserHandle()) bitmap else badge(bitmap, user, sizePx)
+    }
+
+    /**
+     * A deep or pinned shortcut's [icon], shaped and themed like app icons, with its app's
+     * icon ([appIcon], rendered the same way) as a badge in the bottom-end corner ([rtl]:
+     * bottom-left), as on Pixel. A work shortcut's work badge goes on that app badge, which
+     * is what says whose the shortcut is. Without [appIcon], it is rendered like an app icon.
+     */
+    fun renderShortcut(icon: Drawable, appIcon: Drawable?, user: UserHandle, sizePx: Int, style: IconStyle, rtl: Boolean): Bitmap {
+        if (appIcon == null) return render(icon, user, sizePx, style)
+        val bitmap = shaped(icon, sizePx, style)
+        val badgePx = shortcutBadgeSize(sizePx)
+        val badge = render(appIcon, user, badgePx, style)
+        val left = if (rtl) 0f else (sizePx - badgePx).toFloat()
+        val top = (sizePx - badgePx).toFloat()
+        val canvas = Canvas(bitmap)
+        // A soft shadow under the badge sets it off from the icon below, as in Launcher3.
+        runCatching {
+            val offset = IntArray(2)
+            val blur = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                maskFilter = BlurMaskFilter((badgePx * BADGE_SHADOW_BLUR).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+            }
+            val shadow = badge.extractAlpha(blur, offset)
+            canvas.drawBitmap(shadow, left + offset[0], top + offset[1] + badgePx * BADGE_SHADOW_DROP, shadowPaint)
+            shadow.recycle()
+        }
+        canvas.drawBitmap(badge, left, top, bitmapPaint)
+        badge.recycle()
+        return bitmap
+    }
+
+    /** [icon] in the chosen shape and theme, without any work badge. */
+    private fun shaped(icon: Drawable, sizePx: Int, style: IconStyle): Bitmap {
         val bitmap = createBitmap(sizePx, sizePx)
         val canvas = Canvas(bitmap)
         val size = sizePx.toFloat()
@@ -141,8 +181,7 @@ class IconRenderer(private val context: Context) {
         // (Canvas.clipPath is aliased on software canvases.)
         val outside = style.shape.path(size).apply { fillType = Path.FillType.INVERSE_WINDING }
         canvas.drawPath(outside, maskPaint)
-
-        return if (user == Process.myUserHandle()) bitmap else badge(bitmap, user, sizePx)
+        return bitmap
     }
 
     private fun monochromeOf(icon: Drawable): Drawable? =
@@ -160,8 +199,18 @@ class IconRenderer(private val context: Context) {
             .getUserBadgedIcon(bitmap.toDrawable(context.resources), user)
             .toBitmap(sizePx, sizePx)
 
-    private companion object {
+    companion object {
         /** Legacy icons are shrunk to fit comfortably inside any of the shapes. */
-        const val LEGACY_SCALE = 0.7f
+        private const val LEGACY_SCALE = 0.7f
+
+        /** A shortcut's app badge, as a fraction of the icon's size (about Launcher3's). */
+        const val SHORTCUT_BADGE_SCALE = 0.4f
+
+        /** The badge's shadow: blur radius and downward offset, as fractions of the badge's size. */
+        private const val BADGE_SHADOW_BLUR = 0.06f
+        private const val BADGE_SHADOW_DROP = 0.03f
+
+        /** Side of a shortcut's app badge on an icon [sizePx] square. */
+        fun shortcutBadgeSize(sizePx: Int): Int = (sizePx * SHORTCUT_BADGE_SCALE).roundToInt().coerceAtLeast(1)
     }
 }
