@@ -144,6 +144,8 @@ class HomeSmokeTest(private val env: Env) {
         // a crash here is reported rather than counted towards safe mode.
         previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { _, e -> background += e }
+        // Background work that home logs rather than crashing on fails the test too.
+        BackgroundFailures.listener = { e -> background += e }
         FakeDevice.resetSingletons()
     }
 
@@ -154,6 +156,7 @@ class HomeSmokeTest(private val env: Env) {
             dots?.get()?.onListenerDisconnected()
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+            BackgroundFailures.listener = null
             previousIdleTimeout?.let { (time, unit) -> setIdleTimeout(time, unit) }
         }
         background.firstOrNull()?.let { throw AssertionError("thrown off the main thread", it) }

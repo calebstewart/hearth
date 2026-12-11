@@ -10,7 +10,7 @@ import org.json.JSONObject
  * Android types so it can be unit-tested.
  *
  * ```
- * {"format": "hearth-layout", "version": 1, "mainUser": 0, "layout": "<stored layout>",
+ * {"format": "hearth-layout", "version": 1, "mainUser": 0, "install": "<install id>", "layout": "<stored layout>",
  *  "prefs": {"settings": {"grid": {"type": "string", "value": "G5x5"}, ...}, "glance": {...}}}
  * ```
  *
@@ -21,13 +21,17 @@ object LayoutFile {
     private const val FORMAT = "hearth-layout"
     private const val VERSION = 1
 
-    /** An export: [layout] in the stored format, [mainUser] its main profile's serial, and prefs file name → values. */
-    data class Contents(val layout: String, val mainUser: Long?, val prefs: Map<String, Map<String, Any>>)
+    /**
+     * An export: [layout] in the stored format, [mainUser] its main profile's serial, prefs file
+     * name → values, and [install], the install that wrote it (`InstallId`; null if not recorded).
+     */
+    data class Contents(val layout: String, val mainUser: Long?, val prefs: Map<String, Map<String, Any>>, val install: String? = null)
 
     fun encode(contents: Contents): String = JSONObject()
         .put("format", FORMAT)
         .put("version", VERSION)
         .apply { contents.mainUser?.let { put("mainUser", it) } }
+        .apply { contents.install?.let { put("install", it) } }
         .put("layout", contents.layout)
         .put("prefs", JSONObject().apply { contents.prefs.forEach { (file, values) -> put(file, encodePrefs(values)) } })
         .toString(2)
@@ -48,7 +52,7 @@ object LayoutFile {
         val prefs = (obj.opt("prefs") as? JSONObject)?.let { all ->
             all.keys().asSequence().mapNotNull { file -> (all.opt(file) as? JSONObject)?.let { file to decodePrefs(it) } }.toMap()
         }.orEmpty()
-        return Contents(layout, mainUser, prefs)
+        return Contents(layout, mainUser, prefs, install = obj.opt("install") as? String)
     }
 
     private fun encodePrefs(values: Map<String, Any>): JSONObject = JSONObject().apply {

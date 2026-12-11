@@ -16,6 +16,29 @@ class LayoutRestoreTest {
         LayoutRestore.adopt(StoredLayout(Workspace(items.toList()), unplaced), from, to)
 
     @Test
+    fun `widgets keep their id only where asked, and each id only once`() {
+        val bound = StoredItem.Widget(7, "com.example.clock/.Clock", 0)
+        val gone = StoredItem.Widget(8, "com.example.clock/.Clock", 0)
+        val layout = StoredLayout(
+            Workspace(
+                listOf(
+                    PlacedItem(bound, home(0, 0)),
+                    PlacedItem(gone, home(2, 0)),
+                    // The same id again: never two entries for one widget.
+                    PlacedItem(bound, home(0, 2)),
+                ),
+            ),
+        )
+        val out = LayoutRestore.adopt(layout, from = 0, to = 0, keepWidget = { it.appWidgetId == 7 }).workspace
+        assertEquals(
+            listOf(bound, StoredItem.PendingWidget(gone.provider, 0), StoredItem.PendingWidget(bound.provider, 0)),
+            out.items.map { it.key },
+        )
+        // By default (another install's layout) none is kept.
+        assertTrue(LayoutRestore.adopt(layout, from = 0, to = 0).workspace.items.all { it.key is StoredItem.PendingWidget })
+    }
+
+    @Test
     fun `the main profile's entries move to this device's main profile`() {
         val out = adopt(
             PlacedItem(app("a", user = 5), home(0, 0)),

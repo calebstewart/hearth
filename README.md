@@ -7,7 +7,7 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 
 - Home screen: At a Glance, a 5×5 app grid, a five-slot dock, and a search pill.
 - **At a Glance** (see below): the date (tap for your calendar), your next calendar event in
-  the next few hours (tap to open it), the current weather, a running timer, the next alarm,
+  the next few hours (tap to open it), the current weather (tap for the forecast), a running timer, the next alarm,
   Do Not Disturb, and what's playing.
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
   place it on the home grid or dock. **Reflow**, as on Pixel: hold it over occupied home
@@ -279,7 +279,13 @@ Each line is optional and only appears once it is set up:
   weather requests send the chosen place's coordinates rounded to about 1 km. The reading is
   cached and refreshed every 30 minutes while the home screen is visible; nothing is fetched in
   the background. Units follow your locale (or Android 14+ regional preferences) unless you
-  pick °C or °F.
+  pick °C or °F. Tap the weather for the **forecast**: a sheet with the current conditions,
+  the next 24 hours and the next 7 days (temperatures, conditions, chance of precipitation of
+  10% or more). It comes with each reading (the same request and cache), so opening it makes
+  no request; a reading cached before the forecast was added shows it after its next refresh.
+  *More on Google* in the sheet searches Google for the place's weather (in the Google app when
+  it's installed, else a browser). There's no standard intent for "the weather app", so Hearth
+  doesn't guess at one.
 - **Running timer**: needs notification access (Home settings → *Notification dots*). Shows
   a timer icon and "4:32 left", counting down each second; tap it to open the clock app.
   Best effort, since there's no API for other apps' timers: it reads the clock app's ongoing

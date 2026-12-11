@@ -43,6 +43,14 @@ class LauncherPrefs private constructor(context: Context) {
     /** Stored lines that have no usable position; written back after the layout on save. */
     @Volatile private var unplaced: List<String> = emptyList()
 
+    /**
+     * The text under the current layout key as this instance last read or wrote it (null:
+     * there was none). When the stored text is something else, another writer changed it
+     * (safe mode's reset or restore, [SafeModeLayout]): see [reloadIfChangedElsewhere].
+     * Before [_workspace]: loading sets it.
+     */
+    @Volatile private var storedText: String? = null
+
     /** How the folder rules see the layout's items ([FolderRules]). Before [_workspace]: loading uses it. */
     val folders: FolderRules<WorkspaceItem> = object : FolderRules<WorkspaceItem> {
         override fun childrenOf(key: WorkspaceItem) = (key as? WorkspaceItem.Folder)?.children
@@ -71,9 +79,25 @@ class LauncherPrefs private constructor(context: Context) {
      */
     @Synchronized
     fun updateWorkspace(change: (Workspace<WorkspaceItem>) -> Workspace<WorkspaceItem>?): Boolean {
+        // Never on top of a layout that was replaced under it: that would undo the reset.
+        reloadIfChangedElsewhere()
         val next = change(_workspace.value)?.collapseFolders(folders)?.removeEmptyPages() ?: return false
         if (next != _workspace.value) saveWorkspace(next)
         return true
+    }
+
+    /**
+     * Load the stored layout again if something other than this instance has written it
+     * since: safe mode's reset or restore ([SafeModeLayout]) writes the stored text directly.
+     * A screen that had loaded the layout before (the pin sheet, Settings' export) would
+     * otherwise write the old layout back with its next change, undoing the reset.
+     */
+    @Synchronized
+    fun reloadIfChangedElsewhere() {
+        if (prefs.getString(workspaceKey(WorkspaceFormat.CURRENT), null) == storedText) return
+        Log.i(TAG, "the stored layout was changed elsewhere; loading it again")
+        // As at start-up: a layout another install wrote is taken in, never used as it is.
+        _workspace.value = loadWorkspace()
     }
 
     /**
@@ -225,7 +249,24 @@ class LauncherPrefs private constructor(context: Context) {
         prefs.getString(SafeModeLayout.KEY_BACKUP, null)?.lineSequence()?.forEach { line ->
             WorkspaceFormat.widgetIdIn(line)?.let(ids::add)
         }
+        ids += newerLayoutWidgetIds
         return ids
+    }
+
+    /**
+     * Widget ids in layouts stored by a newer version of Hearth (`workspace_v<N>` with N above
+     * [WorkspaceFormat.CURRENT], and any key derived from one, such as its safe-mode backup),
+     * left behind by a downgrade: an upgrade will read them again, so their widgets must stay
+     * bound. Anything in them that looks like a widget with an id counts. Read once: this build
+     * never writes those keys.
+     */
+    private val newerLayoutWidgetIds: Set<Int> by lazy {
+        runCatching {
+            prefs.all.entries
+                .filter { (key, _) -> LAYOUT_KEY.matchEntire(key)?.groupValues?.get(1)?.toIntOrNull()?.let { it > WorkspaceFormat.CURRENT } == true }
+                .flatMap { (_, value) -> (value as? String)?.lineSequence()?.flatMap(WorkspaceFormat::widgetIdsIn)?.toList().orEmpty() }
+                .toSet()
+        }.onFailure { Log.w(TAG, "Can't read newer layouts", it) }.getOrDefault(emptySet())
     }
 
     /**
@@ -247,6 +288,9 @@ class LauncherPrefs private constructor(context: Context) {
             }
         }
         unplaced.forEach(::addStored)
+        // Safe mode's copy of the layout from before a reset: its shortcuts can be restored,
+        // so they stay pinned (as its widgets' ids stay bound, [referencedWidgetIds]).
+        prefs.getString(SafeModeLayout.KEY_BACKUP, null)?.lineSequence()?.forEach(::addStored)
         return out
     }
 
@@ -268,6 +312,7 @@ class LauncherPrefs private constructor(context: Context) {
     // killed in between never leaves the new layout with the old bookkeeping.
     private fun persist(ws: Workspace<WorkspaceItem>, also: SharedPreferences.Editor.() -> Unit = {}) {
         val text = WorkspaceFormat.encode(ws.mapKeysNotNull(::toStored), unplaced)
+        storedText = text
         prefs.edit {
             putString(workspaceKey(WorkspaceFormat.CURRENT), text)
             also()
@@ -294,6 +339,9 @@ class LauncherPrefs private constructor(context: Context) {
     }
 
     private fun loadStored(foreign: Boolean): Workspace<WorkspaceItem> {
+        // What is read now; persist() below replaces it if the layout is re-saved.
+        storedText = prefs.getString(workspaceKey(WorkspaceFormat.CURRENT), null)
+        unplaced = emptyList()
         for (version in WorkspaceFormat.CURRENT downTo 1) {
             val saved = prefs.getString(workspaceKey(version), null) ?: continue
             val layout = WorkspaceFormat.decode(saved, version).let { if (foreign) adopt(it) else it }
@@ -367,8 +415,12 @@ class LauncherPrefs private constructor(context: Context) {
      * install's main profile serial, if known. If taking it in fails, which it shouldn't, its
      * widgets are left out rather than ever used with ids that belong to another device.
      */
-    private fun adopt(layout: StoredLayout, from: Long? = storedMainSerial()): StoredLayout =
-        runCatching { LayoutRestore.adopt(layout, from, mainSerial) }.getOrElse { e ->
+    private fun adopt(
+        layout: StoredLayout,
+        from: Long? = storedMainSerial(),
+        keepWidget: (StoredItem.Widget) -> Boolean = { false },
+    ): StoredLayout =
+        runCatching { LayoutRestore.adopt(layout, from, mainSerial, keepWidget) }.getOrElse { e ->
             Log.w(TAG, "taking in the layout failed; leaving its widgets out", e)
             StoredLayout(
                 Workspace(layout.workspace.items.filterNot { hasWidgetId(it.key) }),
@@ -387,12 +439,13 @@ class LauncherPrefs private constructor(context: Context) {
     /**
      * Replace the layout with [layout], written by another install (or an earlier one)
      * whose main profile had serial [mainSerial] (null if unknown): an imported file. Its
-     * widgets become *Re-add widget* placeholders. Widgets of the current layout are freed
-     * as they leave it, as with any removal.
+     * widgets become *Re-add widget* placeholders, except those [keepWidget] accepts (a file
+     * this install exported: widgets whose id is still bound, see [LayoutRestore.adopt]).
+     * Widgets of the current layout are freed as they leave it, as with any removal.
      */
     @Synchronized
-    fun replaceWithForeign(layout: StoredLayout, mainSerial: Long?) {
-        val adopted = adopt(layout, mainSerial)
+    fun replaceWithForeign(layout: StoredLayout, mainSerial: Long?, keepWidget: (StoredItem.Widget) -> Boolean = { false }) {
+        val adopted = adopt(layout, mainSerial, keepWidget)
         // Its apps may not all be installed here yet.
         markTakenIn()
         unplaced = adopted.unplaced
@@ -400,8 +453,11 @@ class LauncherPrefs private constructor(context: Context) {
     }
 
     /** The layout in the current stored format, with this install's main profile serial: for export. */
-    fun exportLayout(): Pair<String, Long> =
-        WorkspaceFormat.encode(_workspace.value.mapKeysNotNull(::toStored), unplaced) to mainSerial
+    @Synchronized
+    fun exportLayout(): Pair<String, Long> {
+        reloadIfChangedElsewhere()
+        return WorkspaceFormat.encode(_workspace.value.mapKeysNotNull(::toStored), unplaced) to mainSerial
+    }
 
     private fun toStored(item: WorkspaceItem): StoredItem = when (item) {
         is WorkspaceItem.App -> StoredItem.App(item.key.component.flattenToString(), serialOf(item.user))
@@ -448,6 +504,9 @@ class LauncherPrefs private constructor(context: Context) {
          */
         private fun workspaceKey(version: Int) = "workspace_v$version"
         private const val KEY_LEGACY_DOCK = "dock"
+
+        /** A layout key of any version, or a key derived from one ([newerLayoutWidgetIds]). */
+        private val LAYOUT_KEY = Regex("""workspace_v(\d+)(_.*)?""")
         private const val TAG = "LauncherPrefs"
 
         /** The layout's prefs file: backed up ([Backup]). */
@@ -468,6 +527,14 @@ class LauncherPrefs private constructor(context: Context) {
         private const val KEY_SEEN = "seen_installed"
 
         @Volatile private var instance: LauncherPrefs? = null
+
+        /**
+         * The stored layout was written directly ([SafeModeLayout]): if this process has
+         * loaded it, load it again ([reloadIfChangedElsewhere]). Loads nothing otherwise.
+         */
+        fun storedLayoutChanged() {
+            instance?.reloadIfChangedElsewhere()
+        }
 
         fun get(context: Context): LauncherPrefs =
             instance ?: synchronized(this) {

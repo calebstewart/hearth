@@ -117,6 +117,29 @@ object WorkspaceFormat {
     }
 
     /**
+     * Every widget id in [line], however deep: each object in it with `"kind":"widget"` and
+     * a positive whole `id`. For lines of a newer format than this build reads (left by a
+     * downgrade), whose layout isn't known: their widgets must stay bound. Nothing for a line
+     * that isn't JSON.
+     */
+    fun widgetIdsIn(line: String): List<Int> {
+        val root = runCatching { JSONObject(line) }.getOrNull() ?: return emptyList()
+        val out = ArrayList<Int>()
+        fun visit(value: Any?, depth: Int) {
+            if (depth > MAX_NESTING) return
+            when (value) {
+                is JSONObject -> {
+                    if (value.string("kind") == KIND_WIDGET) value.int("id")?.takeIf { it > 0 }?.let(out::add)
+                    value.keys().forEach { visit(value.opt(it), depth + 1) }
+                }
+                is JSONArray -> for (i in 0 until value.length()) visit(value.opt(i), depth + 1)
+            }
+        }
+        visit(root, 0)
+        return out
+    }
+
+    /**
      * The pinned shortcuts in a [line] this build couldn't read, however deep (in a newer
      * version's kind of folder, say): every object in it that reads as a shortcut. They are
      * still placed, so they must stay pinned, or they'd be gone when a build that can read
@@ -148,7 +171,7 @@ object WorkspaceFormat {
     }
 
     private fun encodeLine(item: StoredItem, pos: ItemPos, span: Span): String {
-        if (item is StoredItem.Opaque) return encodeOpaque(item, pos)
+        if (item is StoredItem.Opaque) return encodeOpaque(item, pos, span)
         return JSONObject()
             .put("container", pos.container.name)
             .put("page", pos.page)
@@ -164,21 +187,29 @@ object WorkspaceFormat {
 
     /**
      * An unreadable line goes back exactly as it was, unless the item has moved (a page
-     * before it was removed, say): then only its position fields change.
+     * before it was removed, say) or been resized (shrunk to fit a smaller grid): then only
+     * its position and span fields change. A span of one cell is written as no span fields,
+     * as for every other item.
      */
-    private fun encodeOpaque(item: StoredItem.Opaque, pos: ItemPos): String {
+    private fun encodeOpaque(item: StoredItem.Opaque, pos: ItemPos, span: Span): String {
         val obj = try {
             JSONObject(item.line)
         } catch (_: JSONException) {
             return item.line
         }
-        if (decodePos(obj) == pos) return item.line
-        return obj
-            .put("container", pos.container.name)
-            .put("page", pos.page)
-            .put("x", pos.x)
-            .put("y", pos.y)
-            .toString()
+        val moved = decodePos(obj) != pos
+        val resized = Span(obj.span("spanX"), obj.span("spanY")) != span
+        if (!moved && !resized) return item.line
+        if (moved) obj.put("container", pos.container.name).put("page", pos.page).put("x", pos.x).put("y", pos.y)
+        if (resized) {
+            if (span == Span.ONE) {
+                obj.remove("spanX")
+                obj.remove("spanY")
+            } else {
+                obj.put("spanX", span.x).put("spanY", span.y)
+            }
+        }
+        return obj.toString()
     }
 
     private fun decodeLine(line: String, version: Int): PlacedItem<StoredItem>? {
