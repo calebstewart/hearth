@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
  * Where a dragged icon will land: an outline of the icon shape, laid out exactly like an
@@ -28,7 +27,7 @@ import androidx.compose.ui.unit.sp
 fun DropOutline(showLabel: Boolean, modifier: Modifier = Modifier, iconSize: Dp = IconSize) {
     val style = LocalIconStyle.current
     val shape = remember(style.shape) { style.shape.toComposeShape() }
-    Column(modifier.padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.padding(vertical = IconPadding), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
                 .size(iconSize)
@@ -36,9 +35,9 @@ fun DropOutline(showLabel: Boolean, modifier: Modifier = Modifier, iconSize: Dp 
                 .border(2.dp, Color.White.copy(alpha = 0.9f), shape),
         )
         if (showLabel) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(IconLabelGap))
             // Same text metrics as the real label, so the outline sits at the icon's height.
-            Text(" ", style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), maxLines = 1)
+            Text(" ", style = MaterialTheme.typography.bodySmall.copy(fontSize = IconLabelFontSize, lineHeight = IconLabelLineHeight), maxLines = 1)
         }
     }
 }

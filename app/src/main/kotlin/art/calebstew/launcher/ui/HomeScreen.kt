@@ -154,8 +154,7 @@ fun HomeScreen(
         drag.edgeWidthPx = PAGE_EDGE_WIDTH.toPx()
         drag.widgetInsetPx = WidgetInset.toPx()
         drag.iconRadiusPx = FOLDER_HOVER_RADIUS.toPx()
-        // An icon sits above its cell's centre by half its label (the gap and one line).
-        drag.iconOffsetYPx = -(IconLabelGap.toPx() + IconLabelLineHeight.toPx()) / 2
+        // drag.iconOffsetYPx is set by HomeGrid, which knows whether icons have labels.
     }
     val folderUi = remember { FolderUi() }
 
@@ -425,7 +424,6 @@ private fun HomeContent(
     modifier: Modifier = Modifier,
 ) {
     val drag = LocalDragController.current
-    val grid by vm.grid.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
     val openMenu = {
         onLongPressBackground()
@@ -451,13 +449,10 @@ private fun HomeContent(
                 // Too short for the portrait stack: At a Glance and the dock go to the side,
                 // and the grid gets the full height (icons shrink, labels go if they don't fit).
                 Row(Modifier.weight(1f).fillMaxWidth()) {
-                    BoxWithConstraints(Modifier.fillMaxHeight().fillMaxWidth(LANDSCAPE_SIDE_FRACTION)) {
-                        val dockIcon = fitIcon((maxWidth - 16.dp) / grid.dockSlots, IconSize + IconPadding * 2).size
-                        Column(Modifier.fillMaxSize()) {
-                            TopArea(vm, onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
-                            Spacer(Modifier.weight(1f))
-                            Dock(vm, dockModifier, iconSize = dockIcon)
-                        }
+                    Column(Modifier.fillMaxHeight().fillMaxWidth(LANDSCAPE_SIDE_FRACTION)) {
+                        TopArea(vm, onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.weight(1f))
+                        Dock(vm, dockModifier)
                     }
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         HomePager(vm, pages, pagerEnabled, compact = true, modifier = Modifier.weight(1f).fillMaxWidth())
@@ -508,7 +503,8 @@ private fun HomeContent(
  * The home pages, swiped horizontally. Vertical swipes are claimed first by the root
  * [launcherGestures] handler, which lets horizontal ones through to the pager.
  *
- * [compact] (landscape): icons shrink to fit their cells, and lose their labels if needed.
+ * [compact] (landscape): icons lose their labels as soon as a full-size icon and its label
+ * don't fit; in portrait they shrink first ([fitIcon]).
  */
 @Composable
 private fun HomePager(vm: LauncherViewModel, pages: HomePages, enabled: Boolean, compact: Boolean, modifier: Modifier = Modifier) {
@@ -572,7 +568,14 @@ private fun HomeGrid(
     BoxWithConstraints(modifier) {
         val cellW = maxWidth / grid.homeColumns
         val cellH = maxHeight / grid.homeRows
-        val icon = if (compact) fitIcon(cellW, cellH) else IconFit(IconSize, showLabel = true)
+        // Icons shrink, then lose their labels, to fit their cells (#109); the cells themselves
+        // (and so what widgets are told below) don't change.
+        val density = LocalDensity.current
+        val label = labelHeight(density)
+        val icon = fitIcon(cellW, cellH, label, minLabelled = if (compact) IconSize else MinLabelledIconSize)
+        // An icon sits above its cell's centre by half its label (the gap and one line).
+        val iconOffsetY = if (icon.showLabel) -with(density) { label.toPx() } / 2 else 0f
+        SideEffect { drag.iconOffsetYPx = iconOffsetY }
         // Recorded for each orientation (compact is landscape): widgets are told their size in
         // both. New widgets' spans are worked out from the portrait cells (and when the grid
         // shrinks), so a widget added in landscape, whose cells are wide and short, gets the
@@ -693,19 +696,23 @@ private fun HomeGrid(
 
 /** The dock: pinned items (apps, shortcuts, folders) in their slots, empty slots filled with suggestions. */
 @Composable
-private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier, iconSize: Dp = IconSize) {
+private fun Dock(vm: LauncherViewModel, modifier: Modifier = Modifier) {
     val slots by vm.dock.collectAsStateWithLifecycle()
     val drag = LocalDragController.current
     val target by remember(drag) { derivedStateOf { (drag.target as? DropTarget.Cell)?.pos } }
     val intoFolder by remember(drag) { derivedStateOf { (drag.target as? DropTarget.IntoFolder)?.pos } }
 
-    Row(modifier) {
-        slots.forEach { slot ->
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                // Behind the icon it's held over.
-                if (intoFolder == slot.pos) FolderDropPreview(showLabel = false, iconSize = iconSize)
-                DockIcon(vm, slot, iconSize, hidden = drag.isDragSource(slot.pos))
-                if (target == slot.pos) DropOutline(showLabel = false, iconSize = iconSize)
+    // Unlabelled, and as tall as its icons: only the slots' width limits them, not home's rows.
+    BoxWithConstraints(modifier) {
+        val iconSize = fitDockIcon(maxWidth / slots.size.coerceAtLeast(1))
+        Row(Modifier.fillMaxWidth()) {
+            slots.forEach { slot ->
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    // Behind the icon it's held over.
+                    if (intoFolder == slot.pos) FolderDropPreview(showLabel = false, iconSize = iconSize)
+                    DockIcon(vm, slot, iconSize, hidden = drag.isDragSource(slot.pos))
+                    if (target == slot.pos) DropOutline(showLabel = false, iconSize = iconSize)
+                }
             }
         }
     }
