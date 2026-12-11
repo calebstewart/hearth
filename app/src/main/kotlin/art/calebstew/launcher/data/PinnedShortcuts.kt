@@ -46,7 +46,35 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
     /** Called (off the main thread) with shortcuts that are no longer pinned. */
     var onGone: (Set<ShortcutKey>) -> Unit = {}
 
+    /**
+     * Whether a layout taken in from another install (restored or imported) is settling
+     * (`LauncherPrefs.isSettlingAfterTakeIn`). Meanwhile a shortcut found gone isn't reported
+     * to [onGone]: it may be one of that layout's, which this install never pinned, so it is
+     * pinned again and kept as a placeholder if that doesn't bring it back ([goneShortcuts]).
+     * Called off the main thread.
+     */
+    var isSettling: () -> Boolean = { false }
+
     @Volatile private var placed: Set<ShortcutKey> = emptySet()
+
+    /** Shortcuts found gone but kept while settling ([isSettling]); looked at again by [refreshHeld]. */
+    @Volatile private var held: Set<ShortcutKey> = emptySet()
+
+    /**
+     * Gone shortcuts already pinned again ([repin]), so a shortcut its app doesn't have isn't
+     * pinned over and over. Forgotten for an app when it is installed (again). Only used on
+     * [dispatcher].
+     */
+    private val repinTried = HashSet<ShortcutKey>()
+
+    /**
+     * Held shortcuts their app has since listed ([LauncherApps.Callback.onShortcutsChanged]),
+     * so they were pinned again once more then: an app's manifest shortcuts may be published
+     * only after the install callback, and its dynamic ones only once it has run. Once per
+     * shortcut (until its app is installed again), so the change pinning itself reports can't
+     * loop. Only used on [dispatcher].
+     */
+    private val repinListed = HashSet<ShortcutKey>()
 
     /** One query at a time, in order, so a stale result never overwrites a newer one. */
     private val dispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -56,14 +84,17 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
 
     private val callback = object : LauncherApps.Callback() {
         override fun onShortcutsChanged(packageName: String, shortcuts: MutableList<ShortcutInfo>, user: UserHandle) =
-            refresh(packageName, user)
+            refresh(packageName, user, listed = runCatching { shortcuts.mapTo(HashSet()) { it.id } }.getOrNull())
         // Uninstalls are handled by the workspace's uninstall check (see canQuery).
         override fun onPackageRemoved(packageName: String, user: UserHandle) = Unit
         override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) = Unit
-        override fun onPackageAdded(packageName: String, user: UserHandle) = refresh(packageName, user)
+        // A newly installed app (a restored one, say) may have the shortcuts that weren't
+        // there to pin before: worth pinning again. onShortcutsChanged, which pinning itself
+        // causes, only does that once per shortcut ([repinListed]).
+        override fun onPackageAdded(packageName: String, user: UserHandle) = refresh(packageName, user, installed = true)
         override fun onPackageChanged(packageName: String, user: UserHandle) = refresh(packageName, user)
         override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) =
-            packageNames.forEach { refresh(it, user) }
+            packageNames.forEach { refresh(it, user, installed = true) }
     }
 
     fun start() = launcherApps.registerCallback(callback)
@@ -80,8 +111,37 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
     /** Requery every placed shortcut (e.g. after a profile is unpaused). */
     fun refreshAll() = refresh(placed)
 
-    private fun refresh(packageName: String, user: UserHandle) =
-        refresh(placed.filter { it.packageName == packageName && it.user == user })
+    /**
+     * Look again at shortcuts kept as placeholders while a taken-in layout settled, once it
+     * no longer is: those still gone then go as usual. Cheap when there are none.
+     */
+    fun refreshHeld() {
+        val keys = held
+        if (keys.isEmpty() || runCatching(isSettling).getOrDefault(true)) return
+        refresh(keys)
+    }
+
+    /**
+     * Requery [packageName]'s placed shortcuts. [installed]: the app was (re)installed, so
+     * pinning its held shortcuts is tried again. [listed]: the ids the app has now; a held
+     * shortcut among them is pinned again the first time it is seen there ([repinListed]).
+     */
+    private fun refresh(packageName: String, user: UserHandle, installed: Boolean = false, listed: Set<String>? = null) {
+        val keys = placed.filter { it.packageName == packageName && it.user == user }
+        if (keys.isNotEmpty() && (installed || listed != null)) {
+            scope.launch(dispatcher) {
+                if (installed) {
+                    repinTried.removeAll(keys.toSet())
+                    repinListed.removeAll(keys.toSet())
+                } else if (listed != null) {
+                    val nowHeld = held
+                    val newlyListed = keys.filter { it in nowHeld && it in repinTried && it.id in listed && repinListed.add(it) }
+                    repinTried.removeAll(newlyListed.toSet())
+                }
+            }
+        }
+        refresh(keys)
+    }
 
     private fun refresh(keys: Collection<ShortcutKey>, forgetUnplaced: Boolean = false) {
         if (keys.isEmpty() && !forgetUnplaced) return
@@ -89,9 +149,48 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
             val lookups = lookupPinned(keys, { PackageUser(it.packageName, it.user) }, { it.id }, ::query)
             val state = mergePinned(_shortcuts.value, placed, lookups)
             _shortcuts.value = state.known
-            if (state.gone.isNotEmpty()) onGone(state.gone)
+            val found = lookups.filterValues { it is PinnedLookup.Found }.keys
+            val settling = state.gone.isNotEmpty() && runCatching(isSettling).getOrDefault(false)
+            val gone = goneShortcuts(state.gone, settling, repinTried)
+            val stillPlaced = placed
+            held = (held - found - gone.remove + gone.hold).filterTo(HashSet()) { it in stillPlaced }
+            repinTried.retainAll(stillPlaced)
+            repinListed.retainAll(stillPlaced)
+            if (gone.repin.isNotEmpty()) repin(gone.repin)
+            if (gone.remove.isNotEmpty()) onGone(gone.remove)
         }
     }
+
+    /**
+     * Pin [keys] again: shortcuts of a taken-in layout found gone, which this install never
+     * pinned ([goneShortcuts]). Each app's pins are set as a whole, so its pins and placed
+     * shortcuts are kept ([repinIds]); ids the app doesn't have are skipped by the system.
+     * Only as the default home app; failures are logged and ignored (they stay placeholders).
+     * Then they are looked up again. On [dispatcher].
+     */
+    private fun repin(keys: Set<ShortcutKey>) {
+        repinTried += keys
+        val mayPin = runCatching { launcherApps.hasShortcutHostPermission() }.getOrDefault(false)
+        if (!mayPin) return
+        synchronized(pinLock) {
+            val plan = runCatching {
+                repinIds(keys, { PackageUser(it.packageName, it.user) }, { it.id }, ::pinnedIds, ::idsOf)
+            }.getOrElse { emptyMap() }
+            plan.forEach { (owner, ids) ->
+                runCatching { launcherApps.pinShortcuts(owner.packageName, ids.toList(), owner.user) }
+                    .onFailure { Log.i(TAG, "can't pin restored shortcuts of ${owner.packageName}: ${it.message}") }
+            }
+        }
+        refresh(keys)
+    }
+
+    /** The ids of [owner]'s shortcuts the system reports pinned by Hearth; null if they can't be read. */
+    private fun pinnedIds(owner: PackageUser): Set<String>? = runCatching {
+        val query = LauncherApps.ShortcutQuery()
+            .setPackage(owner.packageName)
+            .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+        launcherApps.getShortcuts(query, owner.user).orEmpty().filter { it.isPinned }.mapTo(HashSet()) { it.id }
+    }.getOrNull()
 
     /** Pinned shortcuts of [owner] among [ids], by id; null if that can't be known right now. */
     private fun query(owner: PackageUser, ids: Set<String>): Map<String, PinnedShortcut>? {
@@ -149,13 +248,7 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
      */
     fun pin(key: ShortcutKey): Boolean = synchronized(pinLock) {
         val owner = PackageUser(key.packageName, key.user)
-        val pinnedNow = runCatching {
-            val query = LauncherApps.ShortcutQuery()
-                .setPackage(key.packageName)
-                .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
-            launcherApps.getShortcuts(query, key.user).orEmpty().filter { it.isPinned }.mapTo(HashSet()) { it.id }
-        }.getOrNull()
-        val ids = idsToPin(pinnedNow, idsOf(owner), key.id)
+        val ids = idsToPin(pinnedIds(owner), idsOf(owner), key.id)
         runCatching {
             check(launcherApps.hasShortcutHostPermission()) { "not the default home app" }
             launcherApps.pinShortcuts(key.packageName, ids.toList(), key.user)

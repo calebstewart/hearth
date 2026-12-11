@@ -94,5 +94,40 @@ fun <K, O> unpinAfterChange(
  * the system reports pinned by Hearth ([pinnedNow], null if they couldn't be read) and the
  * app's shortcuts still on the workspace ([placed]).
  */
-fun idsToPin(pinnedNow: Set<String>?, placed: Set<String>, id: String): Set<String> =
-    pinnedNow.orEmpty() + placed + id
+fun idsToPin(pinnedNow: Set<String>?, placed: Set<String>, id: String): Set<String> = idsToPin(pinnedNow, placed, setOf(id))
+
+/** [idsToPin] for several of an app's shortcuts at once, [ids]. */
+fun idsToPin(pinnedNow: Set<String>?, placed: Set<String>, ids: Set<String>): Set<String> =
+    pinnedNow.orEmpty() + placed + ids
+
+/**
+ * The ids to pin for each owner of [keys] (shortcuts of a layout taken in from another
+ * install, restored or imported, which this install never pinned), as [idsToPin]: what the
+ * system reports pinned by Hearth for the owner ([pinnedNow], null if unknown), the owner's
+ * shortcuts on the workspace ([placed]), and its ids among [keys].
+ */
+fun <K, O> repinIds(
+    keys: Collection<K>,
+    ownerOf: (K) -> O,
+    idOf: (K) -> String,
+    pinnedNow: (O) -> Set<String>?,
+    placed: (O) -> Set<String>,
+): Map<O, Set<String>> =
+    keys.groupBy(ownerOf).mapValues { (owner, ownerKeys) -> idsToPin(pinnedNow(owner), placed(owner), ownerKeys.mapTo(HashSet(), idOf)) }
+
+/**
+ * What to do with placed shortcuts found [PinnedLookup.Gone]: [remove] them from the
+ * workspace, [hold] them as placeholders, and [repin] (pin them again, then look again).
+ */
+data class GoneShortcuts<K>(val remove: Set<K>, val hold: Set<K>, val repin: Set<K>)
+
+/**
+ * What to do with [gone] shortcuts. Normally they go from the workspace. While a layout
+ * taken in from another install (restored or imported) is [settling], they may be its
+ * shortcuts, which this install never pinned, or whose apps are still being restored: they
+ * stay, as placeholders, and each is pinned again ([repinIds]) unless that was already
+ * tried ([repinTried]: since its app was last installed). Pinning brings back each one its
+ * app still has; the rest stay placeholders until settling ends, then go as usual.
+ */
+fun <K> goneShortcuts(gone: Set<K>, settling: Boolean, repinTried: Set<K>): GoneShortcuts<K> =
+    if (settling) GoneShortcuts(emptySet(), gone, gone - repinTried) else GoneShortcuts(gone, emptySet(), emptySet())

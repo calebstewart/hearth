@@ -95,6 +95,14 @@ object WorkspaceFormat {
     }
 
     /**
+     * Whether a v3 [line] (or a folder item kept as `{"item": ...}`) that couldn't be read is
+     * a widget's, with or without its id: a widget where this build doesn't accept one, or a
+     * restored widget line. False for anything else, including lines that aren't JSON.
+     */
+    fun isWidgetLine(line: String): Boolean =
+        runCatching { (JSONObject(line).opt("item") as? JSONObject)?.string("kind") == KIND_WIDGET }.getOrDefault(false)
+
+    /**
      * A v3 [line] (or a folder item kept as `{"item": ...}`) with its widget id removed, so
      * a widget line this build can't read no longer claims an id of this device's widget
      * host ([LayoutRestore]). Any other line is returned unchanged.
