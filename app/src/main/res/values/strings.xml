@@ -238,6 +238,35 @@
     <string name="weather_description">%1$s, %2$s</string>
     <string name="temperature_celsius">%1$d°C</string>
     <string name="temperature_fahrenheit">%1$d°F</string>
+    <!-- Click action for the weather chip on screen readers: it opens the forecast sheet. -->
+    <string name="open_forecast">Open forecast</string>
+    <!-- A forecast temperature, without the unit (the sheet's header shows it): "12°". -->
+    <string name="temperature_degrees">%1$d°</string>
+    <!-- Forecast sheet: when the reading was fetched. %1$s is a time, "9:15 AM". -->
+    <string name="forecast_updated">Updated %1$s</string>
+    <!-- Forecast sheet: the first hour in the hourly row. -->
+    <string name="forecast_now">Now</string>
+    <!-- Forecast sheet: the first day in the daily list. -->
+    <string name="forecast_today">Today</string>
+    <!-- Forecast sheet: chance of rain or snow, "40%". -->
+    <string name="forecast_chance">%1$d%%</string>
+    <!-- Screen readers, one hour or day of the forecast: "3 PM: Rain, 12°, 40% chance of precipitation". -->
+    <string name="forecast_item_description">%1$s: %2$s, %3$s</string>
+    <string name="forecast_item_description_chance">%1$s: %2$s, %3$s, %4$d%% chance of precipitation</string>
+    <!-- Screen readers, a day's high and low: "high 14°, low 6°". -->
+    <string name="forecast_high_low_description">high %1$s, low %2$s</string>
+    <!-- A day's high and low in the forecast sheet: "14° / 6°". -->
+    <string name="forecast_high_low">%1$s / %2$s</string>
+    <string name="forecast_hourly">Hourly</string>
+    <string name="forecast_daily">Next days</string>
+    <string name="forecast_unavailable">The full forecast shows here after the next weather update.</string>
+    <!-- Forecast sheet button: a Google search for the place's weather. -->
+    <string name="forecast_more">More on Google</string>
+    <!-- The web search the forecast sheet's button runs. %1$s is the place, "Portland, Oregon, United States". -->
+    <string name="forecast_search_query">weather %1$s</string>
+    <string name="forecast_search_failed">Couldn\'t open a web search</string>
+    <!-- Attribution required by Open-Meteo's licence (CC BY 4.0). -->
+    <string name="forecast_attribution">Weather data by Open-Meteo.com</string>
     <string name="weather_clear">Clear</string>
     <string name="weather_partly_cloudy">Partly cloudy</string>
     <string name="weather_cloudy">Cloudy</string>

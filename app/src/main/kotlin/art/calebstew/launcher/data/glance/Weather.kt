@@ -2,7 +2,13 @@ package art.calebstew.launcher.data.glance
 
 import androidx.annotation.StringRes
 import art.calebstew.launcher.R
+import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
 /** Simplified sky conditions, enough to pick a glyph. */
@@ -51,6 +57,116 @@ data class CurrentWeather(
     /** When we fetched it (epoch millis), for cache staleness. */
     val fetchedAtMillis: Long,
 )
+
+/** What one forecast request returns: the current conditions and, normally, the forecast. */
+data class WeatherReading(val current: CurrentWeather, val forecast: WeatherForecast?)
+
+/** One hour of forecast, starting at [time] (local to the place). */
+data class HourForecast(
+    val time: LocalDateTime,
+    val temperatureC: Double,
+    val condition: WeatherCondition,
+    val isDay: Boolean,
+    /** Chance of precipitation in percent, if the model gives one. */
+    val precipitationChance: Int?,
+)
+
+/** One day of forecast, [date] local to the place. */
+data class DayForecast(
+    val date: LocalDate,
+    val minC: Double,
+    val maxC: Double,
+    val condition: WeatherCondition,
+    val precipitationChance: Int?,
+)
+
+/**
+ * The hourly and daily forecast that comes with each reading (same request, same cache), for
+ * the forecast sheet. Times are the place's local times; [utcOffsetSeconds] is the place's
+ * offset when fetched, to tell which of them have passed.
+ */
+data class WeatherForecast(
+    val utcOffsetSeconds: Int,
+    val hours: List<HourForecast>,
+    val days: List<DayForecast>,
+) {
+    private val offset: ZoneOffset get() = ZoneOffset.ofTotalSeconds(utcOffsetSeconds)
+
+    /** Hours not yet over at [nowMillis], at most [limit]. */
+    fun upcomingHours(nowMillis: Long, limit: Int = OpenMeteo.FORECAST_HOURS): List<HourForecast> {
+        val now = Instant.ofEpochMilli(nowMillis)
+        return hours.filter { it.time.plusHours(1).toInstant(offset) > now }.take(limit)
+    }
+
+    /** The place's date at [nowMillis]. */
+    fun today(nowMillis: Long): LocalDate = Instant.ofEpochMilli(nowMillis).atOffset(offset).toLocalDate()
+
+    /** Today (at the place) and the days after it. */
+    fun upcomingDays(nowMillis: Long): List<DayForecast> {
+        val today = today(nowMillis)
+        return days.filter { it.date >= today }
+    }
+
+    /** For the cache: a compact JSON form that [decode] reads back. */
+    fun encode(): String {
+        val h = JSONArray()
+        hours.forEach { x ->
+            h.put(
+                JSONObject().put("t", x.time.toString()).put("c", x.temperatureC).put("w", x.condition.name).put("d", x.isDay)
+                    .apply { x.precipitationChance?.let { put("p", it) } },
+            )
+        }
+        val d = JSONArray()
+        days.forEach { x ->
+            d.put(
+                JSONObject().put("t", x.date.toString()).put("lo", x.minC).put("hi", x.maxC).put("w", x.condition.name)
+                    .apply { x.precipitationChance?.let { put("p", it) } },
+            )
+        }
+        return JSONObject().put("v", CODEC_VERSION).put("o", utcOffsetSeconds).put("h", h).put("d", d).toString()
+    }
+
+    companion object {
+        private const val CODEC_VERSION = 1
+
+        /** Read back [encode]'s form; null for anything else (another version, corruption). */
+        fun decode(text: String?): WeatherForecast? {
+            if (text == null) return null
+            return runCatching {
+                val o = JSONObject(text)
+                if (o.optInt("v") != CODEC_VERSION) return null
+                val h = o.getJSONArray("h")
+                val hours = (0 until h.length()).map { i ->
+                    val x = h.getJSONObject(i)
+                    HourForecast(
+                        time = LocalDateTime.parse(x.getString("t")),
+                        temperatureC = x.getDouble("c"),
+                        condition = WeatherCondition.valueOf(x.getString("w")),
+                        isDay = x.getBoolean("d"),
+                        precipitationChance = if (x.has("p")) x.getInt("p") else null,
+                    )
+                }
+                val d = o.getJSONArray("d")
+                val days = (0 until d.length()).map { i ->
+                    val x = d.getJSONObject(i)
+                    DayForecast(
+                        date = LocalDate.parse(x.getString("t")),
+                        minC = x.getDouble("lo"),
+                        maxC = x.getDouble("hi"),
+                        condition = WeatherCondition.valueOf(x.getString("w")),
+                        precipitationChance = if (x.has("p")) x.getInt("p") else null,
+                    )
+                }
+                WeatherForecast(o.getInt("o"), hours, days)
+            }.getOrNull()
+        }
+
+        /** The chance of precipitation worth showing, or null: under 10% says nothing, as in Google's forecast. */
+        fun shownChance(percent: Int?): Int? = percent?.takeIf { it in MIN_SHOWN_CHANCE..100 }
+
+        private const val MIN_SHOWN_CHANCE = 10
+    }
+}
 
 enum class TemperatureUnit(@StringRes val label: Int) {
     Auto(R.string.temperature_unit_auto),
@@ -111,7 +227,10 @@ object OpenMeteo {
     fun forecastUrl(location: WeatherLocation): String =
         "https://api.open-meteo.com/v1/forecast" +
             "?latitude=${coord(location.latitude)}&longitude=${coord(location.longitude)}" +
-            "&current=temperature_2m,weather_code,is_day&timezone=auto"
+            "&current=temperature_2m,weather_code,is_day" +
+            "&hourly=temperature_2m,weather_code,is_day,precipitation_probability" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+            "&forecast_days=$FORECAST_DAYS&timezone=auto"
 
     fun geocodingUrl(query: String, language: String): String =
         "https://geocoding-api.open-meteo.com/v1/search" +
@@ -128,6 +247,58 @@ object OpenMeteo {
             fetchedAtMillis = fetchedAtMillis,
         )
     }
+
+    /**
+     * Parse a `/v1/forecast` response requested with [forecastUrl]: the current conditions
+     * (required: throws without them) and the forecast, which is left out (null) if missing or
+     * malformed rather than costing the current reading.
+     */
+    fun parseReading(json: String, fetchedAtMillis: Long): WeatherReading {
+        val current = parseForecast(json, fetchedAtMillis)
+        return WeatherReading(current, runCatching { parseHoursAndDays(JSONObject(json)) }.getOrNull())
+    }
+
+    /**
+     * The hourly and daily forecast. Times are local to the place (`timezone=auto`); hours
+     * before the current one are dropped, and at most [FORECAST_HOURS] kept. Entries with a
+     * missing temperature or code are skipped.
+     */
+    internal fun parseHoursAndDays(root: JSONObject): WeatherForecast {
+        val offset = root.optInt("utc_offset_seconds", 0)
+        val thisHour = root.optJSONObject("current")?.optString("time")
+            ?.let { runCatching { LocalDateTime.parse(it).truncatedTo(ChronoUnit.HOURS) }.getOrNull() }
+        val hourly = root.getJSONObject("hourly")
+        val hourTimes = hourly.getJSONArray("time")
+        val hours = (0 until hourTimes.length()).mapNotNull { i ->
+            val time = LocalDateTime.parse(hourTimes.getString(i))
+            if (thisHour != null && time < thisHour) return@mapNotNull null
+            HourForecast(
+                time = time,
+                temperatureC = hourly.doubleAt("temperature_2m", i) ?: return@mapNotNull null,
+                condition = WeatherCondition.fromWmoCode(hourly.intAt("weather_code", i) ?: return@mapNotNull null),
+                isDay = (hourly.intAt("is_day", i) ?: 1) == 1,
+                precipitationChance = hourly.intAt("precipitation_probability", i),
+            )
+        }.take(FORECAST_HOURS)
+        val daily = root.getJSONObject("daily")
+        val dayTimes = daily.getJSONArray("time")
+        val days = (0 until dayTimes.length()).mapNotNull { i ->
+            DayForecast(
+                date = LocalDate.parse(dayTimes.getString(i)),
+                minC = daily.doubleAt("temperature_2m_min", i) ?: return@mapNotNull null,
+                maxC = daily.doubleAt("temperature_2m_max", i) ?: return@mapNotNull null,
+                condition = WeatherCondition.fromWmoCode(daily.intAt("weather_code", i) ?: return@mapNotNull null),
+                precipitationChance = daily.intAt("precipitation_probability_max", i),
+            )
+        }
+        return WeatherForecast(offset, hours, days)
+    }
+
+    /** Item [i] of the array [key], or null when it's missing, null or not a number. */
+    private fun JSONObject.doubleAt(key: String, i: Int): Double? =
+        optJSONArray(key)?.takeIf { i < it.length() && !it.isNull(i) }?.optDouble(i)?.takeIf { !it.isNaN() }
+
+    private fun JSONObject.intAt(key: String, i: Int): Int? = doubleAt(key, i)?.roundToInt()
 
     /** Parse a geocoding search response. A search with no matches has no `results` key. */
     fun parseGeocoding(json: String): List<WeatherLocation> {
@@ -147,4 +318,10 @@ object OpenMeteo {
     private fun coord(value: Double): String = String.format(java.util.Locale.ROOT, "%.2f", value)
 
     private const val GEOCODING_RESULTS = 8
+
+    /** Days of daily forecast asked for, today included. */
+    const val FORECAST_DAYS = 7
+
+    /** Hours of hourly forecast kept, from the current one. */
+    const val FORECAST_HOURS = 24
 }
