@@ -81,21 +81,36 @@ data class DayForecast(
 )
 
 /**
+ * Precipitation over one 15 minutes, the quarter hour *ending* at [end] (local to the place):
+ * Open-Meteo's `minutely_15` amounts are sums over the preceding 15 minutes.
+ */
+data class QuarterHour(
+    val end: LocalDateTime,
+    /** Rain, showers and snow (as water), in mm. */
+    val precipitationMm: Double,
+    /** Snow, in cm (Open-Meteo: 7 cm of snow is about 10 mm of water). */
+    val snowfallCm: Double,
+)
+
+/**
  * The hourly and daily forecast that comes with each reading (same request, same cache), for
- * the forecast sheet. Times are the place's local times; [utcOffsetSeconds] is the place's
- * offset when fetched, to tell which of them have passed.
+ * the forecast sheet and the evening's "Tomorrow" chip, and the next few hours of 15-minute
+ * precipitation ([quarterHours]) for "Rain starting in ~15 min" ([RainSoonRule]). Times are
+ * the place's local times; [utcOffsetSeconds] is the place's offset when fetched, to tell
+ * which of them have passed.
  */
 data class WeatherForecast(
     val utcOffsetSeconds: Int,
     val hours: List<HourForecast>,
     val days: List<DayForecast>,
+    val quarterHours: List<QuarterHour> = emptyList(),
 ) {
     init {
         // Fail here, inside the parse or decode (which then give no forecast), not in the sheet.
         ZoneOffset.ofTotalSeconds(utcOffsetSeconds)
     }
 
-    private val offset: ZoneOffset get() = ZoneOffset.ofTotalSeconds(utcOffsetSeconds)
+    internal val offset: ZoneOffset get() = ZoneOffset.ofTotalSeconds(utcOffsetSeconds)
 
     /**
      * Hours not yet over at [nowMillis], at most [limit], each time once: the sheet keys its
@@ -131,10 +146,14 @@ data class WeatherForecast(
                     .apply { x.precipitationChance?.let { put("p", it) } },
             )
         }
-        return JSONObject().put("v", CODEC_VERSION).put("o", utcOffsetSeconds).put("h", h).put("d", d).toString()
+        val m = JSONArray()
+        quarterHours.forEach { x -> m.put(JSONObject().put("t", x.end.toString()).put("p", x.precipitationMm).put("s", x.snowfallCm)) }
+        return JSONObject().put("v", CODEC_VERSION).put("o", utcOffsetSeconds).put("h", h).put("d", d).put("m", m).toString()
     }
 
     companion object {
+        // "m" (the quarter hours) came later without a new version: it's optional both ways
+        // (a cache without it decodes with none, and older builds ignore it).
         private const val CODEC_VERSION = 1
 
         /** Read back [encode]'s form; null for anything else (another version, corruption). */
@@ -165,7 +184,12 @@ data class WeatherForecast(
                         precipitationChance = if (x.has("p")) x.getInt("p") else null,
                     )
                 }
-                WeatherForecast(o.getInt("o"), hours, days)
+                val m = o.optJSONArray("m")
+                val quarterHours = if (m == null) emptyList() else (0 until m.length()).map { i ->
+                    val x = m.getJSONObject(i)
+                    QuarterHour(LocalDateTime.parse(x.getString("t")), x.getDouble("p"), x.getDouble("s"))
+                }
+                WeatherForecast(o.getInt("o"), hours, days, quarterHours)
             }.getOrNull()
         }
 
@@ -197,25 +221,33 @@ object WeatherCachePolicy {
     /** Refresh once the cached reading is this old (Open-Meteo updates every 15 minutes). */
     const val REFRESH_AFTER_MS = 30 * 60_000L
 
+    /**
+     * ...or once it's this old while rain or snow may start or stop within the next couple of
+     * hours ([RainSoonRule.changesSoon]): the countdown is only as good as the latest model
+     * run, Open-Meteo's 15-minute data changes about this often, and at 30 minutes a reading
+     * would be a whole "~30 min" out. Still only while home is visible, and only then.
+     */
+    const val REFRESH_SOON_AFTER_MS = 15 * 60_000L
+
     /** After a failed fetch, wait this long before trying again. */
     const val RETRY_AFTER_MS = 10 * 60_000L
 
     /** Older readings are hidden rather than shown as if current. */
     const val MAX_AGE_MS = 3 * 60 * 60_000L
 
-    fun isStale(weather: CurrentWeather?, nowMillis: Long): Boolean =
-        weather == null || age(weather, nowMillis) >= REFRESH_AFTER_MS
+    fun isStale(weather: CurrentWeather?, nowMillis: Long, refreshAfter: Long = REFRESH_AFTER_MS): Boolean =
+        weather == null || age(weather, nowMillis) >= refreshAfter
 
     fun isDisplayable(weather: CurrentWeather?, nowMillis: Long): Boolean =
         weather != null && age(weather, nowMillis) < MAX_AGE_MS
 
     /** Whether to fetch now, given the cache and the last attempt (successful or not). */
-    fun shouldFetch(weather: CurrentWeather?, lastAttemptMillis: Long, nowMillis: Long): Boolean =
-        isStale(weather, nowMillis) && !recently(lastAttemptMillis, nowMillis, RETRY_AFTER_MS)
+    fun shouldFetch(weather: CurrentWeather?, lastAttemptMillis: Long, nowMillis: Long, refreshAfter: Long = REFRESH_AFTER_MS): Boolean =
+        isStale(weather, nowMillis, refreshAfter) && !recently(lastAttemptMillis, nowMillis, RETRY_AFTER_MS)
 
     /** Millis until [shouldFetch] could next become true. */
-    fun nextCheckDelay(weather: CurrentWeather?, lastAttemptMillis: Long, nowMillis: Long): Long {
-        val untilStale = if (weather == null) 0L else REFRESH_AFTER_MS - age(weather, nowMillis)
+    fun nextCheckDelay(weather: CurrentWeather?, lastAttemptMillis: Long, nowMillis: Long, refreshAfter: Long = REFRESH_AFTER_MS): Long {
+        val untilStale = if (weather == null) 0L else refreshAfter - age(weather, nowMillis)
         val untilRetry = lastAttemptMillis + RETRY_AFTER_MS - nowMillis
         return maxOf(untilStale, untilRetry, MIN_CHECK_MS)
     }
@@ -238,6 +270,7 @@ object OpenMeteo {
             "&current=temperature_2m,weather_code,is_day" +
             "&hourly=temperature_2m,weather_code,is_day,precipitation_probability" +
             "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+            "&minutely_15=precipitation,snowfall&forecast_minutely_15=$FORECAST_QUARTER_HOURS" +
             "&forecast_days=$FORECAST_DAYS&timezone=auto"
 
     fun geocodingUrl(query: String, language: String): String =
@@ -299,7 +332,24 @@ object OpenMeteo {
                 precipitationChance = daily.intAt("precipitation_probability_max", i),
             )
         }
-        return WeatherForecast(offset, hours, days)
+        // Optional, and on its own: without it there's just no "Rain starting in ~15 min".
+        val quarterHours = runCatching { parseQuarterHours(root) }.getOrNull().orEmpty()
+        return WeatherForecast(offset, hours, days, quarterHours)
+    }
+
+    /**
+     * The 15-minute precipitation (`minutely_15`; the first is the quarter hour just past), in
+     * time order, each quarter hour once. Entries without a time or an amount are skipped; a
+     * missing snowfall counts as none.
+     */
+    internal fun parseQuarterHours(root: JSONObject): List<QuarterHour> {
+        val m = root.optJSONObject("minutely_15") ?: return emptyList()
+        val times = m.optJSONArray("time") ?: return emptyList()
+        return (0 until times.length()).mapNotNull { i ->
+            val end = runCatching { LocalDateTime.parse(times.getString(i)) }.getOrNull() ?: return@mapNotNull null
+            val mm = m.doubleAt("precipitation", i)?.takeIf { it >= 0.0 } ?: return@mapNotNull null
+            QuarterHour(end, mm, m.doubleAt("snowfall", i)?.takeIf { it >= 0.0 } ?: 0.0)
+        }.distinctBy { it.end }.sortedBy { it.end }
     }
 
     /** Item [i] of the array [key], or null when it's missing, null or not a number. */
@@ -332,4 +382,10 @@ object OpenMeteo {
 
     /** Hours of hourly forecast kept, from the current one. */
     const val FORECAST_HOURS = 24
+
+    /**
+     * Quarter hours of precipitation asked for: 4 hours from the one just past, enough to
+     * look [RainSoonRule.KEEP_HORIZON_MIN] ahead from a reading [RainSoonRule.MAX_AGE_MS] old.
+     */
+    const val FORECAST_QUARTER_HOURS = 16
 }

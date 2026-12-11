@@ -10,11 +10,18 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import art.calebstew.launcher.CalendarPermissionShadow
 import art.calebstew.launcher.FakeDevice
 import art.calebstew.launcher.R
+import androidx.compose.ui.test.hasContentDescription
 import art.calebstew.launcher.data.glance.CurrentWeather
+import art.calebstew.launcher.data.glance.DayForecast
 import art.calebstew.launcher.data.glance.GlanceItem
 import art.calebstew.launcher.data.glance.GlanceSettings
+import art.calebstew.launcher.data.glance.QuarterHour
 import art.calebstew.launcher.data.glance.WeatherCondition
+import art.calebstew.launcher.data.glance.WeatherForecast
 import art.calebstew.launcher.data.glance.WeatherLocation
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import art.calebstew.launcher.notifications.NotificationDotsService
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -138,6 +145,49 @@ class GlanceItemsTest {
         glance.setEnabled(false)
         rule.waitUntil(TIMEOUT_MS) { NotificationDotsService.timers.value.isEmpty() }
     }
+
+    @Test
+    fun `rain soon takes the headline after the timer, and tomorrow shows in the evening`() {
+        // A place where it's 20:00-something now, rain starting in 15 to 30 minutes.
+        val now = System.currentTimeMillis()
+        var offsetMinutes = ((20 * 60 - now / 60_000L % 1440) % 1440 + 1440) % 1440
+        if (offsetMinutes > 14 * 60) offsetMinutes -= 1440
+        val local = Instant.ofEpochMilli(now).atOffset(ZoneOffset.ofTotalSeconds((offsetMinutes * 60).toInt())).toLocalDateTime()
+        val end = local.truncatedTo(ChronoUnit.HOURS).plusMinutes(local.minute / 15 * 15 + 15L)
+        val quarters = listOf(0.0, 0.0, 1.0, 1.0).mapIndexed { i, mm -> QuarterHour(end.plusMinutes(15L * i), mm, 0.0) }
+        val tomorrow = DayForecast(local.toLocalDate().plusDays(1), 3.0, 11.0, WeatherCondition.Rain, 80)
+        glance.saveWeather(
+            CurrentWeather(12.0, WeatherCondition.Cloudy, isDay = false, fetchedAtMillis = now),
+            WeatherForecast((offsetMinutes * 60).toInt(), emptyList(), listOf(tomorrow), quarters),
+        )
+        rule.setContent { AtAGlance(onLongPress = {}) }
+        set(GlanceItem.Calendar, false)
+        rule.waitUntil(TIMEOUT_MS) { shown(R.string.open_timer) && described("Tomorrow: Rain") }
+        assertTrue(!described("Rain starting in about"))
+
+        // The timer gone, the rain line takes its place.
+        set(GlanceItem.Timer, false)
+        rule.waitUntil(TIMEOUT_MS) { described("Rain starting in about") }
+        assertGone(R.string.open_timer)
+
+        // Each switches off on its own.
+        set(GlanceItem.RainSoon, false)
+        rule.waitUntil(TIMEOUT_MS) { shown(R.string.open_media_app) }
+        assertTrue(!described("Rain starting in about"))
+        set(GlanceItem.Tomorrow, false)
+        assertTrue(!described("Tomorrow: Rain"))
+        assertShown(R.string.open_forecast)
+
+        // And both go with the weather.
+        set(GlanceItem.RainSoon, true)
+        set(GlanceItem.Tomorrow, true)
+        rule.waitUntil(TIMEOUT_MS) { described("Rain starting in about") && described("Tomorrow: Rain") }
+        set(GlanceItem.Weather, false)
+        assertTrue(!described("Rain starting in about") && !described("Tomorrow: Rain"))
+    }
+
+    private fun described(text: String) =
+        rule.onAllNodes(hasContentDescription(text, substring = true)).fetchSemanticsNodes(atLeastOneRootRequired = false).isNotEmpty()
 
     private fun set(item: GlanceItem, on: Boolean) {
         glance.setItem(item, on)

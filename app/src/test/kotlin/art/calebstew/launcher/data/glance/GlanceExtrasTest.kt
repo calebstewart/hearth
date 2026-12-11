@@ -195,6 +195,17 @@ class GlanceExtrasTest {
         assertNull(Headline.pick(null, hasTimer = false, hasNowPlaying = false))
     }
 
+    @Test
+    fun `rain soon comes after a soon event and a timer, before a later event and now playing`() {
+        val soon = EventSelection.When.InMinutes(15)
+        val later = EventSelection.When.At(now + 2 * 60 * 60_000L)
+        assertEquals(Headline.Event, Headline.pick(soon, hasTimer = true, hasNowPlaying = true, hasRainSoon = true))
+        assertEquals(Headline.Timer, Headline.pick(later, hasTimer = true, hasNowPlaying = true, hasRainSoon = true))
+        assertEquals(Headline.RainSoon, Headline.pick(later, hasTimer = false, hasNowPlaying = true, hasRainSoon = true))
+        assertEquals(Headline.RainSoon, Headline.pick(null, hasTimer = false, hasNowPlaying = true, hasRainSoon = true))
+        assertEquals(Headline.RainSoon, Headline.pick(null, hasTimer = false, hasNowPlaying = false, hasRainSoon = true))
+    }
+
     // --- Strings ---
 
     @Test
@@ -207,6 +218,8 @@ class GlanceExtrasTest {
             "glance_now_playing" to listOf("%1\$s", "%2\$s"),
             "glance_now_playing_description" to listOf("%1\$s"),
             "glance_alarm_description" to listOf("%1\$s"),
+            "glance_tomorrow" to listOf("%1\$s"),
+            "glance_tomorrow_description" to listOf("%1\$s", "%2\$s"),
         )
         val files = File("src/main/res").listFiles { f -> f.name.startsWith("values") }.orEmpty()
             .map { File(it, "strings.xml") }.filter { it.isFile }

@@ -20,6 +20,12 @@ import kotlin.reflect.KClass
 enum class GlanceItem(internal val key: String) {
     Calendar("show_calendar"),
     Weather("show_weather"),
+
+    /** Rain or snow starting or stopping soon. Part of the weather: shows only with [Weather] on. */
+    RainSoon("show_rain_soon"),
+
+    /** Tomorrow's forecast in the evening. Part of the weather: shows only with [Weather] on. */
+    Tomorrow("show_tomorrow"),
     Alarm("show_alarm"),
     Timer("show_timer"),
     DoNotDisturb("show_dnd"),
@@ -118,7 +124,6 @@ class GlanceSettings(context: Context) {
 
     /** Save a reading with its [forecast] (replacing the old one, or clearing it if null). */
     fun saveWeather(weather: CurrentWeather, forecast: WeatherForecast? = null) {
-        _weather.value = weather
         // The reading matters more than the forecast: failing to encode only drops the latter.
         val encoded = forecast?.let { runCatching { it.encode() }.getOrNull() }
         prefs.edit {
@@ -128,11 +133,13 @@ class GlanceSettings(context: Context) {
             putBoolean(KEY_IS_DAY, weather.isDay)
             putLong(KEY_WEATHER_AT, weather.fetchedAtMillis)
         }
+        // After the forecast is in: whoever sees the new reading and reads [forecast] gets its own.
+        _weather.value = weather
     }
 
     /**
      * The forecast saved with [weather], or null (none yet, or unreadable). Decoded on each
-     * call rather than at start-up: only the forecast sheet needs it.
+     * call: use [WeatherRepository.forecast], which does it once per reading, off the main thread.
      */
     fun forecast(): WeatherForecast? =
         WeatherForecast.decode(runCatching { prefs.getString(KEY_FORECAST, null) }.getOrNull())
