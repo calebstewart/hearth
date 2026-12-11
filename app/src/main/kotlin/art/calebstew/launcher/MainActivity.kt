@@ -23,6 +23,7 @@ import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.pendingOnCreate
 import art.calebstew.launcher.safemode.CrashGuard
 import art.calebstew.launcher.safemode.SafeModeScreen
+import art.calebstew.launcher.safemode.showSafeMode
 import art.calebstew.launcher.widgets.PendingWidget
 import art.calebstew.launcher.widgets.Widgets
 import art.calebstew.launcher.widgets.needsConfiguration
@@ -58,7 +59,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         if (safeMode) {
-            setContent { SafeModeScreen(this) }
+            showSafeMode(this)
             return
         }
         CrashGuard.debugCrashIfAsked(this, intent)

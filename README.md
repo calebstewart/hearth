@@ -333,10 +333,14 @@ there you can:
 A start-up crash is an uncaught exception on any thread within 60 s of home starting in the
 same process. Crashes in a process where home never started (the pin-shortcut sheet or the
 notification-dots service running on their own) don't count, since they don't leave the
-phone without a home screen. A normal start that runs for 30 s without crashing clears the
-count and leaves safe mode. The crash recorder (`safemode/CrashGuard.kt`, installed from
-`HearthApplication`) writes to its own small prefs file with `commit()` before passing the
-crash on to the system.
+phone without a home screen. A normal start that gets through those 60 s without crashing
+clears the count and leaves safe mode. The crash recorder (`safemode/CrashGuard.kt`,
+installed from `HearthApplication`) writes to its own small prefs file with `commit()` before
+passing the crash on to the system; a failed write is logged (tag `CrashGuard`).
+
+If safe mode itself crashes 3 times, home shows an even plainer fallback (platform views, no
+Compose) with only **Choose another home app**, **Try again** and **Share crash details**,
+until a normal start gets through its first 60 s.
 
 To try it on a debug build, start home with a crash requested three times, then normally:
 

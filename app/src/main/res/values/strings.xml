@@ -334,6 +334,8 @@
     <string name="safe_mode_crash_subject">Hearth crash details</string>
     <string name="safe_mode_no_crash">No crash details saved</string>
     <string name="safe_mode_failed">Something went wrong</string>
+    <!-- Shown instead of the usual safe mode when that crashed several times too. -->
+    <string name="safe_mode_fallback_explanation">Hearth crashed several times while starting, and safe mode crashed too. You can switch to another home app, try again, or share the crash details.</string>
     <!-- An app of another profile (work or private space) in safe mode's app list. -->
     <string name="safe_mode_app_other_profile">%1$s (work or private)</string>
 </resources>
