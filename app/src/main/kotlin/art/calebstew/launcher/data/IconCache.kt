@@ -1,6 +1,7 @@
 package art.calebstew.launcher.data
 
 import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.LauncherApps
@@ -16,21 +17,42 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
- * Rendered app and pinned-shortcut icons, keyed by item, size and [IconStyle]. A theme or
- * setting change yields a new style, so stale renders simply stop being hit and age out of
- * the LRU.
+ * Rendered app and pinned-shortcut icons, keyed by item, size and [IconStyle].
  *
  * Bounded by bytes, not entries (#152): bigger icon sizes and denser screens take more room
  * per icon, so the budget ([budgetKb], from the app's memory class) holds fewer of them.
+ *
+ * Stale renders (#155):
+ *  - Styles: the home screen draws everything in one style at a time, so when it changes
+ *    (shape, themed icons, wallpaper colours, dark mode) [useStyle] drops every render in
+ *    another style at once. They'd never be hit again.
+ *  - Sizes are left to the LRU. Several are in use at once (home cells, dock slots, drawer
+ *    columns, folders, the drag image, shortcut badges) and they come from the layout as well
+ *    as the icon-size setting, so a size missing from the screen right now (the drawer's while
+ *    it's closed, portrait's in landscape, unfolded's while folded) may well be wanted again;
+ *    dropping it would show blank icons popping in when it is. Sizes no longer used are never
+ *    hit, so they are the LRU's tail: the first to go when the cache fills, or on [trimMemory].
+ *  - Memory pressure: [trimMemory], from [android.app.Application.onTrimMemory] via [trimAll].
  */
-class IconCache(private val context: Context) {
+class IconCache internal constructor(private val context: Context, maxKb: Int) {
+    constructor(context: Context) : this(context, budgetKb(memoryClassMb(context)))
+
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
     private val density = context.resources.displayMetrics.densityDpi
     private val renderer = IconRenderer(context.applicationContext)
-    private val cache = object : LruCache<Key, ImageBitmap>(budgetKb(memoryClassMb(context))) {
+    private val cache = object : LruCache<Key, ImageBitmap>(maxKb) {
         override fun sizeOf(key: Key, value: ImageBitmap): Int = sizeKb(value.asAndroidBitmap())
+    }
+
+    /** The style last passed to [useStyle]. */
+    @Volatile private var currentStyle: IconStyle? = null
+
+    init {
+        synchronized(live) { live.add(this) }
     }
 
     /** [item] is an [AppKey], [Archived], [BadgedShortcut] or [AppBadge]. */
@@ -107,6 +129,36 @@ class IconCache(private val context: Context) {
         return renderer.render(icon, app.user, sizePx, style).also { cache.put(key, it.asImageBitmap()) }
     }
 
+    /**
+     * Note that icons are now drawn in [style]: if that's a change, renders in any other style
+     * are dropped. Cheap when it isn't a change, so it can run on every composition. Renders
+     * in the new style are kept, and icons already on screen stay drawn (their composables hold
+     * the bitmaps), so nothing visible is re-rendered by this.
+     */
+    fun useStyle(style: IconStyle) {
+        if (currentStyle == style) return
+        currentStyle = style
+        for (key in cache.snapshot().keys) {
+            if (key.style != style) cache.remove(key)
+        }
+    }
+
+    /**
+     * Give memory back for an [android.app.Application.onTrimMemory] [level] (see
+     * [trimTargetKb]). Evicted icons that are on screen stay drawn: their composables hold
+     * the bitmaps.
+     */
+    fun trimMemory(level: Int) {
+        when (val target = trimTargetKb(level, cache.maxSize())) {
+            null -> Unit
+            0 -> cache.evictAll()
+            else -> cache.trimToSize(target)
+        }
+    }
+
+    /** What the cache holds, in KB. */
+    internal fun heldKb(): Int = cache.size()
+
     /** Small, unstyled shortcut icon for the long-press menu. */
     suspend fun shortcutIcon(shortcut: ShortcutInfo, sizePx: Int): ImageBitmap? =
         withContext(Dispatchers.IO) {
@@ -153,6 +205,37 @@ class IconCache(private val context: Context) {
 
         /** A bitmap's weight in the cache: its allocation in KB, rounded up, and never 0. */
         fun sizeKb(bitmap: Bitmap): Int = ((bitmap.allocationByteCount + 1023) / 1024).coerceAtLeast(1)
+
+        /** Every [IconCache] alive (the launcher's, an add-shortcut dialog's), for [trimAll]. */
+        private val live: MutableSet<IconCache> = Collections.newSetFromMap(WeakHashMap())
+
+        /** [trimMemory] every live cache: from [android.app.Application.onTrimMemory]. */
+        fun trimAll(level: Int) {
+            val caches = synchronized(live) { live.toList() }
+            caches.forEach { it.trimMemory(level) }
+        }
+
+        /**
+         * How far to trim a cache of [maxKb] for an onTrimMemory [level]: null to keep it, 0
+         * to empty it, else the KB to trim it to (from the least recently used end).
+         *  - TRIM_MEMORY_COMPLETE (next to be killed; sent before Android 14): empty it.
+         *    Staying alive matters more to a launcher than a warm cache.
+         *  - [ComponentCallbacks2.TRIM_MEMORY_BACKGROUND] (in the background list; also
+         *    MODERATE, between the two, before Android 14): half. The LRU end goes first, which
+         *    is old sizes and whatever was scrolled past long ago; the half kept still covers
+         *    the home screen and dock, so the next Home press doesn't show icons popping in.
+         *  - [ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN] (another app just opened) and the
+         *    RUNNING levels (still in the foreground): keep it. The user comes back to the
+         *    launcher often and soon, and these aren't pressure on the launcher itself.
+         */
+        fun trimTargetKb(level: Int, maxKb: Int): Int? = when {
+            level >= TRIM_MEMORY_COMPLETE -> 0
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> maxKb / 2
+            else -> null
+        }
+
+        /** ComponentCallbacks2.TRIM_MEMORY_COMPLETE, deprecated since Android 14 (no longer sent). */
+        private const val TRIM_MEMORY_COMPLETE = 80
 
         private fun memoryClassMb(context: Context): Int =
             runCatching { context.getSystemService(ActivityManager::class.java)?.memoryClass }.getOrNull()
