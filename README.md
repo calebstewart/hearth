@@ -76,8 +76,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - **Unified search** (see below): "Search your phone and more" shows a calculator result,
   matching apps and app shortcuts, matching contacts (if turned on), matching Settings
   screens, then a *Search “…” on Google* row, a *Search “…” in Play Store* row and, if turned
-  on, Google's search suggestions. The pill has mic (voice
-  search) and Google Lens buttons.
+  on, Google's search suggestions. The pill has mic (voice search) and Google Lens buttons,
+  or the button you choose (*Search bar button*, below).
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - **Hide apps from the drawer**: long-press an app in the drawer and choose *Hide app* (also
   a screen reader action). It leaves the drawer's list (and its fast scroller letters), is
@@ -326,6 +326,15 @@ The pill's **mic** starts voice search: the Google app's when it's installed, ot
 app that offers voice web search. The **Lens** button opens Google Lens (in the Google app,
 or the standalone Lens app). Each button only appears if something on the phone handles it.
 While you type, they make way for a button that clears the search.
+
+**Search bar button** (Home settings → *Search* → *Search bar button*), as on Android 17's
+Pixel Launcher: *Voice and Lens* (the default: both buttons, as above), *Voice search*,
+*Google Lens*, *App* or *None*. *App* asks which app (personal and work apps; never private
+space): its icon then sits at the end of the pill, parked and open, and tapping it opens the
+app. A choice that doesn't resolve (no voice search or Lens on the phone, or the app is
+uninstalled or its work profile is off) shows no button; the pill keeps its size either way.
+The choice and the app (by profile, mapped like hidden apps; dropped if its profile can't be
+on this phone) are in exported files and Android Backup.
 
 ## At a Glance
 
