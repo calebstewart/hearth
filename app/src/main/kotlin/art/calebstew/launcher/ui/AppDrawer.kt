@@ -12,11 +12,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import art.calebstew.launcher.data.SearchShortcut
 import art.calebstew.launcher.search.Calculator
 import art.calebstew.launcher.search.ContactResult
 import art.calebstew.launcher.search.ContactSearch
 import art.calebstew.launcher.search.Contacts
+import art.calebstew.launcher.search.SettingsSearch
 import art.calebstew.launcher.search.ShortcutSearch
 import art.calebstew.launcher.search.personalCopyOfSameApp
 import androidx.compose.animation.animateColorAsState
@@ -192,6 +194,14 @@ fun AppDrawer(
     val locale = LocalConfiguration.current.locales[0]
     val calculation = remember(query, locale) { Calculator.result(query, locale) }
     val entryPoints by vm.searchEntryPoints.collectAsStateWithLifecycle()
+    // Settings screens (#119): which ones open is checked in the background; titles and
+    // keywords come from resources here, so they follow the language.
+    val settingsScreens by vm.settingsScreens.collectAsStateWithLifecycle()
+    val resources = LocalResources.current
+    val searchableSettings = remember(settingsScreens, resources, locale) { searchableSettings(settingsScreens, resources) }
+    val settingsResults = remember(searchableSettings, query) {
+        SettingsSearch.match(searchableSettings, query, { it.searchTitle }, { it.searchKeywords })
+    }
     val pages = remember(apps, work, private, isHidden) { drawerPages(apps, AppEntry::profile, work, private, isHidden) }
     val tabs = remember(pages) { pages.map { it.tab } }
     SideEffect { content.tabs = tabs }
@@ -375,14 +385,18 @@ fun AppDrawer(
                     }
                     val appsAbove = results.isNotEmpty() || privateTileInResults
                     shortcutRows(vm, shortcutResults, divider = appsAbove)
-                    // As on Pixel: apps, then shortcuts, then people, then the web.
+                    // As on Pixel: apps, then shortcuts, then people, then Settings, then the
+                    // web (Google, Play Store, then Google's suggestions).
                     contactRows(contacts, contactResults, divider = appsAbove || shortcutResults.isNotEmpty())
+                    val localAbove = appsAbove || shortcutResults.isNotEmpty() || contactResults.isNotEmpty() || calculation != null
+                    settingsRows(settingsResults, divider = localAbove, onOpen = { vm.actions.openSettingsScreen(it) })
                     // No "No apps match" line: as on Pixel, the Google row is then the first result.
                     webResults(
                         query = query.trim(),
-                        divider = appsAbove || shortcutResults.isNotEmpty() || contactResults.isNotEmpty() || calculation != null,
+                        divider = localAbove || settingsResults.isNotEmpty(),
                         suggestions = webSuggestions,
                         onSearch = ::webSearch,
+                        onPlayStore = if (entryPoints.playStore) { text -> vm.actions.searchPlayStore(text) } else null,
                         onFill = { queryState.setTextAndPlaceCursorAtEnd(it) },
                     )
                 }
@@ -736,15 +750,17 @@ private fun LazyGridScope.suggestionRow(vm: LauncherViewModel, suggestions: List
 }
 
 /**
- * Below the app results: a row that searches Google for [query], then Google's [suggestions]
- * (if web suggestions are on). Tapping a suggestion searches for it; its arrow puts it in the
- * search field to refine. [divider] separates them from app results above, if there are any.
+ * Below the app results: a row that searches Google for [query], one that searches the Play
+ * Store for it ([onPlayStore]; null, when nothing would open, hides it), then Google's
+ * [suggestions] (if web suggestions are on). Tapping a suggestion searches for it; its arrow
+ * puts it in the search field to refine. [divider] separates them from results above, if any.
  */
 private fun LazyGridScope.webResults(
     query: String,
     divider: Boolean,
     suggestions: List<String>,
     onSearch: (String) -> Unit,
+    onPlayStore: ((String) -> Unit)?,
     onFill: (String) -> Unit,
 ) {
     if (query.isEmpty()) return
@@ -756,13 +772,18 @@ private fun LazyGridScope.webResults(
     item(span = { GridItemSpan(maxLineSpan) }, key = "web-search") {
         WebResultRow(stringResource(R.string.search_web, query), onClick = { onSearch(query) })
     }
+    if (onPlayStore != null) {
+        item(span = { GridItemSpan(maxLineSpan) }, key = "play-search") {
+            WebResultRow(stringResource(R.string.search_play_store, query), icon = R.drawable.ic_shop, onClick = { onPlayStore(query) })
+        }
+    }
     items(suggestions, key = { "w:$it" }, span = { GridItemSpan(maxLineSpan) }) { suggestion ->
         WebResultRow(suggestion, onClick = { onSearch(suggestion) }, onFill = { onFill(suggestion) })
     }
 }
 
 @Composable
-private fun WebResultRow(text: String, onClick: () -> Unit, onFill: (() -> Unit)? = null) {
+private fun WebResultRow(text: String, onClick: () -> Unit, icon: Int = R.drawable.ic_search, onFill: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -774,7 +795,7 @@ private fun WebResultRow(text: String, onClick: () -> Unit, onFill: (() -> Unit)
             .padding(start = 16.dp, end = if (onFill == null) 16.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        Icon(painterResource(icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Spacer(Modifier.size(16.dp))
         Text(
             text,

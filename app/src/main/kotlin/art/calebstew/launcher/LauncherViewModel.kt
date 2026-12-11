@@ -42,6 +42,8 @@ import art.calebstew.launcher.data.ShortcutIndex
 import art.calebstew.launcher.data.ShortcutKey
 import art.calebstew.launcher.data.shortcutsForSearch
 import art.calebstew.launcher.system.SearchEntryPoints
+import art.calebstew.launcher.system.SettingsShortcut
+import art.calebstew.launcher.system.shownSettings
 import kotlinx.coroutines.flow.flowOn
 import art.calebstew.launcher.data.StoredItem
 import art.calebstew.launcher.data.UnavailableReason
@@ -183,6 +185,17 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         .map { actions.searchEntryPoints() }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.Eagerly, SearchEntryPoints())
+
+    /** Whether developer options are on: re-read each time the drawer opens. */
+    private val developerOptions = MutableStateFlow(false)
+
+    /**
+     * The Settings screens drawer search offers (#119): those something on the phone opens,
+     * re-checked off the main thread as apps change; *Developer options* only while they're on.
+     */
+    val settingsScreens: StateFlow<List<SettingsShortcut>> =
+        combine(repo.apps.map { actions.settingsScreens() }.flowOn(Dispatchers.IO), developerOptions, ::shownSettings)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Notification dots per package and profile (empty without notification access). */
     val notificationDots: StateFlow<Map<PackageUser, NotificationDot>> = NotificationDotsService.dots
@@ -913,7 +926,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         prefs.updateWorkspace { it.resize(from, to, span, grid.value) }
 
     /** The drawer is starting to open: make sure its suggestion row is current. */
-    fun onDrawerOpening() = refreshSuggestions(force = false)
+    fun onDrawerOpening() {
+        refreshSuggestions(force = false)
+        viewModelScope.launch(Dispatchers.IO) { developerOptions.value = actions.developerOptionsOn() }
+    }
 
     /** The widget picker is opening: its *Suggested* section follows the same ranking. */
     fun onWidgetPickerOpening() = refreshSuggestions(force = false)
