@@ -106,6 +106,48 @@ class LauncherPrefs private constructor(context: Context) {
         }
     }
 
+    /**
+     * Point app entries (home, dock and folders; resolved or not) whose activity is gone,
+     * though their package still lists launcher activities in [apps], at one of those
+     * instead ([AppIdentity]): an update renamed the activity, or the app switched its icon
+     * to another activity-alias. Never adds a copy: an entry whose new activity is already
+     * there is removed instead, unless it is a guess ([replaceStale]). [apps] is a complete
+     * listing (the app list).
+     */
+    fun replaceChangedActivities(apps: List<AppEntry>) {
+        if (apps.isEmpty()) return
+        // A serial number is a binder call: once per profile, not once per entry under the lock.
+        val serials = HashMap<UserHandle, Long>()
+        fun serial(user: UserHandle) = serials.getOrPut(user) { serialOf(user) }
+        val listed = runCatching { launcherActivities(apps, ::serial) }
+            .onFailure { Log.w(TAG, "Can't read the launcher activities", it) }
+            .getOrNull() ?: return
+        updateWorkspace { ws ->
+            ws.replaceStale(folders) { item ->
+                val stored = when (item) {
+                    is WorkspaceItem.App -> StoredItem.App(item.key.component.flattenToString(), serial(item.user))
+                    is WorkspaceItem.Unresolved -> item.stored as? StoredItem.App
+                    else -> null
+                } ?: return@replaceStale null
+                AppIdentity.pick(stored, listed)
+                    ?.also { Log.i(TAG, "${stored.component} is gone; using ${it.key.component}${if (it.sure) "" else " (a guess)"}") }
+                    ?.let { AppIdentity.Pick(fromStored(it.key), it.sure) }
+            }
+        }
+    }
+
+    /** [apps]' launcher activities by package and profile serial ([serialOf]), in [apps]' order. */
+    private fun launcherActivities(apps: List<AppEntry>, serialOf: (UserHandle) -> Long): Map<Pair<String, Long>, List<AppIdentity.LauncherActivity>> {
+        return apps.groupBy(
+            keySelector = { it.packageName to serialOf(it.key.user) },
+            valueTransform = { app ->
+                // An alias names the activity it stands for; null for an ordinary activity.
+                val target = runCatching { app.info.activityInfo.targetActivity }.getOrNull()
+                AppIdentity.LauncherActivity(app.key.component.className, target)
+            },
+        ).filterKeys { (_, serial) -> serial >= 0 }
+    }
+
     private fun packageKey(packageName: String, user: UserHandle) =
         LayoutRestore.packageKey(packageName, userManager.getSerialNumberForUser(user))
 
