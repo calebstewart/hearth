@@ -13,7 +13,9 @@ import android.os.Process
 import android.os.UserManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import art.calebstew.launcher.data.AppRepository
 import art.calebstew.launcher.data.HiddenApp
+import art.calebstew.launcher.data.ProfileKind
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -465,13 +467,16 @@ private fun HiddenFromDrawerItem(app: HiddenApp, onUnhide: () -> Unit) {
 private fun loadHiddenApp(context: android.content.Context, app: HiddenApp, iconPx: Int): LoadedHiddenApp {
     val user = context.getSystemService(UserManager::class.java).getUserForSerialNumber(app.userSerial)
         ?: return LoadedHiddenApp(null, null, work = false)
-    val info = context.getSystemService(LauncherApps::class.java)
-        .getActivityList(app.packageName, user)
-        .firstOrNull()
+    val launcherApps = context.getSystemService(LauncherApps::class.java)
+    // Personal and work profiles only: an entry whose serial is private space's here (say,
+    // a work entry imported from another device) never shows a private app's name or icon.
+    val kind = AppRepository.knownKindOf(launcherApps, user)
+    if (kind != ProfileKind.Personal && kind != ProfileKind.Work) return LoadedHiddenApp(null, null, work = false)
+    val info = launcherApps.getActivityList(app.packageName, user).firstOrNull()
         ?: return LoadedHiddenApp(null, null, work = false)
     // Badged: a work app's icon has the work badge.
     val icon = info.getBadgedIcon(context.resources.displayMetrics.densityDpi).toBitmap(iconPx, iconPx).asImageBitmap()
-    return LoadedHiddenApp(info.label.toString(), icon, work = user != Process.myUserHandle())
+    return LoadedHiddenApp(info.label.toString(), icon, work = kind == ProfileKind.Work)
 }
 
 internal fun LazyListScope.section(@StringRes title: Int) {
