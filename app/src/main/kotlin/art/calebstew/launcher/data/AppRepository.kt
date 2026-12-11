@@ -37,6 +37,12 @@ data class AppEntry(
     val label: String,
     val info: LauncherActivityInfo,
     val profile: ProfileKind,
+    /**
+     * Archived (Android 15+): the system took the app's code away to save space but kept its data
+     * and listing. Launching it asks the system to restore it ([LauncherApps.startMainActivity]
+     * starts the unarchival), so it shows and launches like any app.
+     */
+    val isArchived: Boolean = false,
 ) {
     val packageName: String get() = key.packageName
     val isMainProfile: Boolean get() = key.user == Process.myUserHandle()
@@ -169,12 +175,32 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
     }
 
     /**
-     * Whether [packageName] is still installed for [user]. Errors (e.g. a locked profile)
-     * count as installed, so placements are never dropped by mistake.
+     * Whether [packageName] is still installed for [user]. An archived app (Android 15+) is:
+     * its data and listing are kept, and it comes back when launched, so its icons and
+     * widgets must stay. Errors (e.g. a locked profile) count as installed, so placements
+     * are never dropped by mistake.
      */
     fun isInstalled(packageName: String, user: UserHandle): Boolean = runCatching {
         launcherApps.getApplicationInfo(packageName, 0, user) != null
-    }.getOrElse { it !is PackageManager.NameNotFoundException }
+    }.getOrElse { it !is PackageManager.NameNotFoundException } || isArchived(packageName, user)
+
+    /**
+     * Whether [packageName] is archived for [user] (Android 15+). An archived package isn't
+     * installed for the user, so it is only found when asking for uninstalled ones too.
+     * (`MATCH_ARCHIVED_PACKAGES` is a `long` flag and LauncherApps only takes `int` ones.)
+     * Errors count as archived, as in [isInstalled].
+     */
+    private fun isArchived(packageName: String, user: UserHandle): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return false
+        return runCatching {
+            launcherApps.getApplicationInfo(packageName, PackageManager.MATCH_UNINSTALLED_PACKAGES, user)?.isArchived == true
+        }.getOrElse { it !is PackageManager.NameNotFoundException }
+    }
+
+    /** Whether [info]'s app is archived (Android 15+): listed, but restored when launched. */
+    private fun isArchived(info: LauncherActivityInfo): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+            runCatching { info.applicationInfo.isArchived }.getOrDefault(false)
 
     /**
      * When [app]'s package was first installed in its profile, or null if that can't be read
@@ -252,7 +278,7 @@ class AppRepository(context: Context, private val scope: CoroutineScope) {
             .filterNot { it.paused }
             .flatMap { profile -> activities(profile.user).map { it to profile.kind } }
             .filterNot { (info, _) -> info.componentName.packageName == appContext.packageName }
-            .map { (info, kind) -> AppEntry(AppKey(info.componentName, info.user), info.label.toString().trim(), info, kind) }
+            .map { (info, kind) -> AppEntry(AppKey(info.componentName, info.user), info.label.toString().trim(), info, kind, isArchived(info)) }
             .sortedWith(compareBy(collator) { it.label })
     }
 
