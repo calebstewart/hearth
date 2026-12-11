@@ -48,6 +48,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -126,6 +127,7 @@ fun HomeScreen(
 
     val grid by vm.grid.collectAsStateWithLifecycle()
     val pages = rememberHomePages(vm)
+    val wallpaper = rememberWallpaperCommands()
     val drag = rememberDragController(grid) { session, target ->
         val source = session.source
         fun landed(pos: ItemPos?): Boolean {
@@ -150,6 +152,8 @@ fun HomeScreen(
             null -> false
         }
         if (dropped) haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+        // As Launcher3: an item landing on home or the dock tells the wallpaper where.
+        if (dropped && (target is DropTarget.Cell || target is DropTarget.IntoFolder)) wallpaper.drop(session.pointer)
         dropped
     }
     pages.isDragging = { drag.session != null }
@@ -326,10 +330,12 @@ fun HomeScreen(
                         isListAtTop = { drawerContent.isAtTop },
                         // Also while a widget is selected (its handles take vertical drags; a
                         // touch elsewhere deselects it first, below), on a widget's list,
-                        // which scrolls instead, and while a folder is open (it scrolls too).
+                        // which scrolls instead, while a folder is open (it scrolls too), and on
+                        // the drawer's fast scroller.
                         isIconHeld = {
                             drag.iconHeld || drag.session != null ||
                                 widgetUi.selection != WidgetSelection.None || drag.scrollableWidgetTouched ||
+                                drawerContent.fastScrollerTouched ||
                                 folderUi.openId != null || pickerOpen
                         },
                         shadeTriggerPx = shadeTrigger,
@@ -347,6 +353,12 @@ fun HomeScreen(
                     landscape = landscape,
                     pagerEnabled = !drawerShowing,
                     onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                    // Read at tap time. A selected widget is checked as the finger went down
+                    // (that touch deselects it), as is a widget under the finger.
+                    onTapBackground = { root, onWidget ->
+                        val covered = drawer.progress > 0f || folderUi.openId != null || pickerOpen || drag.session != null
+                        if (isWallpaperTap(onWidget, widgetUi.selectedAtDown, covered)) wallpaper.tap(root)
+                    },
                     onWidgets = {
                         pickerFilter = null
                         pickerOpen = true
@@ -449,6 +461,8 @@ private fun HomeContent(
     landscape: Boolean,
     pagerEnabled: Boolean,
     onLongPressBackground: () -> Unit,
+    /** A tap on the background at a root position, and whether it went down on a widget. */
+    onTapBackground: (Offset, Boolean) -> Unit,
     onWidgets: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -468,13 +482,27 @@ private fun HomeContent(
     }
     // The detector below is never restarted: it calls the latest one (#103).
     val currentOpenMenu by rememberUpdatedState(openMenu)
+    val currentOnTap by rememberUpdatedState(onTapBackground)
+    val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
     Box(
-        modifier.pointerInput(Unit) {
-            // A widget's views take its touches without consuming them where Compose can
-            // see, so a long-press on a widget would reach here too: it has its own menu.
-            detectTapGestures(onLongPress = { if (!drag.widgetTouched) currentOpenMenu() })
-        },
+        modifier
+            .onGloballyPositioned { coords[0] = it }
+            .pointerInput(Unit) {
+                var onWidget = false
+                // A widget's views take its touches without consuming them where Compose can
+                // see, so a long-press on a widget would reach here too: it has its own menu.
+                // Taps reach here only where nothing else took them (icons, the dock, At a
+                // Glance and the pill all do); swipes and long-presses aren't taps.
+                detectTapGestures(
+                    onPress = { onWidget = drag.widgetTouched },
+                    onLongPress = { if (!drag.widgetTouched) currentOpenMenu() },
+                    onTap = { local ->
+                        val root = coords[0]?.takeIf { it.isAttached }?.localToRoot(local) ?: return@detectTapGestures
+                        if (!menuOpen) currentOnTap(root, onWidget || drag.widgetTouched)
+                    },
+                )
+            },
     ) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(HomeInsets)) {
             val dockModifier = Modifier

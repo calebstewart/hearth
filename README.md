@@ -53,11 +53,21 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   dragging). Hold a dragged icon at the left or right edge to turn the page; at the last
   page's edge that makes a new page. Empty pages disappear (except the first), and Home
   returns to the first page. The wallpaper scrolls with the pages if it's wider than the
-  screen.
+  screen. Taps on empty home space and icon drops reach a live wallpaper, as on Pixel, so
+  interactive ones can react.
 - Swipe up anywhere for the app drawer (search, suggested-apps row, A–Z grid). The search
   pill is the drawer's search box: swiping pulls it up and uncovers the drawer under it, and
   tapping it opens the drawer ready to type, as on Pixel. Swipe down on home pulls the
   notification shade.
+- **Fast scroller** in the drawer, as on Pixel: a thin track along the edge (the right, or
+  the left in right-to-left languages) shows while the list scrolls. Drag along that edge to
+  jump letter by letter, with a bubble showing the letter and a tick at each change. Letters
+  follow your language's alphabet and sort order (accents with their letter, Swedish Å Ä Ö
+  after Z, Chinese by pinyin, Japanese by kana row); names starting with a digit, symbol or
+  emoji go under #, and private space is one section with a lock. It works on the Personal
+  and Work tabs and is hidden while searching; taps on icons under the edge still open them,
+  and swiping down from the edge scrolls rather than closing the drawer. With TalkBack, the
+  first app of each letter is a heading, so heading navigation jumps letter by letter.
 - **Unified search** (see below): "Search your phone and more" shows a calculator result,
   matching apps and app shortcuts, matching contacts (if turned on), then a *Search “…” on
   Google* row and, if turned on, Google's search suggestions. The pill has mic (voice
