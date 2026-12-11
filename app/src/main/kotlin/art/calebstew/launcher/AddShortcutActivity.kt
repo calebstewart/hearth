@@ -5,15 +5,19 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
+import android.os.Build
 import android.os.Bundle
 import android.os.UserHandle
 import android.util.Log
+import android.view.View
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,11 +41,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +65,11 @@ import art.calebstew.launcher.data.ShortcutKey
 import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.data.mayPlaceOnHome
+import art.calebstew.launcher.ui.InvisibleDragShadow
 import art.calebstew.launcher.ui.LauncherTheme
+import art.calebstew.launcher.ui.PinDrag
+import art.calebstew.launcher.ui.PinDrags
+import art.calebstew.launcher.ui.pinDragTarget
 import art.calebstew.launcher.ui.loadWidgetPreview
 import art.calebstew.launcher.ui.rememberIconStyle
 import art.calebstew.launcher.widgets.Widgets
@@ -69,7 +82,9 @@ import kotlinx.coroutines.withContext
  * Confirms a shortcut another app asks to pin (`CONFIRM_PIN_SHORTCUT`), such as Chrome's
  * *Add to home screen* or a contact's *Add to home*. Shows the shortcut in a sheet; *Add*
  * accepts the request and places it in the first free home cell (a new page if all are
- * full), like the app menu's *Add to home screen*.
+ * full), like the app menu's *Add to home screen*. Touching and holding the shortcut, then
+ * moving, drags it onto home instead, to the cell, page, dock slot or folder it's dropped on
+ * ([startDragToHome]).
  *
  * Widgets another app asks to pin (`CONFIRM_PIN_APPWIDGET`, e.g. from its own settings) are
  * confirmed the same way: *Add* allocates and binds a widget id (asking for the bind
@@ -91,6 +106,9 @@ class AddShortcutActivity : ComponentActivity() {
      * the request again or, for a widget, allocate a second id.
      */
     private var addTapped = false
+
+    /** The shortcut is being dragged onto home ([startDragToHome]): the sheet goes once home covers it. */
+    private var finishOnPause = false
 
     /** Runs [add] for the first *Add* tap only. */
     private fun addOnce(add: () -> Unit) {
@@ -152,16 +170,82 @@ class AddShortcutActivity : ComponentActivity() {
                         val px = with(LocalDensity.current) { iconSize.roundToPx() }
                         val style = rememberIconStyle(settings)
                         val bitmap = produceState<ImageBitmap?>(null, style) { value = icons.pinned(shortcut, px, style) }.value
-                        Box(Modifier.size(iconSize)) {
+                        val view = LocalView.current
+                        val haptics = LocalHapticFeedback.current
+                        val currentBitmap by rememberUpdatedState(bitmap)
+                        Box(
+                            Modifier
+                                .size(iconSize)
+                                // Touch and hold, then move: drag it onto home (#124).
+                                .pointerInput(Unit) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            val icon = currentBitmap
+                                            if (icon != null && startDragToHome(view, request, shortcut, icon)) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            }
+                                        },
+                                        onDrag = { change, _ -> change.consume() },
+                                    )
+                                },
+                        ) {
                             bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.size(iconSize)) }
                         }
                     },
                     appLabel = { appLabel(shortcut.`package`, shortcut.userHandle) },
                     onAdd = { addOnce { add(request, shortcut, settings) } },
                     onCancel = ::finish,
+                    hint = R.string.pin_drag_hint,
                 )
             }
         }
+    }
+
+    /**
+     * Start dragging the shortcut onto home (#124), as on Pixel: a system drag (the sheet is
+     * a window of its own, over the app that asked), with home brought to the front to take
+     * it over ([pinDragTarget]); this sheet then goes. The request is accepted only when the
+     * shortcut is dropped somewhere on home ([PinDrag.accept]). False if the drag couldn't
+     * start: the sheet stays, and *Add* still works.
+     */
+    private fun startDragToHome(view: View, request: LauncherApps.PinItemRequest, shortcut: ShortcutInfo, icon: ImageBitmap): Boolean {
+        if (addTapped) return false
+        val item = WorkspaceItem.Shortcut(ShortcutKey(shortcut.`package`, shortcut.id, shortcut.userHandle))
+        val drag = PinDrags.begin(item, icon) { request.isValid && request.accept() }
+        // Home's window is another window than this sheet's: without a global flag the system
+        // delivers a drag only to the window it started in (DragState.isValidDropTarget), so
+        // home would never see it. From Android 15, only this app's windows see it; before
+        // that other apps' windows may too, but they get nothing useful: no content, and an
+        // id that's random and means something only in this process (PinDrags.find).
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            View.DRAG_FLAG_GLOBAL_SAME_APPLICATION
+        } else {
+            View.DRAG_FLAG_GLOBAL
+        }
+        val started = runCatching { view.startDragAndDrop(PinDrags.clipData(drag), InvisibleDragShadow(view), null, flags) }
+            .onFailure { Log.w(TAG, "starting the drag of ${shortcut.id} failed", it) }
+            .getOrDefault(false)
+        if (!started) {
+            PinDrags.end(drag)
+            return false
+        }
+        // As if *Add* was tapped: the request is the drag's now.
+        addTapped = true
+        val home = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_HOME)
+            .setPackage(packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(MainActivity.EXTRA_PIN_DRAG, true)
+        runCatching { startActivity(home) }.onFailure { Log.w(TAG, "bringing home forward failed", it) }
+        // Home covers the sheet now; it goes once paused (as in Launcher3). Finishing it
+        // right away could end the drag before home's window takes it.
+        finishOnPause = true
+        return true
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (finishOnPause) finish()
     }
 
     override fun onDestroy() {
@@ -312,7 +396,10 @@ class AddShortcutActivity : ComponentActivity() {
  */
 internal fun isPlaceable(kind: ProfileKind?): Boolean = kind != null && mayPlaceOnHome(kind)
 
-/** The confirmation sheet: [image] (the shortcut's icon or widget's preview), [label] and the app's name. */
+/**
+ * The confirmation sheet: [image] (the shortcut's icon or widget's preview), [label], the
+ * app's name, and a [hint] if given.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ConfirmSheet(
@@ -321,6 +408,7 @@ private fun ConfirmSheet(
     appLabel: suspend () -> String?,
     onAdd: () -> Unit,
     onCancel: () -> Unit,
+    @StringRes hint: Int? = null,
 ) {
     val app by produceState<String?>(null, label) { value = appLabel() }
 
@@ -351,6 +439,15 @@ private fun ConfirmSheet(
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            hint?.let {
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    stringResource(it),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
             }
             Spacer(Modifier.height(24.dp))

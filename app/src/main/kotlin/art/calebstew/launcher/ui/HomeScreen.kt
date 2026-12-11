@@ -1,6 +1,7 @@
 package art.calebstew.launcher.ui
 
 import android.appwidget.AppWidgetProviderInfo
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.animateColorAsState
@@ -161,6 +162,22 @@ fun HomeScreen(
         if (dropped && (target is DropTarget.Cell || target is DropTarget.IntoFolder)) wallpaper.drop(session.pointer)
         dropped
     }
+    // A shortcut dragged here from the pin sheet (#124): placed, and its request accepted,
+    // only if it lands somewhere; *Cancel* or letting go elsewhere leaves it unaccepted.
+    val context = LocalContext.current
+    val onPinDropped: (PinDrag, DropTarget?) -> Unit = { pin, target ->
+        val landed = when (target) {
+            is DropTarget.Cell -> vm.dropPinRequest(pin.item, pin::accept, target.pos, reflow = target.reflow)
+            is DropTarget.IntoFolder -> vm.dropPinRequest(pin.item, pin::accept, target.pos, intoFolder = true)
+            else -> null
+        }
+        if (landed != null) {
+            haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+            if (landed.container == Container.Home) pages.showAfterDrop(landed.page)
+        } else if (target is DropTarget.Cell || target is DropTarget.IntoFolder) {
+            Toast.makeText(context, R.string.add_shortcut_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
     pages.isDragging = { drag.session != null }
     drag.homePage = { pages.pager.currentPage }
     with(LocalDensity.current) {
@@ -198,7 +215,6 @@ fun HomeScreen(
         }
     }
 
-    val context = LocalContext.current
     LaunchedEffect(events) {
         events.collect {
             if (it == HomeEvent.Returned) {
@@ -314,7 +330,7 @@ fun HomeScreen(
         LocalShowAppWidgets provides showAppWidgets,
         LocalAccessibilityOn provides rememberAccessibilityOn(),
     ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().pinDragTarget(drag, onPinDropped)) {
             val heightPx = constraints.maxHeight.toFloat()
             val landscape = constraints.maxWidth > constraints.maxHeight
             val density = LocalDensity.current

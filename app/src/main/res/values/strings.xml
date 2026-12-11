@@ -209,6 +209,8 @@
     <string name="private_shortcut_rejected">Private space shortcuts can\'t be added to the home screen</string>
     <string name="private_widget_rejected">Private space widgets can\'t be added to the home screen</string>
     <string name="add_shortcut_failed">Couldn\'t add the shortcut</string>
+    <!-- Under the shortcut in the pin sheet: it can be dragged onto home (#124). -->
+    <string name="pin_drag_hint">Touch &amp; hold to place it yourself</string>
     <string name="already_on_home_screen">Already on the home screen</string>
 
     <!-- At a Glance -->
