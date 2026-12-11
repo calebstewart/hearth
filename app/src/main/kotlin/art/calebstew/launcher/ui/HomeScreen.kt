@@ -73,7 +73,9 @@ import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.PlacedTile
 import art.calebstew.launcher.R
 import art.calebstew.launcher.Tile
+import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.CellSize
+import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.UnavailableReason
@@ -168,6 +170,22 @@ fun HomeScreen(
         widgetUi.onAppearance(configuration.uiMode, configuration.densityDpi)
     }
     var pickerOpen by remember { mutableStateOf(false) }
+    // Set when the picker is opened from an app's *Widgets* menu entry: only its widgets show.
+    var pickerFilter by remember { mutableStateOf<WidgetPickerFilter?>(null) }
+    // Remembered: a new lambda each time would recompose every icon below the local.
+    val showAppWidgets: (AppEntry) -> Unit = remember(drawer, folderUi, widgetUi, focusManager, keyboard) {
+        { app ->
+            // The menu has closed itself; the drawer and an open folder close too, as the
+            // picker comes up over home.
+            focusManager.clearFocus()
+            keyboard?.hide()
+            drawer.close()
+            folderUi.close()
+            widgetUi.deselect()
+            pickerFilter = WidgetPickerFilter(app.packageName, app.key.user, app.label, work = app.profile == ProfileKind.Work)
+            pickerOpen = true
+        }
+    }
 
     LaunchedEffect(events) {
         events.collect {
@@ -267,6 +285,7 @@ fun HomeScreen(
         LocalFolderUi provides folderUi,
         LocalOverlayDismissal provides overlays,
         LocalReAddWidget provides onReAddWidget,
+        LocalShowAppWidgets provides showAppWidgets,
         LocalAccessibilityOn provides rememberAccessibilityOn(),
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -328,7 +347,10 @@ fun HomeScreen(
                     landscape = landscape,
                     pagerEnabled = !drawerShowing,
                     onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-                    onWidgets = { pickerOpen = true },
+                    onWidgets = {
+                        pickerFilter = null
+                        pickerOpen = true
+                    },
                     modifier = Modifier
                         .fillMaxSize()
                         .hiddenFromAccessibility(drawerShowing || folderUi.isShowing || pickerOpen)
@@ -370,6 +392,7 @@ fun HomeScreen(
                             onAddWidget(info, target)
                         },
                         onDismiss = { pickerOpen = false },
+                        filter = pickerFilter,
                     )
                 }
 

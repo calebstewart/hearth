@@ -86,6 +86,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
@@ -202,6 +203,41 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             val byKey = placeable(state.apps)
             ws.items.map { placed -> PlacedTile(tileFor(placed.key, placed.span, state, byKey, shortcuts, known), placed.pos, placed.footprint) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * The apps (package and profile) with widget providers Hearth may place, for the
+     * *Widgets* entry in an app's long-press menu (#115). Personal and work profiles only,
+     * as in the picker ([widgetProviders]); never private space. Looked up off the main
+     * thread, one system call per profile, and again as apps or providers change (installed,
+     * updated, removed) or profiles come and go. Empty until then, or if the lookup fails.
+     */
+    val appsWithWidgets: StateFlow<Set<PackageUser>> =
+        combine(
+            repo.state.map { state -> state.profiles.filter { mayPlaceOnHome(it.kind) }.map { it.user } }.distinctUntilChanged(),
+            repo.apps,
+            widgets.providersChanged,
+        ) { users, _, _ -> users }
+            // A burst of changes (an install's several reloads): only the latest is looked up.
+            .conflate()
+            .map { users ->
+                try {
+                    users.flatMapTo(HashSet()) { user ->
+                        widgets.providers(user)
+                            .filter { mayPlace(it.profile) }
+                            .map { PackageUser(it.provider.packageName, user) }
+                    }
+                } catch (e: Exception) {
+                    // Never worth crashing home over: no entries until the next change.
+                    Log.w(TAG, "Can't look up apps' widgets", e)
+                    emptySet()
+                }
+            }
+            .flowOn(Dispatchers.IO)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /** Whether [app] has widgets to offer from its long-press menu ([appsWithWidgets]). Never private space. */
+    fun hasWidgets(app: AppEntry, withWidgets: Set<PackageUser> = appsWithWidgets.value): Boolean =
+        mayPlaceOnHome(app.profile) && PackageUser(app.packageName, app.key.user) in withWidgets
 
     /** Items on the home pages. */
     val homeItems: StateFlow<List<PlacedTile>> = placedTiles
