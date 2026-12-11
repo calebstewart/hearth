@@ -341,6 +341,8 @@ class FakeDevice(private val app: Application) {
             // case makes the safe-mode decision (reading the crash history), and later cases'
             // start-up window would be measured from an earlier test.
             clearStatic(CrashGuard::class.java, "homeStartedAt")
+            // Likewise "safe mode already started", which would keep later cases in it.
+            clearStatic(CrashGuard::class.java, "safeModeStartedAt")
             FakeSystem.clear()
             FakeCalendarProvider.title = null
         }

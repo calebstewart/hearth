@@ -9,7 +9,9 @@ import android.os.UserHandle
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,6 +50,19 @@ import kotlinx.coroutines.withContext
 import kotlin.system.exitProcess
 
 private const val TAG = "SafeMode"
+
+/**
+ * Show safe mode in [activity]: [SafeModeScreen], or [SafeModeFallback] if that has itself
+ * crashed repeatedly ([CrashGuard.safeModeKeepsCrashing]).
+ */
+fun showSafeMode(activity: ComponentActivity) {
+    if (CrashGuard.safeModeKeepsCrashing(activity)) {
+        Log.w(TAG, "safe mode keeps crashing: showing the plain fallback")
+        activity.setContentView(SafeModeFallback.view(activity))
+    } else {
+        activity.setContent { SafeModeScreen(activity) }
+    }
+}
 
 /**
  * What home shows after repeated start-up crashes ([CrashGuard]). Deliberately plain: fixed
@@ -202,8 +217,9 @@ private fun launch(activity: Activity, app: SafeApp) {
  * Start home normally once, in a new process: one that hasn't loaded anything safe mode
  * may have changed underneath it. If that start crashes too, home is back in safe mode.
  */
-private fun tryAgain(activity: Activity) {
-    CrashGuard.allowOneTry(activity)
+internal fun tryAgain(activity: Activity) {
+    // Not saved: restarting would only come back here.
+    if (!CrashGuard.allowOneTry(activity)) return toast(activity, R.string.safe_mode_failed)
     activity.startActivity(
         Intent(activity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
     )
@@ -211,7 +227,7 @@ private fun tryAgain(activity: Activity) {
     exitProcess(0)
 }
 
-private fun shareCrash(activity: Activity) {
+internal fun shareCrash(activity: Activity) {
     val details = CrashGuard.lastCrash(activity) ?: return toast(activity, R.string.safe_mode_no_crash)
     val send = Intent(Intent.ACTION_SEND)
         .setType("text/plain")
@@ -221,7 +237,7 @@ private fun shareCrash(activity: Activity) {
 }
 
 /** The system's default home app setting, or the Settings app if a device doesn't have it. */
-private fun chooseHome(activity: Activity) {
+internal fun chooseHome(activity: Activity) {
     // Tried rather than resolved first: package visibility can hide the Settings app.
     runCatching { activity.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }.onFailure {
         Log.w(TAG, "no home settings page", it)
