@@ -282,16 +282,25 @@ fun AppDrawer(
     // Each new query starts its results from the top.
     LaunchedEffect(query) { content.searchGrid.requestScrollToItem(0) }
 
-    // Once the drawer commits to opening (finger released or search pill tapped), focus
-    // search and show the keyboard; reset when it closes.
-    LaunchedEffect(drawer.isOpen) {
-        if (drawer.isOpen) {
-            focusRequester.requestFocus()
-            keyboard?.show()
-        } else {
-            focusManager.clearFocus()
-            keyboard?.hide()
+    // Tapping the search pill focuses search and shows the keyboard as the drawer opens.
+    // Swiping it open does too with the setting on (#123), but only once the drawer has come
+    // to rest open: not mid-drag, and not if the swipe goes back closed. Closing resets it.
+    val keyboardOnSwipe by vm.settings.keyboardOnSwipe.collectAsStateWithLifecycle()
+    LaunchedEffect(drawer.opening) {
+        when (drawer.opening) {
+            null -> {
+                focusManager.clearFocus()
+                keyboard?.hide()
+                return@LaunchedEffect
+            }
+            DrawerOpening.Tap -> {}
+            DrawerOpening.Swipe -> {
+                snapshotFlow { drawer.isSettledOpen }.first { it }
+                if (!keyboardOnSwipe) return@LaunchedEffect
+            }
         }
+        focusRequester.requestFocus()
+        keyboard?.show()
     }
 
     // Scrolling a list or switching tabs means browsing, not typing: put the keyboard away.
