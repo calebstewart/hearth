@@ -172,6 +172,10 @@
     <string name="no_matching_widgets">No widgets found</string>
     <!-- Widget picker heading for an app's widgets in the work profile. -->
     <string name="widget_group_work">%1$s (work)</string>
+    <!-- Widget picker opened from an app's long-press menu (its "Widgets" entry): the header
+         naming the app whose widgets alone are shown, and the button that shows every app's. -->
+    <string name="widgets_for_app">%1$s widgets</string>
+    <string name="show_all_widgets">All widgets</string>
     <string name="widget_settings">Widget settings</string>
     <!-- Accessibility actions on a placed widget, standing in for dragging it and its resize
          handles: move it one cell, or make it one cell bigger or smaller. -->

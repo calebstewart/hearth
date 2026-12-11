@@ -26,6 +26,17 @@ class WidgetCatalogTest {
         withWidgets = { g, w -> g.copy(widgets = w) },
     )
 
+    private fun forApp(pkg: String?, work: Boolean?) =
+        WidgetCatalog.forApp(groups, pkg, work, packageName = { it.pkg }, user = { it.work })
+
+    @Test
+    fun `an app's widgets are only its own, in its own profile`() {
+        assertEquals(listOf(groups[3]), forApp("com.example.notes", work = false))
+        assertEquals(listOf(groups[4]), forApp("com.example.notes", work = true))
+        assertEquals(emptyList<Group>(), forApp("com.example.missing", work = false))
+        assertEquals(groups, forApp(null, work = null))
+    }
+
     @Test
     fun `a blank query keeps everything`() {
         assertEquals(groups, filter(""))

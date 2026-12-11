@@ -76,7 +76,9 @@ data class IconMenuAction(@StringRes val label: Int, val onClick: () -> Unit)
  * An app icon with label.
  *
  *  - Tap launches the app with a scale-up animation from the icon's bounds.
- *  - Long-press shows shortcuts plus [menuActions], App info and Uninstall.
+ *  - Long-press shows shortcuts plus [menuActions], *Widgets* when the app has widgets to
+ *    place ([LauncherViewModel.hasWidgets]; [LocalShowAppWidgets] opens them), App info
+ *    and Uninstall.
  *  - Long-press then move (when [dragSource] is set) closes the menu and drags the icon,
  *    as Pixel does.
  *  - A screen reader stops on it once ([iconSemantics]): its name, profile and notification
@@ -118,6 +120,16 @@ fun AppIcon(
     val dots = vm.notificationDots.collectAsStateWithLifecycle()
     val owner = PackageUser(app.packageName, app.key.user)
     val dot by remember(dots, owner) { derivedStateOf { dots.value[owner] } }
+    // Likewise: only this app's answer recomposes it.
+    val withWidgets = vm.appsWithWidgets.collectAsStateWithLifecycle()
+    val hasWidgets by remember(withWidgets, app) { derivedStateOf { vm.hasWidgets(app, withWidgets.value) } }
+    // The *Widgets* entry (#115): the picker showing only this app's widgets.
+    val showWidgets = LocalShowAppWidgets.current
+    val actionsInMenu = if (hasWidgets && showWidgets != null) {
+        menuActions + IconMenuAction(R.string.widgets) { showWidgets(currentApp) }
+    } else {
+        menuActions
+    }
     // An archived app is restored by launching it; its icon has the system's cloud badge.
     val archived = if (app.isArchived) stringResource(R.string.app_archived_state) else null
     val launch = {
@@ -137,7 +149,7 @@ fun AppIcon(
         a11yShortcuts.forEach { s ->
             add(CustomAccessibilityAction(shortcutLabel(s)) { vm.actions.launchShortcut(s, bounds).also { if (it) onLaunched() } })
         }
-        addAll(menuAccessibilityActions(menuActions))
+        addAll(menuAccessibilityActions(actionsInMenu))
         add(CustomAccessibilityAction(stringResource(R.string.app_info)) { vm.actions.appInfo(currentApp.key, bounds) })
         add(CustomAccessibilityAction(stringResource(R.string.uninstall)) { vm.actions.uninstall(currentApp.packageName, currentApp.key.user) })
     }
@@ -216,7 +228,7 @@ fun AppIcon(
                     },
                 )
                 AppMenu(
-                    app, vm, bounds, dot, menuActions,
+                    app, vm, bounds, dot, actionsInMenu,
                     hidden = menuHidden,
                     shortcutDrag = shortcutDrag,
                     onDismiss = {
