@@ -207,6 +207,15 @@ object WidgetSizing {
     }
 
     /**
+     * Ends a resize gesture on a widget at [pos] covering [span] that was last proposed at
+     * [proposed]: applies it with [apply] (a new position and span; false if refused) if it
+     * differs, and returns the frame to show: [proposed] if applied, else the widget's
+     * current position and span (a refused resize mustn't leave the frame at the rejected size).
+     */
+    fun finishResize(pos: ItemPos, span: Span, proposed: Pair<ItemPos, Span>, apply: (ItemPos, Span) -> Boolean): Pair<ItemPos, Span> =
+        if (proposed != (pos to span) && apply(proposed.first, proposed.second)) proposed else pos to span
+
+    /**
      * One-cell resizes for accessibility actions ("Wider", "Narrower", ...), best first:
      * growing moves the right (or bottom) edge out, or failing that the left (or top) edge;
      * shrinking moves the right (or bottom) edge in. Each is within [min]..[max] and the

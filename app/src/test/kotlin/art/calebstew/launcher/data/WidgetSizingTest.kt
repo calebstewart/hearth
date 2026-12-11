@@ -223,4 +223,23 @@ class WidgetSizingTest {
         assertEquals(Span(2, 1), WidgetSizing.shownSpan(home(2, 3), Span(4, 3), grid))
         assertEquals(Span(1, 1), WidgetSizing.shownSpan(home(5, 5), Span(2, 2), grid))
     }
+
+    @Test
+    fun `finishing a resize keeps the frame if applied and resets it if refused`() {
+        val pos = home(1, 1)
+        val span = Span(2, 2)
+        val proposed = home(0, 1) to Span(3, 2)
+        val applied = mutableListOf<Pair<ItemPos, Span>>()
+
+        assertEquals(proposed, WidgetSizing.finishResize(pos, span, proposed) { p, s -> applied += p to s; true })
+        assertEquals(listOf(proposed), applied)
+
+        // Refused (e.g. auto-add took the space meanwhile): back to the widget's own frame.
+        assertEquals(pos to span, WidgetSizing.finishResize(pos, span, proposed) { _, _ -> false })
+
+        // Nothing changed: nothing to apply.
+        applied.clear()
+        assertEquals(pos to span, WidgetSizing.finishResize(pos, span, pos to span) { p, s -> applied += p to s; true })
+        assertTrue(applied.isEmpty())
+    }
 }

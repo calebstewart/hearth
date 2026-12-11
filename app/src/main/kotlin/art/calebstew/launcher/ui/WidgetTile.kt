@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MenuDefaults
@@ -414,7 +415,10 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
  * Watches the *Initial* pass (before the widget's view, which is dispatched later): before
  * the long-press it only looks; moving past touch slop, lifting, or a parent claiming the
  * gesture (drawer swipe) gives up. After it, it consumes everything until the finger lifts.
+ *
+ * As with [iconGestures], the loop is keyed on [key] alone but calls the latest callbacks.
  */
+@Composable
 private fun Modifier.widgetGestures(
     key: Any,
     onLongPress: () -> Unit,
@@ -423,6 +427,32 @@ private fun Modifier.widgetGestures(
     onDragEnd: () -> Unit,
     onGestureEnd: (cancelled: Boolean) -> Unit,
     /** Where the finger went down, or null once it is lifted. */
+    onTouch: (Offset?) -> Unit,
+): Modifier {
+    val longPress by rememberUpdatedState(onLongPress)
+    val dragStart by rememberUpdatedState(onDragStart)
+    val dragMove by rememberUpdatedState(onDrag)
+    val dragEnd by rememberUpdatedState(onDragEnd)
+    val gestureEnd by rememberUpdatedState(onGestureEnd)
+    val touch by rememberUpdatedState(onTouch)
+    return widgetGestureInput(
+        key,
+        onLongPress = { longPress() },
+        onDragStart = { dragStart(it) },
+        onDrag = { dragMove(it) },
+        onDragEnd = { dragEnd() },
+        onGestureEnd = { gestureEnd(it) },
+        onTouch = { touch(it) },
+    )
+}
+
+private fun Modifier.widgetGestureInput(
+    key: Any,
+    onLongPress: () -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onGestureEnd: (cancelled: Boolean) -> Unit,
     onTouch: (Offset?) -> Unit,
 ): Modifier = pointerInput(key) {
     awaitEachGesture {
@@ -589,6 +619,7 @@ private fun ResizeHandles(
     val max = WidgetSizing.maxSpan(spec, cell, span, grid)
     val cellWPx = with(density) { cellW.toPx() }
     val cellHPx = with(density) { cellH.toPx() }
+    val propose by rememberUpdatedState(onPropose)
     val edges = buildList {
         if (spec.resizeHorizontal) addAll(listOf(Edge.Left, Edge.Right))
         if (spec.resizeVertical) addAll(listOf(Edge.Top, Edge.Bottom))
@@ -607,6 +638,11 @@ private fun ResizeHandles(
                 Modifier
                     .offset(cx, cy)
                     .size(HANDLE_HIT * 2)
+                    // A handle of a widget in the first or last column is in the back
+                    // gesture's zone: keep the system from taking its drags (#104), as
+                    // Launcher3 does. Each handle is HANDLE_HIT * 2 tall, well within the
+                    // 200 dp per edge that Android 10+ honours.
+                    .systemGestureExclusion()
                     .pointerInput(edge, pos, span, min, max, grid, cellWPx, cellHPx) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
@@ -629,11 +665,13 @@ private fun ResizeHandles(
                                 val next = WidgetSizing.resize(pos, span, edge, cells, min, max, grid)
                                 if (next != last && vm.canResize(pos, next.first, next.second)) {
                                     last = next
-                                    onPropose(next)
+                                    propose(next)
                                     haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                 }
                             }
-                            if (last != pos to span) vm.resizeWidget(pos, last.first, last.second)
+                            // Refused (the space was taken meanwhile, e.g. by auto-add): the
+                            // frame goes back to the widget's own size (#104).
+                            propose(WidgetSizing.finishResize(pos, span, last) { to, s -> vm.resizeWidget(pos, to, s) })
                         }
                     },
             ) {

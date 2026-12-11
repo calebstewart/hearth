@@ -209,8 +209,41 @@ private enum class PressResult { Tap, Cancelled, LongPress }
  * cancels quietly. That's how a swipe starting on an icon still opens the drawer or
  * scrolls the list. After a long-press, this icon owns the gesture until the finger lifts.
  * Positions passed to callbacks are local to this node.
+ *
+ * The gesture loop only restarts when [key] or [draggable] change, but it always calls the
+ * latest callbacks: callers' lambdas capture values (a widget's provider, an icon's size and
+ * style) that change while the key stays the same (#103).
  */
+@Composable
 internal fun Modifier.iconGestures(
+    key: Any,
+    draggable: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onGestureEnd: (cancelled: Boolean) -> Unit,
+): Modifier {
+    val tap by rememberUpdatedState(onTap)
+    val longPress by rememberUpdatedState(onLongPress)
+    val dragStart by rememberUpdatedState(onDragStart)
+    val dragMove by rememberUpdatedState(onDrag)
+    val dragEnd by rememberUpdatedState(onDragEnd)
+    val gestureEnd by rememberUpdatedState(onGestureEnd)
+    return iconGestureInput(
+        key, draggable,
+        onTap = { tap() },
+        onLongPress = { longPress() },
+        onDragStart = { dragStart(it) },
+        onDrag = { dragMove(it) },
+        onDragEnd = { dragEnd() },
+        onGestureEnd = { gestureEnd(it) },
+    )
+}
+
+/** [iconGestures]' loop. Its callbacks are fixed until a key changes. */
+private fun Modifier.iconGestureInput(
     key: Any,
     draggable: Boolean,
     onTap: () -> Unit,
@@ -294,8 +327,35 @@ internal suspend fun AwaitPointerEventScope.trackAfterLongPress(
  * Events are read in the Initial pass, before the item's click and the menu's scrolling,
  * and consumed once the drag starts (or the item is held), so neither acts on them.
  * Positions are local to this node. [onGestureEnd] only follows a drag.
+ *
+ * Like [iconGestures], the loop always calls the latest callbacks, though it's keyed only
+ * on the shortcut.
  */
+@Composable
 private fun Modifier.dragOutOfMenu(
+    key: Any,
+    onArmed: () -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onGestureEnd: (cancelled: Boolean) -> Unit,
+): Modifier {
+    val armed by rememberUpdatedState(onArmed)
+    val dragStart by rememberUpdatedState(onDragStart)
+    val dragMove by rememberUpdatedState(onDrag)
+    val dragEnd by rememberUpdatedState(onDragEnd)
+    val gestureEnd by rememberUpdatedState(onGestureEnd)
+    return dragOutOfMenuInput(
+        key,
+        onArmed = { armed() },
+        onDragStart = { dragStart(it) },
+        onDrag = { dragMove(it) },
+        onDragEnd = { dragEnd() },
+        onGestureEnd = { gestureEnd(it) },
+    )
+}
+
+private fun Modifier.dragOutOfMenuInput(
     key: Any,
     onArmed: () -> Unit,
     onDragStart: (Offset) -> Unit,

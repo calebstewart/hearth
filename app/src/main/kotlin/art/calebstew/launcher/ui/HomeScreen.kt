@@ -42,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -429,12 +430,14 @@ private fun HomeContent(
         onLongPressBackground()
         menuOpen = true
     }
+    // The detector below is never restarted: it calls the latest one (#103).
+    val currentOpenMenu by rememberUpdatedState(openMenu)
 
     Box(
         modifier.pointerInput(Unit) {
             // A widget's views take its touches without consuming them where Compose can
             // see, so a long-press on a widget would reach here too: it has its own menu.
-            detectTapGestures(onLongPress = { if (!drag.widgetTouched) openMenu() })
+            detectTapGestures(onLongPress = { if (!drag.widgetTouched) currentOpenMenu() })
         },
     ) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(HomeInsets)) {
