@@ -101,18 +101,23 @@ private fun ChosenAppItem(app: PillApp, onChange: () -> Unit) {
     val context = LocalContext.current
     val iconPx = with(LocalDensity.current) { ICON.roundToPx() }
     // System calls and an icon render: off the main thread.
-    val loaded by produceState<Pair<PickableApp, ImageBitmap?>?>(null, app, iconPx) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { findApp(context, app)?.let { it to icon(context, it.info, iconPx) } }.getOrNull()
-        }
+    // Outer null: still looking (so "not installed" doesn't flash up first); inner: not found.
+    val loaded by produceState<Result<Pair<PickableApp, ImageBitmap?>?>?>(null, app, iconPx) {
+        value = Result.success(
+            withContext(Dispatchers.IO) {
+                runCatching { findApp(context, app)?.let { it to icon(context, it.info, iconPx) } }.getOrNull()
+            },
+        )
     }
-    val found = loaded
+    val found = loaded?.getOrNull()
+    val looking = loaded == null
     val changeDescription = stringResource(R.string.settings_pill_app_change_description)
     ListItem(
         leadingContent = { Box(Modifier.size(ICON)) { found?.second?.let { Image(it, contentDescription = null, Modifier.size(ICON)) } } },
         supportingContent = {
             Text(
                 when {
+                    looking -> ""
                     found == null -> stringResource(R.string.settings_pill_app_unavailable)
                     found.first.work -> stringResource(R.string.settings_pill_app_work)
                     else -> stringResource(R.string.settings_pill_app)
@@ -178,7 +183,10 @@ private fun pickableApps(context: Context): List<PickableApp> {
         runCatching { launcherApps.getActivityList(null, user) }.getOrDefault(emptyList())
             .filterNot { it.componentName.packageName == context.packageName }
             .map { PickableApp(PillApp(it.componentName, serial), it, it.label.toString(), work = kind == ProfileKind.Work) }
-    }.sortedWith(compareBy({ it.label.lowercase() }, { it.work }))
+    }
+        // The list is keyed by this: a duplicate key would crash the picker.
+        .distinctBy { it.app.key }
+        .sortedWith(compareBy({ it.label.lowercase() }, { it.work }))
 }
 
 /** [app] if it's installed in a personal or work profile here; null otherwise. */
