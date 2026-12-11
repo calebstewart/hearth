@@ -2,6 +2,9 @@ package art.calebstew.launcher.ui
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -29,13 +32,39 @@ private enum class Mode { Undecided, Drawer, Shade }
  *  - drawer moving: any touch grabs it where it is;
  *  - never once an icon has been long-pressed (that becomes an icon drag);
  *  - never horizontal swipes: those reach the home pager.
+ *
+ * The loop is keyed on [drawer] alone, but always uses the latest of the other arguments.
  */
+@Composable
 fun Modifier.launcherGestures(
     drawer: DrawerState,
     isListAtTop: () -> Boolean,
     /** True while an icon has been long-pressed: that gesture belongs to the icon. */
     isIconHeld: () -> Boolean,
     shadeTriggerPx: Float,
+    onDrawerDragStart: () -> Unit,
+    onShade: () -> Unit,
+): Modifier {
+    val listAtTop by rememberUpdatedState(isListAtTop)
+    val iconHeld by rememberUpdatedState(isIconHeld)
+    val shadeTrigger by rememberUpdatedState(shadeTriggerPx)
+    val drawerDragStart by rememberUpdatedState(onDrawerDragStart)
+    val shade by rememberUpdatedState(onShade)
+    return launcherGestureInput(
+        drawer,
+        isListAtTop = { listAtTop() },
+        isIconHeld = { iconHeld() },
+        shadeTriggerPx = { shadeTrigger },
+        onDrawerDragStart = { drawerDragStart() },
+        onShade = { shade() },
+    )
+}
+
+private fun Modifier.launcherGestureInput(
+    drawer: DrawerState,
+    isListAtTop: () -> Boolean,
+    isIconHeld: () -> Boolean,
+    shadeTriggerPx: () -> Float,
     onDrawerDragStart: () -> Unit,
     onShade: () -> Unit,
 ): Modifier = pointerInput(drawer) {
@@ -104,7 +133,7 @@ fun Modifier.launcherGestures(
                     total += delta
                     // Open the shade as soon as the intent is clear, not on release. The shade
                     // can't follow the finger: that needs SystemUI's private launcher channel.
-                    if (!shadeFired && total.y > slop + shadeTriggerPx) {
+                    if (!shadeFired && total.y > slop + shadeTriggerPx()) {
                         shadeFired = true
                         onShade()
                     }
