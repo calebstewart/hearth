@@ -198,6 +198,34 @@ class FakeDevice(private val app: Application) {
         return provider
     }
 
+    /**
+     * An installed widget provider of [pkg] in [user]'s profile, `<pkg>/<pkg>.Widget` named
+     * [label], as the widget picker lists them.
+     */
+    fun installWidgetProvider(pkg: String, label: String, user: UserHandle = me): ComponentName {
+        val provider = ComponentName(pkg, "$pkg.Widget")
+        val info = AppWidgetProviderInfoBuilder.newBuilder()
+            .setProviderInfo(
+                ActivityInfo().apply {
+                    packageName = pkg
+                    name = provider.className
+                    nonLocalizedLabel = label
+                    // The provider's profile comes from its uid.
+                    applicationInfo = ApplicationInfo().apply { packageName = pkg; uid = userId(user) * PER_USER_RANGE + 10_000 + pkg.hashCode().mod(10_000) }
+                },
+            )
+            .build()
+            .apply {
+                this.provider = provider
+                minWidth = 100
+                minHeight = 100
+                targetCellWidth = 2
+                targetCellHeight = 2
+            }
+        widgetManager.addInstalledProvidersForProfile(user, info)
+        return provider
+    }
+
     /** Stores [items] as the home layout, as Hearth itself would have saved it. */
     fun storeLayout(items: List<PlacedItem<StoredItem>>, unreadable: List<Pair<ItemPos, String>> = emptyList()) {
         val text = WorkspaceFormat.encode(Workspace(items))

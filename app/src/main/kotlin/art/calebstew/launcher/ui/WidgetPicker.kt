@@ -8,6 +8,7 @@ import androidx.core.graphics.createBitmap
 import android.graphics.Paint
 import android.graphics.RectF
 import android.os.Process
+import android.os.UserHandle
 import android.util.Log
 import android.widget.RemoteViews
 import androidx.activity.compose.BackHandler
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +64,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -84,6 +88,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -97,6 +102,7 @@ import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.R
 import art.calebstew.launcher.WidgetChoice
 import art.calebstew.launcher.WidgetGroup
+import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.Span
@@ -114,6 +120,18 @@ private val PreviewMaxHeight = 160.dp
 private const val DISMISS_FRACTION = 0.25f
 
 /**
+ * The picker narrowed to one app's widgets: [packageName] in [user]'s profile, called
+ * [appLabel]; [work] if that's the work profile (its header says so).
+ */
+data class WidgetPickerFilter(val packageName: String, val user: UserHandle, val appLabel: String, val work: Boolean = false)
+
+/**
+ * Opens the widget picker showing only an app's widgets, from the *Widgets* entry of its
+ * long-press menu (#115). Null where there's no picker to open: no such entry then.
+ */
+val LocalShowAppWidgets = staticCompositionLocalOf<((AppEntry) -> Unit)?> { null }
+
+/**
  * The widget picker: every widget that may be placed (personal and work profiles, never
  * private space), grouped by app, each with its preview, name and default size in cells; a
  * search field filters them by app name and widget name, and a *Suggested* section leads
@@ -126,10 +144,19 @@ private const val DISMISS_FRACTION = 0.25f
  * home cell calls [onPick], with that cell; the widget is bound after that. Either way the
  * picker then closes ([onDismiss]).
  *
+ * With [filter] (an app's *Widgets* menu entry), only that app's widgets in that profile
+ * show, under a header naming it with a button to show all widgets instead; search then
+ * looks within them, and there's no *Suggested* section.
+ *
  * Drawn in the home window, not a dialog's, so the drag's coordinates are home's.
  */
 @Composable
-fun WidgetPicker(vm: LauncherViewModel, onPick: (AppWidgetProviderInfo, ItemPos?) -> Unit, onDismiss: () -> Unit) {
+fun WidgetPicker(
+    vm: LauncherViewModel,
+    onPick: (AppWidgetProviderInfo, ItemPos?) -> Unit,
+    onDismiss: () -> Unit,
+    filter: WidgetPickerFilter? = null,
+) {
     val drag = LocalDragController.current
     val haptics = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
@@ -137,6 +164,8 @@ fun WidgetPicker(vm: LauncherViewModel, onPick: (AppWidgetProviderInfo, ItemPos?
     val groups by produceState<List<WidgetGroup>?>(null, changed) { value = vm.widgetProviders() }
     val ranked by vm.suggestions.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
+    // Cleared by the header's *All widgets*; opened afresh with each new filter.
+    var appFilter by remember(filter) { mutableStateOf(filter) }
     val currentDismiss by rememberUpdatedState(onDismiss)
     val currentPick by rememberUpdatedState(onPick)
 
@@ -239,10 +268,35 @@ fun WidgetPicker(vm: LauncherViewModel, onPick: (AppWidgetProviderInfo, ItemPos?
                         modifier = Modifier.padding(horizontal = 24.dp),
                     )
                 }
+                appFilter?.let { f ->
+                    val label = if (f.work) stringResource(R.string.widget_group_work, f.appLabel) else f.appLabel
+                    AppFilterHeader(label, onClear = { appFilter = null })
+                }
                 SearchField(query, onChange = { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-                PickerList(vm, groups, ranked.map { it.packageName }, query, onTap = { currentPick(it.info, null) }, onDragStart = startDrag)
+                PickerList(vm, groups, ranked.map { it.packageName }, query, appFilter, onTap = { currentPick(it.info, null) }, onDragStart = startDrag)
             }
         }
+    }
+}
+
+/**
+ * Above the search field while the picker shows one app's widgets: which app, and a button
+ * to show every app's widgets.
+ */
+@Composable
+private fun AppFilterHeader(appLabel: String, onClear: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(R.string.widgets_for_app, appLabel),
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        TextButton(onClick = onClear) { Text(stringResource(R.string.show_all_widgets)) }
     }
 }
 
@@ -279,6 +333,7 @@ private fun PickerList(
     groups: List<WidgetGroup>?,
     ranked: List<String>,
     query: String,
+    filter: WidgetPickerFilter?,
     onTap: (WidgetChoice) -> Unit,
     onDragStart: (WidgetChoice, Span, ImageBitmap?, Offset) -> Unit,
 ) {
@@ -290,9 +345,9 @@ private fun PickerList(
         EmptyText(stringResource(R.string.no_widgets))
         return
     }
-    val shown = remember(groups, query) {
+    val shown = remember(groups, query, filter) {
         WidgetCatalog.filter(
-            groups,
+            WidgetCatalog.forApp(groups, filter?.packageName, filter?.user, packageName = { it.packageName }, user = { it.user }),
             query,
             appLabel = { it.appLabel },
             widgets = { it.providers },
@@ -309,13 +364,13 @@ private fun PickerList(
     }
     val listState = rememberLazyListState()
     // Back to the top as the results change, so the best matches show.
-    LaunchedEffect(query) { listState.scrollToItem(0) }
+    LaunchedEffect(query, filter) { listState.scrollToItem(0) }
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (query.isBlank() && suggested.isNotEmpty()) {
+        if (query.isBlank() && filter == null && suggested.isNotEmpty()) {
             item(key = "suggested") { SectionHeader(stringResource(R.string.suggested_widgets)) }
             items(suggested, key = { (group, choice) -> "suggested/${choice.info.provider.flattenToString()}/${group.user}" }) { (_, choice) ->
                 WidgetChoiceCard(choice, vm, onTap, onDragStart)
