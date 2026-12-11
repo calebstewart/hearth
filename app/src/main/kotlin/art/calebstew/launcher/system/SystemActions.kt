@@ -54,6 +54,15 @@ internal fun Context.startFirstOrToast(intents: List<Intent>, @StringRes failed:
     return started
 }
 
+/**
+ * A settings page started from home. The settings pages share a task of their own (see the
+ * manifest), and a NEW_TASK start alone can just bring that task forward on whichever page
+ * was last open there (#145). CLEAR_TASK starts the task afresh on [page], so Back goes
+ * home. At a Glance opened from Home settings starts within that task: Back goes there.
+ */
+internal fun settingsPageIntent(context: Context, page: Class<*>): Intent =
+    Intent(context, page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+
 /** Thin wrappers around platform calls the UI needs. */
 class SystemActions(private val context: Context) {
     private val launcherApps = context.getSystemService(LauncherApps::class.java)
@@ -288,17 +297,14 @@ class SystemActions(private val context: Context) {
         context.startFirstOrToast(listOf(intent), R.string.wallpaper_picker_failed)
     }
 
+    /** Home settings (*Home settings* in the home menu). */
     fun openLauncherSettings() {
-        context.startActivity(
-            Intent(context, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        context.startActivity(settingsPageIntent(context, SettingsActivity::class.java))
     }
 
     /** At a Glance's own settings page (*Customise At a Glance* in the home menu). */
     fun openGlanceSettings() {
-        context.startActivity(
-            Intent(context, GlanceSettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        context.startActivity(settingsPageIntent(context, GlanceSettingsActivity::class.java))
     }
 
     fun openHomeSettings() {

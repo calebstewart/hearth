@@ -132,9 +132,17 @@ class IconRenderer(private val context: Context) {
      */
     fun renderShortcut(icon: Drawable, appIcon: Drawable?, user: UserHandle, sizePx: Int, style: IconStyle, rtl: Boolean): Bitmap {
         if (appIcon == null) return render(icon, user, sizePx, style)
+        val badge = render(appIcon, user, shortcutBadgeSize(sizePx), style)
+        return badgeShortcut(icon, badge, sizePx, style, rtl).also { badge.recycle() }
+    }
+
+    /**
+     * [renderShortcut] with the app's badge already rendered ([render] at [shortcutBadgeSize],
+     * work badge and all), e.g. cached for its app's other shortcuts. [badge] is only read.
+     */
+    fun badgeShortcut(icon: Drawable, badge: Bitmap, sizePx: Int, style: IconStyle, rtl: Boolean): Bitmap {
         val bitmap = shaped(icon, sizePx, style)
         val badgePx = shortcutBadgeSize(sizePx)
-        val badge = render(appIcon, user, badgePx, style)
         val left = if (rtl) 0f else (sizePx - badgePx).toFloat()
         val top = (sizePx - badgePx).toFloat()
         val canvas = Canvas(bitmap)
@@ -149,7 +157,6 @@ class IconRenderer(private val context: Context) {
             shadow.recycle()
         }
         canvas.drawBitmap(badge, left, top, bitmapPaint)
-        badge.recycle()
         return bitmap
     }
 

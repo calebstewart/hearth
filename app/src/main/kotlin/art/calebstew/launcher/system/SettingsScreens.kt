@@ -69,10 +69,13 @@ enum class SettingsScreen(@StringRes val title: Int, @ArrayRes val keywords: Int
     Home(R.string.home_settings, R.array.settings_home_keywords, emptyList()),
     ;
 
-    /** What opens this screen, best first. */
+    /**
+     * What opens this screen, best first. Home settings starts the settings task afresh, as
+     * from the home menu, so it can't come up on At a Glance's page instead (#145).
+     */
     fun intents(context: Context): List<Intent> =
         if (this == Home) {
-            listOf(Intent(context, SettingsActivity::class.java))
+            listOf(settingsPageIntent(context, SettingsActivity::class.java))
         } else {
             actions.map { Intent(it) }
         }.map { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }

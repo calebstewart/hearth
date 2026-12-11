@@ -281,8 +281,8 @@ class HomeSmokeTest(private val env: Env) {
 
     /**
      * Long-pressing At a Glance opens the home menu with *Customise At a Glance* (#117).
-     * Switched off in settings, At a Glance goes from home, calendar observer and all; back
-     * on, it returns.
+     * Switched off in settings, At a Glance goes from home, calendar observer and all, and
+     * the background's menu offers *Customise At a Glance* instead; back on, it returns.
      */
     private fun checkGlanceOff() {
         val date = { compose.onAllNodes(hasClickLabel(string(R.string.open_calendar))) }
@@ -300,6 +300,20 @@ class HomeSmokeTest(private val env: Env) {
         assertGone("At a Glance", date())
         assertGone("Next alarm", compose.onAllNodesWithContentDescription(string(R.string.glance_alarm_description).substringBefore("%"), substring = true))
         assertEquals(0, observers())
+        // Nothing to long-press now: the background's menu offers to customise it (#145),
+        // which opens its page afresh in the settings task.
+        compose.onAllNodes(isRoot())[0].performTouchInput { longClick(Offset(4f, 4f)) }
+        compose.waitForIdle()
+        shadowOf(app).clearNextStartedActivities()
+        customise()[0].performClick()
+        compose.waitForIdle()
+        val started = shadowOf(app).nextStartedActivity
+        assertEquals(GlanceSettingsActivity::class.java.name, started.component?.className)
+        assertEquals(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+            started.flags and (Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+        assertGone("Home menu", compose.onAllNodesWithText(string(R.string.wallpaper_and_style)))
         glance.setEnabled(true)
         compose.waitForIdle()
         assertShown("At a Glance", date())

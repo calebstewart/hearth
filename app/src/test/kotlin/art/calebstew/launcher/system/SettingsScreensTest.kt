@@ -56,6 +56,8 @@ class SettingsScreensTest {
         assertEquals("android.settings.NOTIFICATION_SETTINGS", resolved[1].intent.action)
         assertEquals(ComponentName(app, SettingsActivity::class.java), resolved.last().intent.component)
         assertTrue(resolved.all { it.intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0 })
+        // Hearth's own page starts the settings task afresh, as from the home menu (#145).
+        assertTrue(resolved.last().intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
 
         // The newer action wins once it's there too.
         handle("android.settings.ALL_APPS_NOTIFICATION_SETTINGS")

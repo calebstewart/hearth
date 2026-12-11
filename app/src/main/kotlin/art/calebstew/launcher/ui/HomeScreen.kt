@@ -510,8 +510,12 @@ private fun HomeContent(
 ) {
     val drag = LocalDragController.current
     var menuOpen by remember { mutableStateOf(false) }
-    // Opened from At a Glance: the menu offers *Customise At a Glance* too.
+    // Opened from At a Glance, the menu offers *Customise At a Glance* too; with At a Glance
+    // switched off there's nothing to long-press, so the background's menu does (#145).
     var menuFromGlance by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val glanceSettings = remember(context) { GlanceSettings(context) }
+    val glanceOn by glanceSettings.enabled.collectAsStateWithLifecycle()
     val openMenu = {
         onLongPressBackground()
         menuFromGlance = false
@@ -599,7 +603,7 @@ private fun HomeContent(
         Box(Modifier.align(Alignment.Center)) {
             if (menuOpen) DismissOnHome { menuOpen = false }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                if (menuFromGlance) {
+                if (menuFromGlance || !glanceOn) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.customise_glance)) }, onClick = { menuOpen = false; vm.actions.openGlanceSettings() })
                 }
                 DropdownMenuItem(text = { Text(stringResource(R.string.wallpaper_and_style)) }, onClick = { menuOpen = false; vm.actions.openWallpaperPicker() })
