@@ -581,7 +581,7 @@ private fun folderLayout(count: Int, maxWidth: Dp, maxHeight: Dp, nameHeight: Dp
         val cellHeight = minOf(maxOf(CELL_HEIGHT, minCellHeight), gridHeight / rows)
         // Only smaller than an icon and its label if not even one row or column fits.
         val labelled = cellHeight >= minCellHeight
-        val iconSize = minOf(IconSize, cellHeight - IconPadding * 2 - (if (labelled) label else 0.dp),cellWidth - IconPadding * 2)
+        val iconSize = minOf(IconSize, cellHeight - IconPadding * 2 - (if (labelled) label else 0.dp), cellWidth - IconPadding * 2)
         return FolderLayout(cols, rows, pages, cellWidth, cellHeight, IconFit(iconSize.coerceAtLeast(MinIconSize), labelled))
     }
     val layout = fit(maxHeight - chrome)
