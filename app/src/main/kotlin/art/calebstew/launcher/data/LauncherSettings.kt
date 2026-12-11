@@ -125,11 +125,11 @@ class LauncherSettings(context: Context) {
      */
     val showHiddenInSearch: StateFlow<Boolean> = _showHiddenInSearch.asStateFlow()
 
-    private val _keyboardOnSwipe = MutableStateFlow(prefs.getBoolean(KEY_KEYBOARD_ON_SWIPE, false))
+    private val _keyboardOnSwipe = MutableStateFlow(prefs.getBoolean(KEY_KEYBOARD_ON_SWIPE, true))
 
     /**
      * Swiping the drawer open also focuses search and shows the keyboard, once it has settled
-     * open (#123). Off by default, as on Pixel; tapping the search pill always does.
+     * open (#123). On by default, as Hearth always did; tapping the search pill always does.
      */
     val keyboardOnSwipe: StateFlow<Boolean> = _keyboardOnSwipe.asStateFlow()
 
@@ -151,7 +151,7 @@ class LauncherSettings(context: Context) {
             KEY_CONTACTS_SEARCH -> _contactsSearch.value = prefs.getBoolean(key, false)
             KEY_HIDDEN_APPS -> _hiddenApps.value = readHidden()
             KEY_HIDDEN_IN_SEARCH -> _showHiddenInSearch.value = prefs.getBoolean(key, true)
-            KEY_KEYBOARD_ON_SWIPE -> _keyboardOnSwipe.value = prefs.getBoolean(key, false)
+            KEY_KEYBOARD_ON_SWIPE -> _keyboardOnSwipe.value = prefs.getBoolean(key, true)
         }
     }
 

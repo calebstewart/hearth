@@ -62,11 +62,11 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   interactive ones can react.
 - Swipe up anywhere for the app drawer (search, suggested-apps row, A–Z grid). The search
   pill is the drawer's search box: swiping pulls it up and uncovers the drawer under it, and
-  tapping it opens the drawer ready to type, as on Pixel. Swiping it open leaves the keyboard
-  down unless Home settings → *App drawer* → *Show keyboard when opening the drawer* is on
-  (off by default, as on Pixel); then search takes focus once the drawer has settled open,
-  not while your finger is still on it or if the swipe falls back closed. Swipe down on home
-  pulls the notification shade.
+  tapping it opens the drawer ready to type, as on Pixel. Swiping it open does too, once the
+  drawer has settled open (not while your finger is still on it, or if the swipe falls back
+  closed); turn off Home settings → *App drawer* → *Show keyboard when opening the drawer*
+  (on by default) to keep the keyboard down after a swipe, as Pixel does by default. Swipe
+  down on home pulls the notification shade.
 - **Fast scroller** in the drawer, as on Pixel: a thin track along the edge (the right, or
   the left in right-to-left languages) shows while the list scrolls. Drag along that edge to
   jump letter by letter, with a bubble showing the letter and a tick at each change. Letters
@@ -567,7 +567,8 @@ stop/start and recreation. Its cases vary calendar, notification and usage acces
 profile, private space and At a Glance's extras. A new system service or
 permission that home uses at startup belongs in `FakeDevice`, set both ways in the cases.
 `DrawerKeyboardTest` swipes and taps the drawer open on the same fake phone and checks when
-search takes focus.
+search takes focus; `DrawerStateTest` checks on the JVM that springing back open or a cancelled
+back peek isn't a new opening.
 
 ### Release builds
 

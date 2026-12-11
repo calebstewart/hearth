@@ -24,8 +24,8 @@ import org.robolectric.annotation.Config
 
 /**
  * Search takes focus (and the keyboard) when the drawer opens from a tap on the search pill,
- * and when it's swiped open only with *Show keyboard when opening the drawer* on (#123): then
- * once the drawer has settled open, not while the finger is still on it, and not when the
+ * and when it's swiped open with *Show keyboard when opening the drawer* on (the default, #123):
+ * then once the drawer has settled open, not while the finger is still on it, and not when the
  * swipe goes back closed.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -42,8 +42,9 @@ class DrawerKeyboardTest {
         listOf("camera", "clock", "maps").forEach { device.install("com.example.$it") }
     }
 
-    private fun launch(keyboardOnSwipe: Boolean, block: () -> Unit) {
-        LauncherSettings(app).setKeyboardOnSwipe(keyboardOnSwipe)
+    /** Starts home with the setting [keyboardOnSwipe], or as stored by default if null. */
+    private fun launch(keyboardOnSwipe: Boolean?, block: () -> Unit) {
+        keyboardOnSwipe?.let { LauncherSettings(app).setKeyboardOnSwipe(it) }
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.waitForIdle()
             block()
@@ -88,7 +89,14 @@ class DrawerKeyboardTest {
     }
 
     @Test
-    fun swipeLeavesSearchAloneWithTheSettingOff() = launch(keyboardOnSwipe = false) {
+    fun swipeFocusesByDefault() = launch(keyboardOnSwipe = null) {
+        swipeOpen()
+        assertEquals("drawer open", true, drawerShowing())
+        assertEquals("focused once open", true, focused())
+    }
+
+    @Test
+    fun swipeLeavesSearchAloneWithTheSettingOff()= launch(keyboardOnSwipe = false) {
         swipeOpen()
         assertEquals("drawer open", true, drawerShowing())
         assertEquals(false, focused())
