@@ -81,10 +81,20 @@ internal data class IconFit(val size: Dp, val showLabel: Boolean)
  * Home in portrait shrinks icons down to [MinLabelledIconSize] before dropping labels. In
  * landscape ([minLabelled] = [IconSize]) labels go as soon as a full-size icon and its label
  * don't fit, as Launcher3 drops workspace labels in landscape on phones.
+ *
+ * With [labels] off ("App names on home screen", #113) no label is laid out and the icon fits
+ * the cell alone. It is still capped at [IconSize]: as on Pixel, hiding names doesn't make
+ * icons bigger, it only keeps short cells from shrinking them for a label.
  */
-internal fun fitIcon(cellW: Dp, cellH: Dp, labelHeight: Dp = LabelHeight, minLabelled: Dp = MinLabelledIconSize): IconFit {
+internal fun fitIcon(
+    cellW: Dp,
+    cellH: Dp,
+    labelHeight: Dp = LabelHeight,
+    minLabelled: Dp = MinLabelledIconSize,
+    labels: Boolean = true,
+): IconFit {
     val padded = IconPadding * 2
-    val labelled = cellH - padded - labelHeight >= minLabelled
+    val labelled = labels && cellH - padded - labelHeight >= minLabelled
     val height = if (labelled) cellH - padded - labelHeight else cellH - padded
     val size = minOf(IconSize, height, cellW - padded).coerceAtLeast(MinIconSize)
     return IconFit(size, labelled)

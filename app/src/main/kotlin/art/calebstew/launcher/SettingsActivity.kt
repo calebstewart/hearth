@@ -208,6 +208,15 @@ private fun SettingsScreen(
                     }
                 }
             }
+            item(key = "home-labels") {
+                val homeLabels by settings.homeLabels.collectAsStateWithLifecycle()
+                SwitchItem(
+                    title = stringResource(R.string.settings_home_labels),
+                    summary = stringResource(R.string.settings_home_labels_summary),
+                    checked = homeLabels,
+                    onChange = settings::setHomeLabels,
+                )
+            }
             item(key = "notification-dots") {
                 LinkItem(
                     title = stringResource(R.string.settings_notification_dots),
