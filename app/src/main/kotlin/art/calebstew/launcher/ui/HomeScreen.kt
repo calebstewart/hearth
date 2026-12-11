@@ -305,10 +305,12 @@ fun HomeScreen(
                         isListAtTop = { drawerContent.isAtTop },
                         // Also while a widget is selected (its handles take vertical drags; a
                         // touch elsewhere deselects it first, below), on a widget's list,
-                        // which scrolls instead, and while a folder is open (it scrolls too).
+                        // which scrolls instead, while a folder is open (it scrolls too), and on
+                        // the drawer's fast scroller.
                         isIconHeld = {
                             drag.iconHeld || drag.session != null ||
                                 widgetUi.selection != WidgetSelection.None || drag.scrollableWidgetTouched ||
+                                drawerContent.fastScrollerTouched ||
                                 folderUi.openId != null || pickerOpen
                         },
                         shadeTriggerPx = shadeTrigger,
