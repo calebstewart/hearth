@@ -221,13 +221,37 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     private var lastRefresh = 0L
 
+    /**
+     * Bring the layout up to date with the latest app list: entries whose activity changed
+     * point at the package's launcher activity now ([LauncherPrefs.replaceChangedActivities]),
+     * and items of uninstalled packages go ([LauncherPrefs.pruneUninstalled]). Archived apps
+     * count as installed. Off the main thread.
+     */
+    private fun tidyLayout() {
+        // The newest listing, not the one that triggered this: an older one could point an
+        // entry away from an activity that has come back meanwhile.
+        val apps = repo.apps.value
+        try {
+            prefs.replaceChangedActivities(apps)
+        } catch (e: Exception) {
+            Log.w(TAG, "Can't update changed app activities", e)
+        }
+        // A listed package is installed (archived ones are listed too), without asking.
+        val listed = apps.mapTo(HashSet()) { it.packageName to it.key.user }
+        try {
+            prefs.pruneUninstalled({ pkg, user -> (pkg to user) in listed || repo.isInstalled(pkg, user) }, repo.installingPackages())
+        } catch (e: Exception) {
+            Log.w(TAG, "Can't prune uninstalled apps", e)
+        }
+    }
+
     init {
         repo.start()
         viewModelScope.launch {
             repo.apps.collect { apps ->
                 refreshSuggestions(force = true)
                 // Also covers uninstalls that happened while the launcher wasn't running.
-                if (apps.isNotEmpty()) launch(Dispatchers.IO) { prefs.pruneUninstalled(repo::isInstalled, repo.installingPackages()) }
+                if (apps.isNotEmpty()) launch(Dispatchers.IO) { tidyLayout() }
                 // Profiles unpaused or apps updated: shortcut states may have changed too.
                 pinned.refreshAll()
             }

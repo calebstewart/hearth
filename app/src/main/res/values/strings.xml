@@ -136,6 +136,9 @@
     <!-- Unavailable items (placeholders) -->
     <string name="unavailable_label_paused">Paused</string>
     <string name="unavailable_label">Unavailable</string>
+    <!-- State of an archived app (Android 15+: removed to save space, data kept), read by
+         screen readers after its name. Its icon carries the system's cloud badge. -->
+    <string name="app_archived_state">Archived. Tap to restore</string>
     <!-- Content description of a paused work item: its name, then this state. -->
     <string name="unavailable_description_paused">%1$s, paused</string>
     <string name="unavailable_description">%1$s, unavailable</string>

@@ -106,6 +106,43 @@ class LauncherPrefs private constructor(context: Context) {
         }
     }
 
+    /**
+     * Point app entries (home, dock and folders; resolved or not) whose activity is gone,
+     * though their package still lists launcher activities in [apps], at one of those
+     * instead ([AppIdentity]): an update renamed the activity, or the app switched its icon
+     * to another activity-alias. Never adds a copy: an entry whose new activity is already
+     * there is removed instead ([replaceStale]). [apps] is a complete listing (the app list).
+     */
+    fun replaceChangedActivities(apps: List<AppEntry>) {
+        if (apps.isEmpty()) return
+        val listed = runCatching { launcherActivities(apps) }
+            .onFailure { Log.w(TAG, "Can't read the launcher activities", it) }
+            .getOrNull() ?: return
+        updateWorkspace { ws ->
+            ws.replaceStale(folders) { item ->
+                val stored = (item as? WorkspaceItem.App)?.let(::toStored)
+                    ?: ((item as? WorkspaceItem.Unresolved)?.stored as? StoredItem.App)
+                    ?: return@replaceStale null
+                AppIdentity.replacement(stored as StoredItem.App, listed)
+                    ?.also { Log.i(TAG, "${stored.component} is gone; using ${it.component}") }
+                    ?.let(::fromStored)
+            }
+        }
+    }
+
+    /** [apps]' launcher activities by package and profile serial, in [apps]' order. */
+    private fun launcherActivities(apps: List<AppEntry>): Map<Pair<String, Long>, List<AppIdentity.LauncherActivity>> {
+        val serials = HashMap<UserHandle, Long>()
+        return apps.groupBy(
+            keySelector = { it.packageName to serials.getOrPut(it.key.user) { serialOf(it.key.user) } },
+            valueTransform = { app ->
+                // An alias names the activity it stands for; null for an ordinary activity.
+                val target = runCatching { app.info.activityInfo.targetActivity }.getOrNull()
+                AppIdentity.LauncherActivity(app.key.component.className, target)
+            },
+        ).filterKeys { (_, serial) -> serial >= 0 }
+    }
+
     private fun packageKey(packageName: String, user: UserHandle) =
         LayoutRestore.packageKey(packageName, userManager.getSerialNumberForUser(user))
 

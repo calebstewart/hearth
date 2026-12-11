@@ -101,27 +101,36 @@ class FakeDevice(private val app: Application) {
     /**
      * Installs [pkg] in [user] with one launcher activity, `<pkg>/<pkg>.Main`. [listed] false
      * leaves it installed but without a launcher entry (disabled, or mid-update). [category]
-     * is its `ApplicationInfo.category` (none by default).
+     * is its `ApplicationInfo.category` (none by default). [activity] names the launcher activity
+     * (a class in [pkg]); [archived] makes it an archived app (Android 15+), still listed.
      */
-    fun install(pkg: String, user: UserHandle = me, listed: Boolean = true, category: Int = ApplicationInfo.CATEGORY_UNDEFINED): ComponentName {
+    fun install(
+        pkg: String,
+        user: UserHandle = me,
+        listed: Boolean = true,
+        category: Int = ApplicationInfo.CATEGORY_UNDEFINED,
+        activity: String = "Main",
+        archived: Boolean = false,
+    ): ComponentName {
         val appInfo = ApplicationInfo().apply {
             this.category = category
+            isArchived = archived
             packageName = pkg
             uid = userId(user) * PER_USER_RANGE + 10_000 + pkg.hashCode().mod(10_000)
             enabled = true
         }
-        val activity = ActivityInfo().apply {
+        val activityInfo = ActivityInfo().apply {
             packageName = pkg
-            name = "$pkg.Main"
+            name = "$pkg.$activity"
             applicationInfo = appInfo
             exported = true
             enabled = true
         }
         launcherApps.addApplicationInfo(user, pkg, appInfo)
         launcherApps.addEnabledPackage(user, pkg)
-        if (user == me) shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = pkg; applicationInfo = appInfo; activities = arrayOf(activity) })
-        if (listed) launcherApps.addActivity(user, launcherActivityInfo(activity, user))
-        return ComponentName(pkg, activity.name)
+        if (user == me) shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = pkg; applicationInfo = appInfo; activities = arrayOf(activityInfo) })
+        if (listed) launcherApps.addActivity(user, launcherActivityInfo(activityInfo, user))
+        return ComponentName(pkg, activityInfo.name)
     }
 
     /** A shortcut [id] that [pkg] has pinned (as after its *Add to home screen*). */

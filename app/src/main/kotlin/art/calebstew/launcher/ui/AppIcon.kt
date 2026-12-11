@@ -47,6 +47,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -106,10 +108,13 @@ fun AppIcon(
     val dots = vm.notificationDots.collectAsStateWithLifecycle()
     val owner = PackageUser(app.packageName, app.key.user)
     val dot by remember(dots, owner) { derivedStateOf { dots.value[owner] } }
+    // An archived app is restored by launching it; its icon has the system's cloud badge.
+    val archived = if (app.isArchived) stringResource(R.string.app_archived_state) else null
 
     Column(
         modifier = modifier
             .graphicsLayer { alpha = if (hidden) 0f else 1f }
+            .then(if (archived != null) Modifier.semantics { stateDescription = archived } else Modifier)
             .onGloballyPositioned { coords[0] = it }
             .iconGestures(
                 key = app.key,
