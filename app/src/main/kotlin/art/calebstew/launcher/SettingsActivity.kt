@@ -15,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,12 +58,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.data.GridPreset
 import art.calebstew.launcher.data.IconRenderer
 import art.calebstew.launcher.data.IconShape
+import art.calebstew.launcher.data.IconSizePreset
 import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.notifications.NotificationDotsService
 import art.calebstew.launcher.predict.UsageHistory
 import art.calebstew.launcher.system.SystemActions
 import art.calebstew.launcher.ui.LauncherTheme
 import art.calebstew.launcher.ui.rememberIconStyle
+import art.calebstew.launcher.ui.rememberIconSize
 import android.graphics.drawable.AdaptiveIconDrawable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -202,6 +205,20 @@ private fun SettingsScreen(
                         FilterChip(
                             selected = option == shape,
                             onClick = { settings.setIconShape(option) },
+                            label = { Text(stringResource(option.label)) },
+                            modifier = Modifier.padding(end = 8.dp),
+                        )
+                    }
+                }
+            }
+            item(key = "icon-size") {
+                val iconSize by settings.iconSize.collectAsStateWithLifecycle()
+                ListItem(supportingContent = { Text(stringResource(R.string.settings_icon_size_summary)) }) { Text(stringResource(R.string.settings_icon_size)) }
+                FlowRow(Modifier.padding(horizontal = 16.dp)) {
+                    IconSizePreset.entries.forEach { option ->
+                        FilterChip(
+                            selected = option == iconSize,
+                            onClick = { settings.setIconSize(option) },
                             label = { Text(stringResource(option.label)) },
                             modifier = Modifier.padding(end = 8.dp),
                         )
@@ -415,14 +432,16 @@ internal fun LinkItem(title: String, summary: String? = null, onClick: () -> Uni
 }
 
 /**
- * A row of real app icons rendered with the current icon settings. Apps with a monochrome
- * layer come first, so the themed-icons switch visibly does something.
+ * A row of real app icons rendered with the current icon settings, at the chosen size (as
+ * many as fit). Apps with a monochrome layer come first, so the themed-icons switch visibly
+ * does something.
  */
 @Composable
 private fun IconPreview(settings: LauncherSettings) {
     val context = LocalContext.current
     val style = rememberIconStyle(settings)
-    val px = with(LocalDensity.current) { PREVIEW_ICON.roundToPx() }
+    val iconSize = rememberIconSize(settings)
+    val px = with(LocalDensity.current) { iconSize.roundToPx() }
     val density = LocalConfiguration.current.densityDpi
     val icons by produceState(emptyList<ImageBitmap>(), style, px, density) {
         value = withContext(Dispatchers.IO) {
@@ -436,11 +455,11 @@ private fun IconPreview(settings: LauncherSettings) {
                 .map { (info, icon) -> renderer.render(icon, info.user, px, style).asImageBitmap() }
         }
     }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-    ) {
-        icons.forEach { Image(it, contentDescription = null, Modifier.size(PREVIEW_ICON)) }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        val fits = (maxWidth / (iconSize + PREVIEW_GAP)).toInt().coerceIn(1, PREVIEW_COUNT)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            icons.take(fits).forEach { Image(it, contentDescription = null, Modifier.size(iconSize)) }
+        }
     }
 }
 
@@ -448,5 +467,6 @@ private fun android.graphics.drawable.Drawable.hasMonochrome(): Boolean =
     android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
         this is AdaptiveIconDrawable && monochrome != null
 
-private val PREVIEW_ICON = 48.dp
+/** The least space between preview icons. */
+private val PREVIEW_GAP = 8.dp
 private const val PREVIEW_COUNT = 5

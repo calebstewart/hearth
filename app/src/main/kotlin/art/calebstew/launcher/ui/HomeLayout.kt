@@ -73,17 +73,17 @@ internal fun labelHeight(density: Density): Dp = IconLabelGap + with(density) { 
 internal data class IconFit(val size: Dp, val showLabel: Boolean)
 
 /**
- * The largest icon (up to [IconSize]) that fits a [cellW] x [cellH] cell, with a label
- * [labelHeight] tall under it. The label shows if the icon above it can still be at least
- * [minLabelled]; otherwise it goes, and the icon fits the cell alone. Narrow cells shrink the
- * icon but keep the label (it ellipsizes).
+ * The largest icon (up to [maxSize], the icon size setting, #125) that fits a [cellW] x
+ * [cellH] cell, with a label [labelHeight] tall under it. The label shows if the icon above it
+ * can still be at least [minLabelled] (never more than [maxSize]); otherwise it goes, and the
+ * icon fits the cell alone. Narrow cells shrink the icon but keep the label (it ellipsizes).
  *
  * Home in portrait shrinks icons down to [MinLabelledIconSize] before dropping labels. In
- * landscape ([minLabelled] = [IconSize]) labels go as soon as a full-size icon and its label
+ * landscape ([minLabelled] = [maxSize]) labels go as soon as a full-size icon and its label
  * don't fit, as Launcher3 drops workspace labels in landscape on phones.
  *
  * With [labels] off ("App names on home screen", #113) no label is laid out and the icon fits
- * the cell alone. It is still capped at [IconSize]: as on Pixel, hiding names doesn't make
+ * the cell alone. It is still capped at [maxSize]: as on Pixel, hiding names doesn't make
  * icons bigger, it only keeps short cells from shrinking them for a label.
  */
 internal fun fitIcon(
@@ -92,13 +92,17 @@ internal fun fitIcon(
     labelHeight: Dp = LabelHeight,
     minLabelled: Dp = MinLabelledIconSize,
     labels: Boolean = true,
+    maxSize: Dp = IconSize,
 ): IconFit {
     val padded = IconPadding * 2
-    val labelled = labels && cellH - padded - labelHeight >= minLabelled
+    val labelled = labels && cellH - padded - labelHeight >= minLabelled.coerceAtMost(maxSize)
     val height = if (labelled) cellH - padded - labelHeight else cellH - padded
-    val size = minOf(IconSize, height, cellW - padded).coerceAtLeast(MinIconSize)
+    val size = minOf(maxSize, height, cellW - padded).coerceAtLeast(MinIconSize)
     return IconFit(size, labelled)
 }
 
-/** An unlabelled dock icon in a slot [slotW] wide: as big as fits, up to [IconSize]. The dock's row is as tall as its icons. */
-internal fun fitDockIcon(slotW: Dp): Dp = minOf(IconSize, slotW - IconPadding * 2).coerceAtLeast(MinIconSize)
+/** An icon in a cell [cellW] wide, whose height isn't limited: as big as fits, up to [maxSize]. */
+internal fun fitIconWidth(cellW: Dp, maxSize: Dp = IconSize): Dp = minOf(maxSize, cellW - IconPadding * 2).coerceAtLeast(MinIconSize)
+
+/** An unlabelled dock icon in a slot [slotW] wide: as big as fits, up to [maxSize]. The dock's row is as tall as its icons. */
+internal fun fitDockIcon(slotW: Dp, maxSize: Dp = IconSize): Dp = fitIconWidth(slotW, maxSize)

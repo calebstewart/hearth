@@ -120,5 +120,49 @@ class HomeLayoutTest {
         assertEquals(40.dp, fitDockIcon(52.dp))
     }
 
+    @Test
+    fun `the icon size setting is the most an icon grows to`() {
+        // Tall 80 x 110 dp cells: each preset as it is, up to the width (80 less padding).
+        assertEquals(IconFit(48.dp, showLabel = true), fitIcon(80.dp, 110.dp, maxSize = 48.dp))
+        assertEquals(IconFit(64.dp, showLabel = true), fitIcon(80.dp, 110.dp, maxSize = 64.dp))
+        assertEquals(IconFit(68.dp, showLabel = true), fitIcon(80.dp, 110.dp, maxSize = 72.dp))
+        // Room for exactly a large icon and its label.
+        assertEquals(IconFit(64.dp, showLabel = true), fitIcon(100.dp, 64.dp + IconPadding * 2 + LabelHeight, maxSize = 64.dp))
+        // Wide cells: only the setting limits it.
+        assertEquals(IconFit(72.dp, showLabel = true), fitIcon(120.dp, 140.dp, maxSize = 72.dp))
+        // Hiding names doesn't make icons bigger than the setting either.
+        assertEquals(IconFit(48.dp, showLabel = false), fitIcon(80.dp, 110.dp, labels = false, maxSize = 48.dp))
+    }
+
+    @Test
+    fun `big icons still shrink to fit short cells, then drop their labels`() {
+        // The 5x6 rows of a small phone (#109): an extra large icon shrinks as a medium one does.
+        assertEquals(fitIcon(68.8.dp, 77.dp), fitIcon(68.8.dp, 77.dp, maxSize = 72.dp))
+        assertEquals(IconFit(43.dp, showLabel = true), fitIcon(68.8.dp, 77.dp, maxSize = 64.dp))
+        // Below the smallest labelled size, the label goes.
+        assertFalse(fitIcon(80.dp, 50.dp, maxSize = 72.dp).showLabel)
+        // Rows with room for a medium icon and its label hold an extra large one at medium size.
+        assertEquals(IconFit(IconSize, showLabel = true), fitIcon(68.8.dp, 90.dp, maxSize = 72.dp))
+    }
+
+    @Test
+    fun `in landscape labels go as soon as an icon of the chosen size and its label don't fit`() {
+        val cell = 48.dp + IconPadding * 2 + LabelHeight
+        // A small icon and its label fit; a large one would have to shrink, so the label goes.
+        assertEquals(IconFit(48.dp, showLabel = true), fitIcon(150.dp, cell, minLabelled = 48.dp, maxSize = 48.dp))
+        assertEquals(IconFit(64.dp, showLabel = false), fitIcon(150.dp, cell, minLabelled = 64.dp, maxSize = 64.dp))
+        // A minimum above the setting is capped at it.
+        assertTrue(fitIcon(150.dp, cell, minLabelled = 64.dp, maxSize = 48.dp).showLabel)
+    }
+
+    @Test
+    fun `dock and drawer icons take the setting where the width allows`() {
+        assertEquals(48.dp, fitDockIcon(79.dp, 48.dp))
+        assertEquals(64.dp, fitDockIcon(79.dp, 64.dp))
+        assertEquals(67.dp, fitIconWidth(79.dp, 72.dp))
+        assertEquals(72.dp, fitIconWidth(98.75.dp, 72.dp))
+        assertEquals(MinIconSize, fitIconWidth(10.dp, 72.dp))
+    }
+
     private fun assertDp(expected: Dp, actual: Dp) = assertEquals(expected.value, actual.value, 0.01f)
 }

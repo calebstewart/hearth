@@ -163,6 +163,12 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   or camera cutout. Settings and the pin-confirmation sheet rotate freely either way.
 - Themed (monochrome) icons in your wallpaper colours, and an icon-shape choice (system,
   circle, squircle, rounded square). Older non-adaptive icons sit on a matching shape.
+- **Icon size** (Icons settings): Small (48 dp), Medium (56 dp, the default), Large (64 dp)
+  or Extra large (72 dp), for icons on home, in the dock, drawer and folders, and while
+  dragging; the preview above shows the choice. It's the most an icon grows to: cells with
+  no room still shrink icons, and then drop their labels, as before. The grid's cells don't
+  change, but the dock is as tall as its icons, so a bigger size takes a little from home's
+  rows (and widgets are told their new size).
 - **App names on home screen** (on by default; Icons settings): turn it off for unlabelled
   home icons, as on Pixel. Icons stay the same size (short rows no longer shrink them to
   fit a name); the drawer and folders keep their names, and screen readers still read them.

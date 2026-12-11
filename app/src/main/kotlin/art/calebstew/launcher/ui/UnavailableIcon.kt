@@ -58,7 +58,7 @@ fun UnavailableIcon(
     vm: LauncherViewModel,
     modifier: Modifier = Modifier,
     showLabel: Boolean = true,
-    iconSize: Dp = IconSize,
+    iconSize: Dp = LocalIconSize.current,
     menuActions: List<IconMenuAction> = emptyList(),
     onWallpaper: Boolean = true,
     a11yActions: List<CustomAccessibilityAction> = emptyList(),

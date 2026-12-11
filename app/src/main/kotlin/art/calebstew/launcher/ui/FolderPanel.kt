@@ -227,6 +227,7 @@ fun FolderPanel(vm: LauncherViewModel, ui: FolderUi) {
     val density = LocalDensity.current
     val grid = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val nameHeight = folderNameHeight(density)
+    val iconSize = LocalIconSize.current
 
     // Live reordering: the dragged item takes the slot it's held over, the others close up.
     val dragged = (drag.session?.source as? DragSource.InFolder)?.takeIf { it.folderId == id }?.index
@@ -261,7 +262,7 @@ fun FolderPanel(vm: LauncherViewModel, ui: FolderUi) {
         AnchoredPanel(anchor, progress) { maxWidth, maxHeight ->
             // The grid fits the space the panel has (#105): narrow screens, landscape, large
             // display and font sizes get smaller cells, fewer columns or rows, or more pages.
-            val layout = folderLayout(count, maxWidth, maxHeight, nameHeight, density)
+            val layout = folderLayout(count, maxWidth, maxHeight, nameHeight, density, iconSize)
             val pager = rememberPagerState { layout.pages }
 
             // The panel as a drop zone, while it shows: a drop on it reorders the folder.
@@ -543,16 +544,18 @@ private data class FolderLayout(val columns: Int, val rows: Int, val pages: Int,
 
 /**
  * The layout of a folder of [count] items in a panel of at most [maxWidth] by [maxHeight],
- * its name [nameHeight] tall. Where there's room: up to 4 items in 2 columns, 9 in 3, then
+ * its name [nameHeight] tall, its icons up to [iconSize] (the setting). Where there's room: up to 4 items in 2 columns, 9 in 3, then
  * 4 columns; past [PAGE_SIZE], pages of 4×4. Where there isn't (a narrow screen, landscape,
  * a large display or font size), cells shrink to what an icon and its label need, then
  * there are fewer rows or columns, and more pages; short rows (landscape) get more columns,
  * up to about [PAGE_SIZE] items a page. The grid is never bigger than the panel.
  */
-private fun folderLayout(count: Int, maxWidth: Dp, maxHeight: Dp, nameHeight: Dp, density: Density): FolderLayout {
+private fun folderLayout(count: Int, maxWidth: Dp, maxHeight: Dp, nameHeight: Dp, density: Density, iconSize: Dp): FolderLayout {
     val label = labelHeight(density)
-    val minCellWidth = IconSize + IconPadding * 2 + CELL_SLACK
-    val minCellHeight = IconSize + IconPadding * 2 + label
+    val minCellWidth = iconSize + IconPadding * 2 + CELL_SLACK
+    val minCellHeight = iconSize + IconPadding * 2 + label
+    // Bigger icons (#125) get bigger cells where there's room; smaller ones keep the room for labels.
+    val grow = (iconSize - IconSize).coerceAtLeast(0.dp)
     val gridWidth = (maxWidth - PANEL_PADDING_X * 2).coerceAtLeast(0.dp)
     val chrome = PANEL_PADDING_Y * 2 + nameHeight + GRID_GAP
     val preferred = when {
@@ -572,12 +575,12 @@ private fun folderLayout(count: Int, maxWidth: Dp, maxHeight: Dp, nameHeight: Dp
         val cols = if (onePage) columns else maxColumns
         val rows = if (onePage) rowsFor(columns) else maxRows
         val pages = if (onePage) 1 else ceil(count / (cols * rows).toFloat()).toInt()
-        val cellWidth = minOf(CELL_WIDTH, gridWidth / cols)
-        val cellHeight = minOf(maxOf(CELL_HEIGHT, minCellHeight), gridHeight / rows)
+        val cellWidth = minOf(CELL_WIDTH + grow, gridWidth / cols)
+        val cellHeight = minOf(maxOf(CELL_HEIGHT + grow, minCellHeight), gridHeight / rows)
         // Only smaller than an icon and its label if not even one row or column fits.
         val labelled = cellHeight >= minCellHeight
-        val iconSize = minOf(IconSize, cellHeight - IconPadding * 2 - (if (labelled) label else 0.dp), cellWidth - IconPadding * 2)
-        return FolderLayout(cols, rows, pages, cellWidth, cellHeight, IconFit(iconSize.coerceAtLeast(MinIconSize), labelled))
+        val size = minOf(iconSize, cellHeight - IconPadding * 2 - (if (labelled) label else 0.dp), cellWidth - IconPadding * 2)
+        return FolderLayout(cols, rows, pages, cellWidth, cellHeight, IconFit(size.coerceAtLeast(MinIconSize), labelled))
     }
     val layout = fit(maxHeight - chrome)
     // Pages have dots below.
