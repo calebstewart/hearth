@@ -15,7 +15,9 @@ import art.calebstew.launcher.data.AppRepository
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.ItemPos
+import art.calebstew.launcher.data.HiddenApp
 import art.calebstew.launcher.data.LauncherPrefs
+import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.data.ProfileInfo
 import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.ShortcutKey
@@ -223,6 +225,32 @@ class LayoutStoreDeviceTest {
     }
 
     // Import
+
+    @Test
+    fun `hidden apps are exported and imported, by profile`() {
+        val me = device.serial(device.me)
+        val settings = LauncherSettings(app)
+        settings.hideApp(HiddenApp("com.example.maps", me))
+        settings.hideApp(HiddenApp("com.example.slack", 10))
+        settings.setShowHiddenInSearch(false)
+        val export = Backup.export(app)
+        settings.unhideAllApps()
+        settings.setShowHiddenInSearch(true)
+
+        // This install's own file: as it was.
+        assertTrue(Backup.import(app, export))
+        assertEquals(setOf("com.example.maps#$me", "com.example.slack#10"), settings.hiddenApps.value)
+        assertFalse(settings.showHiddenInSearch.value)
+
+        // Another device's, whose main profile had another serial: its main profile's entries
+        // are this one's; others keep their serials.
+        val other = LayoutFile.decode(export)!!.copy(mainUser = me + 5, install = "another install")
+        val prefs = other.prefs.toMutableMap()
+        prefs[LauncherSettings.PREFS] = prefs.getValue(LauncherSettings.PREFS) +
+            (LauncherSettings.KEY_HIDDEN_APPS to setOf("com.example.notes#${me + 5}", "com.example.slack#10"))
+        assertTrue(Backup.import(app, LayoutFile.encode(other.copy(prefs = prefs))))
+        assertEquals(setOf("com.example.notes#$me", "com.example.slack#10"), settings.hiddenApps.value)
+    }
 
     @Test
     fun `importing this install's own export keeps the widgets still bound`() {

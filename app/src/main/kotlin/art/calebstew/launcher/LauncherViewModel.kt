@@ -59,6 +59,11 @@ import art.calebstew.launcher.data.moveInFolder
 import art.calebstew.launcher.data.removeDeep
 import art.calebstew.launcher.data.removeFromFolder
 import art.calebstew.launcher.data.ProfileKind
+import art.calebstew.launcher.data.HiddenApp
+import art.calebstew.launcher.data.isHiddenApp
+import art.calebstew.launcher.data.mayHide
+import art.calebstew.launcher.data.rankedSuggestions
+import art.calebstew.launcher.data.suggestionCandidates
 import art.calebstew.launcher.data.NewInstallStore
 import art.calebstew.launcher.data.SESSION_WAIT_MS
 import art.calebstew.launcher.data.appsToAdd
@@ -140,12 +145,36 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private val shortcutIndex = ShortcutIndex(app, viewModelScope)
 
     /**
+     * Apps hidden from the drawer (#120), by package and profile: the stored entries
+     * ([LauncherSettings.hiddenApps]) of the profiles listed now. Entries of other profiles
+     * stay stored, and apply again once their profile is listed. Worked out off the main
+     * thread (a serial number is a system call), again as entries or profiles change.
+     */
+    val hiddenApps: StateFlow<Set<PackageUser>> =
+        combine(settings.hiddenApps, repo.state.map { state -> state.profiles.map { it.user } }.distinctUntilChanged()) { keys, users ->
+            if (keys.isEmpty()) return@combine emptySet()
+            val bySerial = users.mapNotNull { user -> runCatching { repo.userSerial(user) }.getOrNull()?.takeIf { it >= 0 }?.let { it to user } }.toMap()
+            keys.mapNotNullTo(HashSet()) { key ->
+                HiddenApp.parse(key)?.let { hidden -> bySerial[hidden.userSerial]?.let { PackageUser(hidden.packageName, it) } }
+            }
+        }
+            .flowOn(Dispatchers.IO)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /** Whether [app] is hidden from the drawer, given [hidden] ([hiddenApps]). Never a private space app. */
+    fun isHidden(app: AppEntry, hidden: Set<PackageUser> = hiddenApps.value): Boolean =
+        isHiddenApp(app.profile, PackageUser(app.packageName, app.key.user) in hidden)
+
+    /**
      * Every app shortcut drawer search may match, with the drawer entry it belongs to. Only
      * apps listed and searchable right now ([searchable]): never a paused work profile's, and
-     * private space's only while it is unlocked, like its apps.
+     * private space's only while it is unlocked, like its apps; hidden apps' only if *Show
+     * hidden apps in search* is on.
      */
     val searchShortcuts: StateFlow<List<SearchShortcut>> =
-        combine(repo.state, shortcutIndex.shortcuts) { state, index -> shortcutsForSearch(state, index) }
+        combine(repo.state, shortcutIndex.shortcuts, hiddenApps, settings.showHiddenInSearch) { state, index, hidden, showHidden ->
+            shortcutsForSearch(state, index, { isHidden(it, hidden) }, showHidden)
+        }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -171,12 +200,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Ranked suggestions as app entries. Main profile only (see [AppEntry.isSuggestible]): never work or
-     * private space apps.
+     * private space apps. Nor apps hidden from the drawer.
      */
     val suggestions: StateFlow<List<AppEntry>> =
-        combine(repo.apps, ranking, settings.blockedSuggestions) { apps, ranked, blocked ->
-            val byPackage = apps.filter { it.isSuggestible }.associateBy { it.packageName }
-            ranked.asSequence().filterNot { it in blocked }.mapNotNull(byPackage::get).toList()
+        combine(repo.apps, ranking, settings.blockedSuggestions, hiddenApps) { apps, ranked, blocked, hidden ->
+            rankedSuggestions(ranked, apps, AppEntry::packageName, AppEntry::isSuggestible, blocked) { isHidden(it, hidden) }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /**
@@ -686,14 +714,20 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     Log.i(TAG, "Not adding ${check.skippedBatch.size} apps without an install reason, a bulk install: ${check.skippedBatch}")
                 }
                 if (check.seen.pending.isNotEmpty()) waiting = true
-                (check.installed to apps).takeIf { check.installed.isNotEmpty() }
+                Triple(check.installed, apps, serial).takeIf { check.installed.isNotEmpty() }
             }
         if (installed.isEmpty() || !settings.addNewApps.value) return waiting
+        // Read as stored, by serial: not the resolved set, which may not have caught up yet.
+        val hidden = settings.hiddenApps.value
         prefs.updateWorkspace { start ->
             // Each package is checked against the layout as it was: adding one app can't
-            // place another package's.
+            // place another package's. Apps hidden from the drawer aren't added.
             installed
-                .flatMap { (packages, apps) -> appsToAdd(packages, apps, { it.packageName }) { prefs.isPlaced(WorkspaceItem.App(it.key), start) } }
+                .flatMap { (packages, apps, serial) ->
+                    appsToAdd(packages, apps, { it.packageName }, isHidden = { HiddenApp(it, serial).key in hidden }) {
+                        prefs.isPlaced(WorkspaceItem.App(it.key), start)
+                    }
+                }
                 .fold(start) { ws, app -> ws.add(WorkspaceItem.App(app.key), Container.Home, grid.value) ?: ws }
         }
         return waiting
@@ -984,12 +1018,47 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         refreshSuggestions(force = true)
     }
 
+    /**
+     * Hide [app] from the drawer (#120): its package in its profile leaves the drawer's list,
+     * suggestions and new-app adds; icons already placed stay. Personal and work apps only,
+     * never private space ([mayHide]). False if it can't be hidden.
+     */
+    fun hideApp(app: AppEntry): Boolean {
+        val hidden = hiddenAppOf(app) ?: return false
+        settings.hideApp(hidden)
+        refreshSuggestions(force = true)
+        return true
+    }
+
+    /** Show [app] in the drawer again. */
+    fun unhideApp(app: AppEntry) {
+        val hidden = hiddenAppOf(app) ?: return
+        settings.unhideApp(hidden)
+        refreshSuggestions(force = true)
+    }
+
+    /** Whether [app] may be hidden from the drawer: personal and work apps ([mayHide]). */
+    fun canHide(app: AppEntry): Boolean =
+        mayHide(repo.state.value.profileOf(app.key.user), isMainProfile = app.isMainProfile) && app.profile != ProfileKind.Private
+
+    private fun hiddenAppOf(app: AppEntry): HiddenApp? {
+        if (!canHide(app)) return null
+        val serial = runCatching { repo.userSerial(app.key.user) }.getOrDefault(-1L)
+        return if (serial >= 0) HiddenApp(app.packageName, serial) else null
+    }
+
     private fun refreshSuggestions(force: Boolean) {
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastRefresh < REFRESH_THROTTLE_MS) return
         lastRefresh = now
         viewModelScope.launch(Dispatchers.Default + guard) {
-            val candidates = repo.apps.value.filter { it.isSuggestible }.mapTo(HashSet()) { it.packageName }
+            // As stored, not the resolved set, which may not have caught up with a hide yet.
+            // Suggestions are main profile only, so only its entries count.
+            val mainSerial = repo.userSerial(android.os.Process.myUserHandle())
+            val hidden = settings.hiddenApps.value.mapNotNullTo(HashSet()) { key ->
+                HiddenApp.parse(key)?.takeIf { it.userSerial == mainSerial }?.packageName
+            }
+            val candidates = suggestionCandidates(repo.apps.value, AppEntry::packageName, AppEntry::isSuggestible) { it.packageName in hidden }
             if (candidates.isEmpty()) return@launch
             val nowMillis = System.currentTimeMillis()
             val events = history.events(nowMillis - HISTORY_WINDOW_MS, nowMillis)

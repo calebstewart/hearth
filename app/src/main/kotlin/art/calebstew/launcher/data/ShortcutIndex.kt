@@ -170,11 +170,17 @@ data class SearchShortcut(val shortcut: IndexedShortcut, val app: AppEntry)
 /**
  * The [index]ed shortcuts of apps that search may show right now, in the drawer's app order.
  * Only apps listed in [state] and [searchable] count, so a paused work profile's or a locked
- * private space's shortcuts never show even if the index still had them for a moment.
+ * private space's shortcuts never show even if the index still had them for a moment. Apps
+ * hidden from the drawer ([isHidden]) bring theirs only if [showHidden], as with the apps.
  */
-fun shortcutsForSearch(state: AppsState, index: Map<PackageUser, List<IndexedShortcut>>): List<SearchShortcut> {
+fun shortcutsForSearch(
+    state: AppsState,
+    index: Map<PackageUser, List<IndexedShortcut>>,
+    isHidden: (AppEntry) -> Boolean = { false },
+    showHidden: Boolean = true,
+): List<SearchShortcut> {
     if (index.isEmpty()) return emptyList()
-    val apps = searchable(state.apps, AppEntry::profile, state.privateSpace)
+    val apps = searchable(state.apps, AppEntry::profile, state.privateSpace, isHidden, showHidden)
     val byKey = apps.associateBy { it.key }
     val byPackage = LinkedHashMap<PackageUser, AppEntry>()
     apps.forEach { byPackage.putIfAbsent(PackageUser(it.packageName, it.key.user), it) }

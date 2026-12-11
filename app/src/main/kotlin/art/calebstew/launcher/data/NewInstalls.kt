@@ -118,11 +118,19 @@ fun tracksNewInstalls(kind: ProfileKind, paused: Boolean, kindKnown: Boolean = t
 /**
  * Which of [apps] (one profile's listed activities) to add to home for the newly [installed]
  * packages, in that order: a package's first activity, unless one of its activities is
- * already placed ([isPlaced]) or none is listed.
+ * already placed ([isPlaced]) or none is listed. Never a package hidden from the drawer in
+ * this profile ([isHidden]): one reinstalled after it was hidden stays out of sight.
  */
-fun <T> appsToAdd(installed: List<String>, apps: List<T>, packageOf: (T) -> String, isPlaced: (T) -> Boolean): List<T> {
+fun <T> appsToAdd(
+    installed: List<String>,
+    apps: List<T>,
+    packageOf: (T) -> String,
+    isHidden: (packageName: String) -> Boolean = { false },
+    isPlaced: (T) -> Boolean,
+): List<T> {
     val byPackage = apps.groupBy(packageOf)
     return installed.mapNotNull { pkg ->
+        if (isHidden(pkg)) return@mapNotNull null
         val activities = byPackage[pkg].orEmpty()
         activities.firstOrNull()?.takeUnless { activities.any(isPlaced) }
     }

@@ -519,7 +519,7 @@ class LauncherPrefs private constructor(context: Context) {
         const val KEY_ORIGIN = "layout_origin"
 
         /** The serial number of the main profile of the install that wrote the stored layout. */
-        private const val KEY_MAIN_SERIAL = "layout_main_user"
+        const val KEY_MAIN_SERIAL = "layout_main_user"
 
         /** [settlingPrefs]' file: not backed up (not in data_extraction_rules.xml). */
         private const val SETTLING_PREFS = "layout_settling"
