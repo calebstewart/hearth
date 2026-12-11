@@ -90,12 +90,20 @@ data class WeatherForecast(
     val hours: List<HourForecast>,
     val days: List<DayForecast>,
 ) {
+    init {
+        // Fail here, inside the parse or decode (which then give no forecast), not in the sheet.
+        ZoneOffset.ofTotalSeconds(utcOffsetSeconds)
+    }
+
     private val offset: ZoneOffset get() = ZoneOffset.ofTotalSeconds(utcOffsetSeconds)
 
-    /** Hours not yet over at [nowMillis], at most [limit]. */
+    /**
+     * Hours not yet over at [nowMillis], at most [limit], each time once: the sheet keys its
+     * row by time, and a repeated key would crash it.
+     */
     fun upcomingHours(nowMillis: Long, limit: Int = OpenMeteo.FORECAST_HOURS): List<HourForecast> {
         val now = Instant.ofEpochMilli(nowMillis)
-        return hours.filter { it.time.plusHours(1).toInstant(offset) > now }.take(limit)
+        return hours.filter { it.time.plusHours(1).toInstant(offset) > now }.distinctBy { it.time }.take(limit)
     }
 
     /** The place's date at [nowMillis]. */
@@ -279,7 +287,7 @@ object OpenMeteo {
                 isDay = (hourly.intAt("is_day", i) ?: 1) == 1,
                 precipitationChance = hourly.intAt("precipitation_probability", i),
             )
-        }.take(FORECAST_HOURS)
+        }.distinctBy { it.time }.take(FORECAST_HOURS)
         val daily = root.getJSONObject("daily")
         val dayTimes = daily.getJSONArray("time")
         val days = (0 until dayTimes.length()).mapNotNull { i ->

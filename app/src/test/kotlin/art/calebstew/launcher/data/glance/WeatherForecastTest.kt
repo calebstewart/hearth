@@ -125,6 +125,19 @@ class WeatherForecastTest {
     }
 
     @Test
+    fun `a repeated hour appears once and an impossible offset is no forecast`() {
+        val json = """{"current":{"time":"2026-12-08T09:00","temperature_2m":1,"weather_code":0},
+            "hourly":{"time":["2026-12-08T09:00","2026-12-08T09:00","2026-12-08T10:00"],"temperature_2m":[1,2,3],"weather_code":[0,0,0]},
+            "daily":{"time":[]}}"""
+        val f = OpenMeteo.parseReading(json, 0L).forecast!!
+        assertEquals(listOf("2026-12-08T09:00", "2026-12-08T10:00"), f.hours.map { it.time.toString() })
+        val twice = HourForecast(LocalDateTime.parse("2026-12-08T09:00"), 1.0, WeatherCondition.Clear, true, null)
+        assertEquals(1, WeatherForecast(0, listOf(twice, twice), emptyList()).upcomingHours(0L).size)
+        assertNull(OpenMeteo.parseReading(json.replace("{\"current\"", "{\"utc_offset_seconds\":999999,\"current\""), 0L).forecast)
+        assertNull(WeatherForecast.decode("""{"v":1,"o":999999,"h":[],"d":[]}"""))
+    }
+
+    @Test
     fun `only a chance of precipitation worth mentioning is shown`() {
         assertNull(WeatherForecast.shownChance(null))
         assertNull(WeatherForecast.shownChance(0))
