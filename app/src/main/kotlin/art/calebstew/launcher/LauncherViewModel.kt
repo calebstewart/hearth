@@ -62,6 +62,7 @@ import art.calebstew.launcher.data.removeDeep
 import art.calebstew.launcher.data.removeFromFolder
 import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.HiddenApp
+import art.calebstew.launcher.data.PillApp
 import art.calebstew.launcher.data.isHiddenApp
 import art.calebstew.launcher.data.mayHide
 import art.calebstew.launcher.data.rankedSuggestions
@@ -185,6 +186,25 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         .map { actions.searchEntryPoints() }
         .flowOn(Dispatchers.IO)
         .stateIn(viewModelScope, SharingStarted.Eagerly, SearchEntryPoints())
+
+    /**
+     * The app the search pill's button opens (#126, [LauncherSettings.pillApp]), if it is
+     * listed now: null while its profile is off, once it's uninstalled, or if the stored
+     * profile is (or might be) private space here. Worked out off the main thread (a serial
+     * number is a system call), again as apps or the setting change.
+     */
+    val pillApp: StateFlow<AppEntry?> =
+        combine(settings.pillApp, repo.state) { key, state ->
+            val stored = PillApp.parse(key) ?: return@combine null
+            state.apps.firstOrNull { app ->
+                app.key.component == stored.component &&
+                    app.profile != ProfileKind.Private &&
+                    mayPlaceOnHome(state.profileOf(app.key.user), isMainProfile = app.isMainProfile) &&
+                    runCatching { repo.userSerial(app.key.user) }.getOrNull() == stored.userSerial
+            }
+        }
+            .flowOn(Dispatchers.IO)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Whether developer options are on: re-read each time the drawer opens. */
     private val developerOptions = MutableStateFlow(false)

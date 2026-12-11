@@ -307,6 +307,7 @@ private fun SettingsScreen(
             hiddenApps(hiddenApps, settings)
 
             section(R.string.settings_search)
+            pillButtonSetting(settings)
             item(key = "web-suggestions") {
                 val webSuggestions by settings.webSuggestions.collectAsStateWithLifecycle()
                 SwitchItem(
