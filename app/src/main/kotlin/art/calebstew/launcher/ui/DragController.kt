@@ -291,11 +291,13 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
         if (!p.isSpecified) return null
         val zone = folderZone
         return when {
+            // The open folder's panel first (as for [hover]): it covers the top targets when
+            // it opens near the top, and they're hidden under it.
+            zone != null && p in zone.coords().bounds -> zone.slotAt(p)?.let(DropTarget::FolderSlot)
             // The top targets only count while shown: detached coordinates have no bounds.
             p in removeArea.bounds -> DropTarget.Remove
             s.item is WorkspaceItem.App && p in appInfoArea.bounds -> DropTarget.AppInfo
             s.item is WorkspaceItem.App && p in uninstallArea.bounds -> DropTarget.Uninstall
-            zone != null && p in zone.coords().bounds -> zone.slotAt(p)?.let(DropTarget::FolderSlot)
             p in homeArea.bounds && s.isWidget ->
                 widgetCellIn(homeArea.bounds, p - s.grab - Offset(widgetInsetPx, widgetInsetPx), s.span)
             p in homeArea.bounds -> cellTarget(cellAt(homeArea.bounds, p, Container.Home, grid.homeColumns, grid.homeRows))
