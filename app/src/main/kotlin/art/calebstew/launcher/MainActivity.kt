@@ -17,6 +17,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import art.calebstew.launcher.ui.HomeEvent
+import art.calebstew.launcher.ui.HomeReveal
 import art.calebstew.launcher.ui.HomeScreen
 import art.calebstew.launcher.ui.LauncherTheme
 import art.calebstew.launcher.data.ItemPos
@@ -38,6 +39,15 @@ class MainActivity : ComponentActivity() {
 
     /** Showing [SafeModeScreen] instead of home ([CrashGuard]). */
     private var safeMode = false
+
+    /**
+     * Stopped since the last start: the next start is home coming back after another app
+     * (or the screen turning on), not this activity's first. A recreated activity starts afresh.
+     */
+    private var stopped = false
+
+    /** Home's animation as it comes back from an app (#121). */
+    internal val reveal = HomeReveal()
 
     /** The system's "Allow Hearth to create widgets and access their data?" dialog. */
     private val bindWidget = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -67,7 +77,7 @@ class MainActivity : ComponentActivity() {
         resumePendingWidget(savedInstanceState)
         setContent {
             LauncherTheme {
-                HomeScreen(vm, events, onAddWidget = ::addWidget, onReAddWidget = ::reAddWidget)
+                HomeScreen(vm, events, onAddWidget = ::addWidget, onReAddWidget = ::reAddWidget, reveal = reveal)
             }
         }
         // Portrait unless "Allow home screen rotation" is on, following the setting live.
@@ -122,6 +132,11 @@ class MainActivity : ComponentActivity() {
         if (safeMode) return
         // Widgets update only while home can be seen, as in Launcher3.
         vm.widgets.startListening()
+        // Back from an app: home grows and fades in (HomeScreen decides whether it can).
+        if (stopped) {
+            stopped = false
+            events.tryEmit(HomeEvent.Returned)
+        }
     }
 
     override fun onResume() {
@@ -134,6 +149,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (safeMode) return
         vm.widgets.stopListening()
+        stopped = true
         // Coming back from an app should land on the home screen, not the drawer.
         events.tryEmit(HomeEvent.Hidden)
     }

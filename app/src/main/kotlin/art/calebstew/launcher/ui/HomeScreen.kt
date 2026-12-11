@@ -103,6 +103,9 @@ sealed interface HomeEvent {
 
     /** Something was placed on home page [page] (e.g. a new widget): show that page. */
     data class ShowPage(val page: Int) : HomeEvent
+
+    /** Home is visible again after another app (started after being stopped): reveal it ([HomeReveal]). */
+    data object Returned : HomeEvent
 }
 
 /**
@@ -111,6 +114,7 @@ sealed interface HomeEvent {
  *   places it.
  * @param onReAddWidget called with the home position of a *Re-add widget* placeholder the
  *   user tapped ([RestoredWidget]); the activity adds that widget again in its place.
+ * @param reveal home's animation as it comes back from an app, started by [HomeEvent.Returned].
  */
 @Composable
 fun HomeScreen(
@@ -118,6 +122,7 @@ fun HomeScreen(
     events: Flow<HomeEvent>,
     onAddWidget: (AppWidgetProviderInfo, ItemPos?) -> Unit,
     onReAddWidget: (ItemPos) -> Unit = {},
+    reveal: HomeReveal = remember { HomeReveal() },
 ) {
     val drawer = rememberDrawerState()
     val drawerContent = rememberDrawerContentState()
@@ -193,8 +198,15 @@ fun HomeScreen(
         }
     }
 
+    val context = LocalContext.current
     LaunchedEffect(events) {
         events.collect {
+            if (it == HomeEvent.Returned) {
+                // Leaving home closed everything (Hidden): nothing is reset here.
+                val overlayOpen = drawer.progress > 0f || folderUi.openId != null || pickerOpen || drag.session != null
+                if (shouldRevealHome(animatorDurationScale(context), animatorsEnabled(), overlayOpen)) launch { reveal.play() }
+                return@collect
+            }
             drag.cancel()
             widgetUi.deselect()
             folderUi.close()
@@ -234,6 +246,12 @@ fun HomeScreen(
         snapshotFlow { pages.pager.currentPage to (drawer.progress > 0f) }.distinctUntilChanged().collect {
             widgetUi.deselect()
         }
+    }
+
+    // The drawer, a folder, the picker or a drag taking over cuts the reveal short.
+    LaunchedEffect(reveal) {
+        snapshotFlow { drawer.progress > 0f || folderUi.openId != null || pickerOpen || drag.session != null }
+            .distinctUntilChanged().filter { it }.collect { reveal.finish() }
     }
 
     // The drawer starting to open closes an open folder.
@@ -368,8 +386,12 @@ fun HomeScreen(
                         .hiddenFromAccessibility(drawerShowing || folderUi.isShowing || pickerOpen)
                         .graphicsLayer {
                             val p = drawer.progress
-                            alpha = 1f - p
+                            val r = reveal.progress
+                            alpha = (1f - p) * revealAlpha(r)
                             translationY = -p * HOME_PARALLAX * heightPx
+                            // Coming back from an app (#121): about the centre, as Launcher3.
+                            scaleX = revealScale(r)
+                            scaleY = scaleX
                         },
                 )
 
