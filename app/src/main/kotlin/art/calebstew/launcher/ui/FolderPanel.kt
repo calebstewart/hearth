@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -74,7 +75,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
 import art.calebstew.launcher.R
@@ -160,8 +163,9 @@ val LocalFolderUi = staticCompositionLocalOf<FolderUi> { error("No FolderUi prov
  * The open folder, over home with a scrim (tap it, Back or Home to close): its name, which
  * can be edited (saved when the keyboard's Done is pressed or the folder closes), and a grid
  * of its items. It opens next to its icon, growing out of it, and shrinks back into it when
- * closed, as on Pixel. A folder of more than [PAGE_SIZE] items is split into pages, swiped
- * sideways, with dots below.
+ * closed, as on Pixel. A folder of more than [PAGE_SIZE] items (or fewer, where the screen
+ * has no room for them: see [folderLayout]) is split into pages, swiped sideways, with dots
+ * below.
  *
  *  - Tap an item to launch it (the folder closes).
  *  - Long-press for its menu, which includes *Remove*.
@@ -221,22 +225,9 @@ fun FolderPanel(vm: LauncherViewModel, ui: FolderUi) {
     }
 
     val count = tile.children.size
-    val layout = folderLayout(count)
-    val pager = rememberPagerState { layout.pages }
     val density = LocalDensity.current
     val grid = remember { arrayOfNulls<LayoutCoordinates>(1) }
-
-    // The panel as a drop zone, while it shows: a drop on it reorders the folder.
-    DisposableEffect(drag, id, hidden, layout, count) {
-        val zone = FolderDropZone(
-            folderId = id,
-            coords = { card[0] },
-            slotAt = { p -> slotAt(p, grid[0], layout, pager.currentPage, count, density) },
-        )
-        if (!hidden) drag.folderZone = zone
-        onDispose { if (drag.folderZone === zone) drag.folderZone = null }
-    }
-    TurnPagesWhileHeld(drag, id, pager, grid, density)
+    val nameHeight = folderNameHeight(density)
 
     // Live reordering: the dragged item takes the slot it's held over, the others close up.
     val dragged = (drag.session?.source as? DragSource.InFolder)?.takeIf { it.folderId == id }?.index
@@ -268,7 +259,24 @@ fun FolderPanel(vm: LauncherViewModel, ui: FolderUi) {
                 .pointerInput(ui) { detectTapGestures { ui.animateClose() } }
                 .semantics { onClick(label = closeLabel) { ui.animateClose(); true } },
         )
-        AnchoredPanel(anchor, progress) {
+        AnchoredPanel(anchor, progress) { maxWidth, maxHeight ->
+            // The grid fits the space the panel has (#105): narrow screens, landscape, large
+            // display and font sizes get smaller cells, fewer columns or rows, or more pages.
+            val layout = folderLayout(count, maxWidth, maxHeight, nameHeight, density)
+            val pager = rememberPagerState { layout.pages }
+
+            // The panel as a drop zone, while it shows: a drop on it reorders the folder.
+            DisposableEffect(drag, id, hidden, layout, count) {
+                val zone = FolderDropZone(
+                    folderId = id,
+                    coords = { card[0] },
+                    slotAt = { p -> slotAt(p, grid[0], layout, pager.currentPage, count, density) },
+                )
+                if (!hidden) drag.folderZone = zone
+                onDispose { if (drag.folderZone === zone) drag.folderZone = null }
+            }
+            TurnPagesWhileHeld(drag, id, pager, grid, density)
+
             Column(
                 Modifier
                     .onGloballyPositioned { card[0] = it }
@@ -277,15 +285,15 @@ fun FolderPanel(vm: LauncherViewModel, ui: FolderUi) {
                     // Taps between items mustn't reach the scrim.
                     .pointerInput(Unit) { detectTapGestures { } }
                     .semantics { paneTitle = name }
-                    .padding(horizontal = 12.dp, vertical = 16.dp),
+                    .padding(horizontal = PANEL_PADDING_X, vertical = PANEL_PADDING_Y),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                FolderName(vm, tile, Modifier.width(CELL_WIDTH * layout.columns))
-                Spacer(Modifier.height(8.dp))
+                FolderName(vm, tile, Modifier.width(layout.cellWidth * layout.columns))
+                Spacer(Modifier.height(GRID_GAP))
                 HorizontalPager(
                     state = pager,
                     modifier = Modifier
-                        .size(CELL_WIDTH * layout.columns, CELL_HEIGHT * layout.rows)
+                        .size(layout.cellWidth * layout.columns, layout.cellHeight * layout.rows)
                         .onGloballyPositioned { grid[0] = it },
                     // Every page stays composed: a dragged item's gesture lives in its page.
                     beyondViewportPageCount = layout.pages,
@@ -300,18 +308,18 @@ fun FolderPanel(vm: LauncherViewModel, ui: FolderUi) {
                             key(keys[index]) {
                                 Box(
                                     Modifier
-                                        .offset(CELL_WIDTH * (cell % layout.columns), CELL_HEIGHT * (cell / layout.columns))
-                                        .size(CELL_WIDTH, CELL_HEIGHT),
+                                        .offset(layout.cellWidth * (cell % layout.columns), layout.cellHeight * (cell / layout.columns))
+                                        .size(layout.cellWidth, layout.cellHeight),
                                     contentAlignment = Alignment.TopCenter,
                                 ) {
-                                    FolderItem(vm, ui, tile, placed.pos, index)
+                                    FolderItem(vm, ui, tile, placed.pos, index, layout.icon)
                                 }
                             }
                         }
                     }
                 }
                 if (layout.pages > 1) {
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(GRID_GAP))
                     FolderPageDots(pager)
                 }
             }
@@ -323,13 +331,13 @@ fun FolderPanel(vm: LauncherViewModel, ui: FolderUi) {
  * Lays out the panel ([content]) centred on [anchor] (the folder icon's bounds in root
  * coordinates; the middle of the screen if null), kept clear of the system bars and the
  * keyboard. While [progress] goes from 0 to 1 it grows out of the icon; back to 0, it
- * shrinks into it.
+ * shrinks into it. [content] is given the most room it has, to fit itself in.
  */
 @Composable
-private fun AnchoredPanel(anchor: Rect?, progress: Animatable<Float, *>, content: @Composable () -> Unit) {
+private fun AnchoredPanel(anchor: Rect?, progress: Animatable<Float, *>, content: @Composable (maxWidth: Dp, maxHeight: Dp) -> Unit) {
     val bars = WindowInsets.systemBars
     val ime = WindowInsets.ime
-    Layout(content, Modifier.fillMaxSize()) { measurables, constraints ->
+    Layout({ BoxWithConstraints { content(maxWidth, maxHeight) } }, Modifier.fillMaxSize()) { measurables, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val margin = PANEL_MARGIN.roundToPx()
@@ -337,8 +345,10 @@ private fun AnchoredPanel(anchor: Rect?, progress: Animatable<Float, *>, content
         val right = width - bars.getRight(this, layoutDirection) - margin
         val top = bars.getTop(this) + margin
         val bottom = height - max(bars.getBottom(this), ime.getBottom(this)) - margin
+        // Sized clear of the system bars, but not of the keyboard (which comes and goes while
+        // the name is edited): the grid shouldn't reflow for it. Over it, the panel's top wins.
         val panel = measurables.firstOrNull()?.measure(
-            Constraints(maxWidth = max(0, right - left), maxHeight = max(0, height - top - margin)),
+            Constraints(maxWidth = max(0, right - left), maxHeight = max(0, height - bars.getBottom(this) - margin - top)),
         )
         layout(width, height) {
             panel ?: return@layout
@@ -421,7 +431,7 @@ private fun TurnPagesWhileHeld(drag: DragController, id: Long, pager: PagerState
 
 /** Item [index] of [tile], the folder at [pos], in the open folder's grid. */
 @Composable
-private fun FolderItem(vm: LauncherViewModel, ui: FolderUi, tile: Tile.Folder, pos: ItemPos, index: Int) {
+private fun FolderItem(vm: LauncherViewModel, ui: FolderUi, tile: Tile.Folder, pos: ItemPos, index: Int, icon: IconFit) {
     val drag = LocalDragController.current
     val child = tile.children[index]
     val item = tile.items[index]
@@ -449,6 +459,8 @@ private fun FolderItem(vm: LauncherViewModel, ui: FolderUi, tile: Tile.Folder, p
             vm = vm,
             modifier = actions,
             onWallpaper = false,
+            showLabel = icon.showLabel,
+            iconSize = icon.size,
             dragSource = source,
             hidden = hidden,
             menuActions = remove,
@@ -459,12 +471,22 @@ private fun FolderItem(vm: LauncherViewModel, ui: FolderUi, tile: Tile.Folder, p
             dragSource = source,
             vm = vm,
             modifier = actions,
+            showLabel = icon.showLabel,
+            iconSize = icon.size,
             hidden = hidden,
             menuActions = remove,
             onWallpaper = false,
             onLaunched = { ui.close() },
         )
-        is Tile.Unavailable -> UnavailableIcon(tile = child, vm = vm, modifier = actions, menuActions = remove, onWallpaper = false)
+        is Tile.Unavailable -> UnavailableIcon(
+            tile = child,
+            vm = vm,
+            modifier = actions,
+            showLabel = icon.showLabel,
+            iconSize = icon.size,
+            menuActions = remove,
+            onWallpaper = false,
+        )
         // Never in a folder.
         is Tile.Folder, is Tile.Widget -> Unit
     }
@@ -494,7 +516,7 @@ private fun FolderName(vm: LauncherViewModel, tile: Tile.Folder, modifier: Modif
             .onFocusChanged { if (!it.isFocused) vm.renameFolder(id, state.text.toString()) }
             .semantics { contentDescription = label },
         decorator = { field ->
-            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(vertical = NAME_PADDING), contentAlignment = Alignment.Center) {
                 if (state.text.isEmpty()) {
                     Text(stringResource(R.string.folder_default_name), style = style.copy(color = colors.onSurfaceVariant))
                 }
@@ -504,20 +526,67 @@ private fun FolderName(vm: LauncherViewModel, tile: Tile.Folder, modifier: Modif
     )
 }
 
-/** How a folder of some number of items is laid out: [columns] by [rows] cells a page, over [pages]. */
-private data class FolderLayout(val columns: Int, val rows: Int, val pages: Int) {
+/** The height of the folder's name ([FolderName]), at the current font size. */
+@Composable
+private fun folderNameHeight(density: Density): Dp {
+    val style = MaterialTheme.typography.titleLarge
+    val line = when {
+        style.lineHeight.isSp -> style.lineHeight
+        style.fontSize.isSp -> style.fontSize * 1.3f
+        else -> 28.sp
+    }
+    return with(density) { line.toDp() } + NAME_PADDING * 2 + NAME_SLACK
+}
+
+/**
+ * How a folder is laid out: [columns] by [rows] cells of [cellWidth] by [cellHeight] a
+ * page, over [pages], its items drawn as [icon].
+ */
+private data class FolderLayout(val columns: Int, val rows: Int, val pages: Int, val cellWidth: Dp, val cellHeight: Dp, val icon: IconFit) {
     val perPage: Int get() = columns * rows
 }
 
-/** Up to 4 items in 2 columns, 9 in 3, then 4 columns; past [PAGE_SIZE], pages of 4×4. */
-private fun folderLayout(count: Int): FolderLayout {
-    val columns = when {
+/**
+ * The layout of a folder of [count] items in a panel of at most [maxWidth] by [maxHeight],
+ * its name [nameHeight] tall. Where there's room: up to 4 items in 2 columns, 9 in 3, then
+ * 4 columns; past [PAGE_SIZE], pages of 4×4. Where there isn't (a narrow screen, landscape,
+ * a large display or font size), cells shrink to what an icon and its label need, then
+ * there are fewer rows or columns, and more pages; short rows (landscape) get more columns,
+ * up to about [PAGE_SIZE] items a page. The grid is never bigger than the panel.
+ */
+private fun folderLayout(count: Int, maxWidth: Dp, maxHeight: Dp, nameHeight: Dp, density: Density): FolderLayout {
+    val label = IconLabelGap + with(density) { IconLabelLineHeight.toDp() }
+    val minCellWidth = IconSize + IconPadding * 2 + CELL_SLACK
+    val minCellHeight = IconSize + IconPadding * 2 + label
+    val gridWidth = (maxWidth - PANEL_PADDING_X * 2).coerceAtLeast(0.dp)
+    val chrome = PANEL_PADDING_Y * 2 + nameHeight + GRID_GAP
+    val preferred = when {
         count <= 4 -> 2
         count <= 9 -> 3
         else -> PAGE_COLUMNS
     }
-    if (count > PAGE_SIZE) return FolderLayout(PAGE_COLUMNS, PAGE_ROWS, ceil(count / PAGE_SIZE.toFloat()).toInt())
-    return FolderLayout(columns, ceil(count / columns.toFloat()).toInt().coerceAtLeast(1), 1)
+    fun rowsFor(columns: Int) = ceil(count / columns.toFloat()).toInt().coerceAtLeast(1)
+
+    fun fit(available: Dp): FolderLayout {
+        val gridHeight = available.coerceAtLeast(0.dp)
+        val maxRows = (gridHeight / minCellHeight).toInt().coerceIn(1, PAGE_ROWS)
+        val maxColumns = (gridWidth / minCellWidth).toInt().coerceIn(1, max(PAGE_COLUMNS, ceil(PAGE_SIZE / maxRows.toFloat()).toInt()))
+        var columns = preferred.coerceAtMost(maxColumns)
+        while (columns < maxColumns && rowsFor(columns) > maxRows) columns++
+        val onePage = count <= PAGE_SIZE && rowsFor(columns) <= maxRows
+        val cols = if (onePage) columns else maxColumns
+        val rows = if (onePage) rowsFor(columns) else maxRows
+        val pages = if (onePage) 1 else ceil(count / (cols * rows).toFloat()).toInt()
+        val cellWidth = minOf(CELL_WIDTH, gridWidth / cols)
+        val cellHeight = minOf(maxOf(CELL_HEIGHT, minCellHeight), gridHeight / rows)
+        // Only smaller than an icon and its label if not even one row or column fits.
+        val labelled = cellHeight >= minCellHeight
+        val iconSize = minOf(IconSize, cellHeight - IconPadding * 2 - (if (labelled) label else 0.dp),cellWidth - IconPadding * 2)
+        return FolderLayout(cols, rows, pages, cellWidth, cellHeight, IconFit(iconSize.coerceAtLeast(MinIconSize), labelled))
+    }
+    val layout = fit(maxHeight - chrome)
+    // Pages have dots below.
+    return if (layout.pages > 1) fit(maxHeight - chrome - GRID_GAP - DOTS_HEIGHT) else layout
 }
 
 /** The position in a folder of [count] items, shown on [page] of [layout], that point [p] (root coordinates) is over. */
@@ -525,16 +594,34 @@ private fun slotAt(p: Offset, grid: LayoutCoordinates?, layout: FolderLayout, pa
     val coords = grid?.takeIf { it.isAttached } ?: return null
     if (count == 0) return null
     val local = p - coords.positionInRoot()
-    val cellW = with(density) { CELL_WIDTH.toPx() }
-    val cellH = with(density) { CELL_HEIGHT.toPx() }
+    val cellW = with(density) { layout.cellWidth.toPx() }.coerceAtLeast(1f)
+    val cellH = with(density) { layout.cellHeight.toPx() }.coerceAtLeast(1f)
     val col = floor(local.x / cellW).toInt().coerceIn(0, layout.columns - 1)
     val row = floor(local.y / cellH).toInt().coerceIn(0, layout.rows - 1)
     return (page * layout.perPage + row * layout.columns + col).coerceIn(0, count - 1)
 }
 
 private val SCRIM = Color.Black.copy(alpha = 0.32f)
+
+/** A cell's size where there's room; smaller ones still fit an icon and its label. */
 private val CELL_WIDTH = 80.dp
 private val CELL_HEIGHT = 100.dp
+
+/** Room beside an icon (and its padding) in the narrowest cell, for its label. */
+private val CELL_SLACK = 4.dp
+
+/** The panel's padding around its name and grid, the gap between them (and the page dots). */
+private val PANEL_PADDING_X = 12.dp
+private val PANEL_PADDING_Y = 16.dp
+private val GRID_GAP = 8.dp
+
+/** Padding above and below the name, and room for its text's height being a little off. */
+private val NAME_PADDING = 8.dp
+private val NAME_SLACK = 4.dp
+
+/** The page dots' height ([FolderPageDots]: the current page's dot). */
+private val DOTS_HEIGHT = 8.dp
+
 private const val PAGE_COLUMNS = 4
 private const val PAGE_ROWS = 4
 
