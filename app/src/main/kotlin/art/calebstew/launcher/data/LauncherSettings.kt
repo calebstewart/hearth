@@ -69,7 +69,7 @@ class LauncherSettings(context: Context) {
     /** How big icons are drawn, where they fit. */
     val iconSize: StateFlow<IconSizePreset> = _iconSize.asStateFlow()
 
-    private val _addNewApps =MutableStateFlow(prefs.getBoolean(KEY_ADD_NEW_APPS, true))
+    private val _addNewApps = MutableStateFlow(prefs.getBoolean(KEY_ADD_NEW_APPS, true))
 
     /**
      * Newly installed apps (personal and work, never private space) get an icon on home.

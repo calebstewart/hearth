@@ -106,3 +106,11 @@ internal fun fitIconWidth(cellW: Dp, maxSize: Dp = IconSize): Dp = minOf(maxSize
 
 /** An unlabelled dock icon in a slot [slotW] wide: as big as fits, up to [maxSize]. The dock's row is as tall as its icons. */
 internal fun fitDockIcon(slotW: Dp, maxSize: Dp = IconSize): Dp = fitIconWidth(slotW, maxSize)
+
+/**
+ * A drawer icon in a column [columnW] wide, with the icon size setting [preset]. Up to Medium
+ * ([IconSize]) it is the preset, as before #125: drawer icons have no side padding and were
+ * never shrunk to their column. Larger presets shrink to the column, but not below Medium.
+ */
+internal fun fitDrawerIcon(columnW: Dp, preset: Dp): Dp =
+    fitIconWidth(columnW, preset).coerceAtLeast(minOf(preset, IconSize))

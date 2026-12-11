@@ -164,5 +164,17 @@ class HomeLayoutTest {
         assertEquals(MinIconSize, fitIconWidth(10.dp, 72.dp))
     }
 
+    @Test
+    fun `drawer icons up to medium are never shrunk to their column`() {
+        // A 304 dp drawer (largest display size) in 5 columns: 60.8 dp columns.
+        assertEquals(IconSize, fitDrawerIcon(60.8.dp, IconSize))
+        assertEquals(48.dp, fitDrawerIcon(60.8.dp, 48.dp))
+        assertEquals(IconSize, fitDrawerIcon(60.8.dp, 72.dp))
+        assertEquals(IconSize, fitDrawerIcon(10.dp, IconSize))
+        // Room for more: larger presets grow to the column.
+        assertEquals(67.dp, fitDrawerIcon(79.dp, 72.dp))
+        assertEquals(72.dp, fitDrawerIcon(98.75.dp, 72.dp))
+    }
+
     private fun assertDp(expected: Dp, actual: Dp) = assertEquals(expected.value, actual.value, 0.01f)
 }

@@ -699,8 +699,9 @@ private fun DrawerGrid(
             .fillMaxSize()
             .padding(horizontal = 8.dp),
     ) {
-        // The icon size setting (#125), as far as the columns have room for it.
-        val iconSize = fitIconWidth(maxWidth / columns.coerceAtLeast(1), LocalIconSize.current)
+        // The icon size setting (#125), as far as the columns have room for it (Medium and
+        // Small are never shrunk, as before).
+        val iconSize = fitDrawerIcon(maxWidth / columns.coerceAtLeast(1), LocalIconSize.current)
         CompositionLocalProvider(LocalIconSize provides iconSize) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
