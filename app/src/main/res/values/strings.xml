@@ -252,6 +252,47 @@
     <string name="weather_description">%1$s, %2$s</string>
     <string name="temperature_celsius">%1$d°C</string>
     <string name="temperature_fahrenheit">%1$d°F</string>
+    <!-- Rain or snow starting or stopping soon, the top line next to a rain or snow symbol.
+         %d is the minutes until then, rounded (to 5, or 15 past an hour): "~" means about. -->
+    <plurals name="glance_rain_starting">
+        <item quantity="one">Rain starting in ~%d min</item>
+        <item quantity="other">Rain starting in ~%d min</item>
+    </plurals>
+    <plurals name="glance_rain_stopping">
+        <item quantity="one">Rain stopping in ~%d min</item>
+        <item quantity="other">Rain stopping in ~%d min</item>
+    </plurals>
+    <plurals name="glance_snow_starting">
+        <item quantity="one">Snow starting in ~%d min</item>
+        <item quantity="other">Snow starting in ~%d min</item>
+    </plurals>
+    <plurals name="glance_snow_stopping">
+        <item quantity="one">Snow stopping in ~%d min</item>
+        <item quantity="other">Snow stopping in ~%d min</item>
+    </plurals>
+    <!-- Screen readers, the same lines spelled out: "Rain starting in about 15 minutes". -->
+    <plurals name="glance_rain_starting_description">
+        <item quantity="one">Rain starting in about %d minute</item>
+        <item quantity="other">Rain starting in about %d minutes</item>
+    </plurals>
+    <plurals name="glance_rain_stopping_description">
+        <item quantity="one">Rain stopping in about %d minute</item>
+        <item quantity="other">Rain stopping in about %d minutes</item>
+    </plurals>
+    <plurals name="glance_snow_starting_description">
+        <item quantity="one">Snow starting in about %d minute</item>
+        <item quantity="other">Snow starting in about %d minutes</item>
+    </plurals>
+    <plurals name="glance_snow_stopping_description">
+        <item quantity="one">Snow stopping in about %d minute</item>
+        <item quantity="other">Snow stopping in about %d minutes</item>
+    </plurals>
+    <!-- Evening chip after the date: tomorrow's high and low (forecast_high_low, "14° / 6°"),
+         after a weather symbol. -->
+    <string name="glance_tomorrow">Tomorrow %1$s</string>
+    <!-- Screen readers, the tomorrow chip: "Tomorrow: Rain, high 14°C, low 6°C". %1$s is the
+         condition, %2$s forecast_high_low_description. -->
+    <string name="glance_tomorrow_description">Tomorrow: %1$s, %2$s</string>
     <!-- Click action for the weather chip on screen readers: it opens the forecast sheet. -->
     <string name="open_forecast">Open forecast</string>
     <!-- A forecast temperature, without the unit (the sheet's header shows it): "12°". -->
@@ -380,6 +421,10 @@
     <string name="settings_glance_calendar_summary">Your next event in the next few hours</string>
     <string name="settings_glance_weather">Weather</string>
     <string name="settings_glance_weather_summary">Current conditions where you choose; tap them for the forecast</string>
+    <string name="settings_glance_rain_soon">Rain soon</string>
+    <string name="settings_glance_rain_soon_summary">When rain or snow starts or stops in the next 2 hours</string>
+    <string name="settings_glance_tomorrow">Tomorrow\'s forecast</string>
+    <string name="settings_glance_tomorrow_summary">In the evening, tomorrow\'s high and low</string>
     <string name="settings_glance_alarm">Next alarm</string>
     <string name="settings_glance_alarm_summary">An alarm set for the next 12 hours</string>
     <string name="settings_glance_timer">Timer</string>

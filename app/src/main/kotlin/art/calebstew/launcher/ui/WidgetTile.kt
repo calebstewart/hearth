@@ -123,10 +123,18 @@ class WidgetUi(private val widgets: Widgets) {
     internal var menuArea: LayoutCoordinates? = null
 
     /**
+     * Whether a widget was long-pressed or selected when the last finger went down (before
+     * that touch deselected it): that touch was for the widget, not the wallpaper.
+     */
+    var selectedAtDown = false
+        private set
+
+    /**
      * A finger went down at [root] (root coordinates): anywhere but the selected widget, its
      * handles and its menu deselects it, as on Pixel.
      */
     fun onDown(root: Offset) {
+        selectedAtDown = selection != WidgetSelection.None
         if (selection !is WidgetSelection.Selected) return
         val inside = listOf(frameArea, menuArea).any { c -> c != null && c.isAttached && root in c.boundsInRoot() }
         if (!inside) deselect()

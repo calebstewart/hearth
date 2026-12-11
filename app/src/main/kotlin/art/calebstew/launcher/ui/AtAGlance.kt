@@ -67,7 +67,13 @@ import art.calebstew.launcher.data.glance.EventLineText
 import art.calebstew.launcher.data.glance.EventSelection
 import art.calebstew.launcher.data.glance.GlanceItem
 import art.calebstew.launcher.data.glance.GlanceSettings
+import art.calebstew.launcher.data.glance.DayForecast
+import art.calebstew.launcher.data.glance.RainSoon
+import art.calebstew.launcher.data.glance.RainSoonRule
+import art.calebstew.launcher.data.glance.TomorrowRule
 import art.calebstew.launcher.data.glance.WeatherCachePolicy
+import art.calebstew.launcher.data.glance.WeatherCondition
+import art.calebstew.launcher.data.glance.WeatherForecast
 import art.calebstew.launcher.data.glance.WeatherRepository
 import art.calebstew.launcher.data.glance.displayTemperature
 import kotlinx.coroutines.Dispatchers
@@ -90,11 +96,12 @@ import java.util.Date
 /**
  * At a Glance: an optional headline, then the date line.
  *
- * The headline is at most one of: the next calendar event (calendar access), a running timer
- * or what's playing (both need notification access), in the order [Headline.pick] decides.
- * The date line carries chips: the weather (once a location is set), the next alarm within
- * 12 hours, and Do Not Disturb when it's on. Each item is hidden when it doesn't apply or
- * isn't permitted.
+ * The headline is at most one of: the next calendar event (calendar access), a running timer,
+ * rain or snow starting or stopping soon ([RainSoonRule]), or what's playing (the timer and
+ * now playing need notification access), in the order [Headline.pick] decides. The date line
+ * carries chips: the weather (once a location is set), tomorrow's forecast in the evening
+ * ([TomorrowRule]), the next alarm within 12 hours, and Do Not Disturb when it's on. Each
+ * item is hidden when it doesn't apply or isn't permitted.
  *
  * Each item opens its app or settings when tapped; the weather opens [ForecastSheet], built
  * from the cached reading (there's no standard intent for "the weather app"). Long-pressing any of them calls
@@ -162,12 +169,14 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
                 }
             }
             if (GlanceItem.Weather in items) {
+                // With the rain-soon line on, the reading refreshes sooner while it may show.
+                val rainSoon = GlanceItem.RainSoon in items
                 launch {
                     glance.location.collectLatest { loc ->
                         if (loc == null) return@collectLatest
                         while (true) {
-                            weatherRepo.refreshIfStale()
-                            delay(weatherRepo.nextCheckDelay())
+                            weatherRepo.refreshIfStale(rainSoon = rainSoon)
+                            delay(weatherRepo.nextCheckDelay(rainSoon = rainSoon))
                         }
                     }
                 }
@@ -198,10 +207,31 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
+    // The forecast saved with the reading, decoded off the main thread once per reading. Not
+    // cleared while the next one decodes, so the lines from it don't blink at each refresh.
+    val weatherOn = GlanceItem.Weather in items
+    var forecast by remember { mutableStateOf<WeatherForecast?>(null) }
+    LaunchedEffect(weatherRepo, weather, weatherOn) {
+        val w = weather
+        forecast = if (weatherOn && w != null) weatherRepo.forecast(w) else null
+    }
+    val shownWeather = weather?.takeIf { weatherOn && location != null && WeatherCachePolicy.isDisplayable(it, now) }
+    val shownForecast = forecast.takeIf { shownWeather != null }
+    // The rain line shown last time, for RainSoonRule's hysteresis. Read in composition but
+    // only written after it (SideEffect), so it's no state of its own.
+    val rainShown = remember { arrayOfNulls<RainSoon.Change>(1) }
+    val rain = if (shownWeather != null && shownForecast != null && GlanceItem.RainSoon in items) {
+        RainSoonRule.pick(shownForecast, shownWeather.fetchedAtMillis, now, rainShown[0])
+    } else {
+        null
+    }
+    SideEffect { rainShown[0] = rain?.change }
+    val tomorrow = shownForecast?.takeIf { GlanceItem.Tomorrow in items }?.let { TomorrowRule.pick(it, now) }
+
     val timer = TimerDetection.pick(timers, now, alarm?.triggerAtMillis) { it.endsAtMillis }
     val shownEvent = event.takeIf { GlanceItem.Calendar in items }
     val shownPlaying = nowPlaying.takeIf { GlanceItem.NowPlaying in items }
-    val headline = Headline.pick(shownEvent?.let { EventSelection.describe(it, now) }, timer != null, shownPlaying != null)
+    val headline = Headline.pick(shownEvent?.let { EventSelection.describe(it, now) }, timer != null, shownPlaying != null, hasRainSoon = rain != null)
 
     // Pull left by the tap targets' padding so the text lines up as before.
     Column(modifier.offset(x = -TAP_PADDING)) {
@@ -212,6 +242,7 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
             Headline.Timer -> timer?.let { t ->
                 TimerLine(t.endsAtMillis, now, onLongPress) { GlanceSystem.openPendingOrApp(context, t.contentIntent, t.packageName) }
             }
+            Headline.RainSoon -> rain?.let { r -> RainSoonLine(r, isDay = shownWeather?.isDay ?: true, onLongPress) { forecastOpen = true } }
             Headline.NowPlaying -> shownPlaying?.let { p ->
                 NowPlayingLine(p, onLongPress) { GlanceSystem.openPendingOrApp(context, p.sessionActivity, p.packageName) }
             }
@@ -230,9 +261,13 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
                 style = style.onWallpaper(),
                 modifier = Modifier.tappable(stringResource(R.string.open_calendar), stringResource(R.string.home_options), onLongPress) { CalendarIntents.openCalendar(context) },
             )
-            weather?.takeIf { GlanceItem.Weather in items && location != null && WeatherCachePolicy.isDisplayable(it, now) }?.let { w ->
+            shownWeather?.let { w ->
                 Spacer(Modifier.size(12.dp))
                 WeatherChip(w, fahrenheit = glance.useFahrenheit(unit), style = style, onLongPress = onLongPress) { forecastOpen = true }
+            }
+            tomorrow?.let { day ->
+                Spacer(Modifier.size(12.dp))
+                TomorrowChip(day, fahrenheit = glance.useFahrenheit(unit), style = style, onLongPress = onLongPress) { forecastOpen = true }
             }
             alarm?.takeIf { GlanceItem.Alarm in items && AlarmSelection.shows(it.triggerAtMillis, now) }?.let { a ->
                 Spacer(Modifier.size(12.dp))
@@ -247,14 +282,12 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
 
     if (forecastOpen) {
         val loc = location
-        val w = weather?.takeIf { GlanceItem.Weather in items && WeatherCachePolicy.isDisplayable(it, now) }
+        val w = shownWeather
         if (loc == null || w == null) {
             // Weather turned off, or the reading went too old, while the sheet was open.
             SideEffect { forecastOpen = false }
         } else {
-            // Read with the reading it was saved with; decoded only now, not at start-up.
-            val forecast = remember(w.fetchedAtMillis) { glance.forecast() }
-            ForecastSheet(loc, w, forecast, fahrenheit = glance.useFahrenheit(unit), now = now, onDismiss = { forecastOpen = false })
+            ForecastSheet(loc, w, shownForecast, fahrenheit = glance.useFahrenheit(unit), now = now, onDismiss = { forecastOpen = false })
         }
     }
 }
@@ -278,6 +311,57 @@ private fun TimerLine(endsAtMillis: Long, now: Long, onLongPress: () -> Unit, on
         GlanceIcon(R.drawable.ic_timer, Modifier.size(24.dp))
         Spacer(Modifier.size(8.dp))
         Text(stringResource(R.string.glance_timer, left), style = style, maxLines = 1)
+    }
+}
+
+@Composable
+private fun RainSoonLine(rain: RainSoon, isDay: Boolean, onLongPress: () -> Unit, onClick: () -> Unit) {
+    val style = MaterialTheme.typography.titleLarge.onWallpaper()
+    val snow = rain.kind == RainSoon.Kind.Snow
+    val (line, spoken) = when (rain.change) {
+        RainSoon.Change.Starting ->
+            if (snow) R.plurals.glance_snow_starting to R.plurals.glance_snow_starting_description
+            else R.plurals.glance_rain_starting to R.plurals.glance_rain_starting_description
+        RainSoon.Change.Stopping ->
+            if (snow) R.plurals.glance_snow_stopping to R.plurals.glance_snow_stopping_description
+            else R.plurals.glance_rain_stopping to R.plurals.glance_rain_stopping_description
+    }
+    val description = pluralStringResource(spoken, rain.minutes, rain.minutes)
+    Row(
+        Modifier
+            .tappable(stringResource(R.string.open_forecast), stringResource(R.string.home_options), onLongPress, onClick)
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WeatherGlyph(if (snow) WeatherCondition.Snow else WeatherCondition.Rain, isDay, Modifier.size(24.dp))
+        Spacer(Modifier.size(8.dp))
+        Text(pluralStringResource(line, rain.minutes, rain.minutes), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun TomorrowChip(day: DayForecast, fahrenheit: Boolean, style: TextStyle, onLongPress: () -> Unit, onClick: () -> Unit) {
+    fun degrees(c: Double) = displayTemperature(c, fahrenheit)
+    val high = degrees(day.maxC)
+    val low = degrees(day.minC)
+    val text = stringResource(
+        R.string.glance_tomorrow,
+        stringResource(R.string.forecast_high_low, stringResource(R.string.temperature_degrees, high.degrees), stringResource(R.string.temperature_degrees, low.degrees)),
+    )
+    val description = stringResource(
+        R.string.glance_tomorrow_description,
+        stringResource(day.condition.label),
+        stringResource(R.string.forecast_high_low_description, stringResource(high.format, high.degrees), stringResource(low.format, low.degrees)),
+    )
+    Row(
+        Modifier
+            .tappable(stringResource(R.string.open_forecast), stringResource(R.string.home_options), onLongPress, onClick)
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WeatherGlyph(day.condition, isDay = true, Modifier.size(22.dp))
+        Spacer(Modifier.size(6.dp))
+        Text(text, style = style.onWallpaper(), maxLines = 1)
     }
 }
 
