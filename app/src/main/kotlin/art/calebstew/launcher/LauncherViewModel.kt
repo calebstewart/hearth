@@ -75,10 +75,12 @@ import art.calebstew.launcher.notifications.PackageUser
 import art.calebstew.launcher.predict.Predictor
 import art.calebstew.launcher.predict.UsageHistory
 import art.calebstew.launcher.system.SystemActions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -111,10 +113,25 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * For the view model's own coroutines: background work that fails (a system service
-     * throwing, say) is logged rather than crashing home; that work stops until home starts
-     * again. Before the init blocks that use it.
+     * throwing, say) is logged rather than crashing home. The long-lived collectors also
+     * catch each change's failure ([collectGuarded]) and go on with the next one, so this
+     * only stops work outside them. Before the init blocks that use it.
      */
-    private val guard = CoroutineExceptionHandler { _, e -> Log.e(TAG, "Background work failed", e) }
+    private val guard = CoroutineExceptionHandler { _, e -> BackgroundFailures.report(TAG, "Background work failed", e) }
+
+    /**
+     * [collect], except that a change whose [action] fails is logged and skipped: the
+     * collector goes on with the next one, rather than stopping until home restarts.
+     */
+    private suspend fun <T> Flow<T>.collectGuarded(what: String, action: suspend (T) -> Unit) = collect { value ->
+        try {
+            action(value)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            BackgroundFailures.report(TAG, "Can't $what", e)
+        }
+    }
 
     /** Apps with their profiles' states, published together. Drives the drawer. */
     val appsState: StateFlow<AppsState> = repo.state
@@ -257,7 +274,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     init {
         repo.start()
         viewModelScope.launch(guard) {
-            repo.apps.collect { apps ->
+            repo.apps.collectGuarded("follow the app list") { apps ->
                 refreshSuggestions(force = true)
                 // Also covers uninstalls that happened while the launcher wasn't running.
                 if (apps.isNotEmpty()) launch(Dispatchers.IO) { tidyLayout() }
@@ -273,7 +290,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 .map { state -> state.profiles.map { it.user } }
                 .filter { it.isNotEmpty() }
                 .distinctUntilChanged()
-                .collect { users ->
+                .collectGuarded("follow the profiles") { users ->
                     prefs.reconcileProfiles(users)
                     // And forget the new-app records of removed profiles.
                     try {
@@ -300,7 +317,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 }
         }
         // Fit the layout whenever the grid size changes (including at start-up).
-        viewModelScope.launch(guard) { grid.collect { size -> prefs.updateWorkspace { it.fitTo(size) { placed -> minSpan(placed, size) } } } }
+        viewModelScope.launch(guard) { grid.collectGuarded("fit the layout") { size -> prefs.updateWorkspace { it.fitTo(size) { placed -> minSpan(placed, size) } } } }
 
         // Widget ids the host holds but the layout doesn't (lost placements) only waste the
         // provider's updates: free them once at start-up, except those of adds in progress.
@@ -311,7 +328,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         widgets.deleteOrphans(prefs.referencedWidgetIds())
         viewModelScope.launch(guard) {
             var before: Set<Int>? = null
-            prefs.workspace.collect { ws ->
+            prefs.workspace.collectGuarded("free removed widgets") { ws ->
                 val after = prefs.referencedWidgetIds(ws)
                 before?.let { old -> WidgetIds.freedByChange(old, after, widgets.inFlightIds()).forEach(widgets::delete) }
                 before = after
@@ -325,7 +342,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             repo.state
                 .map { state -> state.profiles.filterNot { it.paused }.mapTo(HashSet()) { it.user } }
                 .distinctUntilChanged()
-                .collect(shortcutIndex::setUsers)
+                .collectGuarded("index shortcuts") { shortcutIndex.setUsers(it) }
         }
 
         pinned.onGone = { gone ->
@@ -337,7 +354,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         pinned.start()
         viewModelScope.launch(guard) {
             var before: List<ShortcutKey>? = null
-            prefs.workspace.collect { ws ->
+            prefs.workspace.collectGuarded("follow placed shortcuts") { ws ->
                 // Shortcuts in folders are placed too: moving one into a folder keeps it pinned.
                 // So are those inside entries this build can't read.
                 val after = runCatching { prefs.placedShortcuts(ws) }

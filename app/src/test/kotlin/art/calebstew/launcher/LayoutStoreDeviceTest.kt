@@ -162,6 +162,26 @@ class LayoutStoreDeviceTest {
     }
 
     @Test
+    fun `a paused work profile's apps still show as paused, with their last known icon`() {
+        // Its type is known (getLauncherUserInfo answers for a paused profile too), so the
+        // unknown-kind rule must not turn its items into generic Hidden placeholders (#31).
+        val work = device.addProfile(11, UserManager.USER_TYPE_PROFILE_MANAGED, paused = false)
+        val mail = device.install("com.example.mail", work)
+        device.storeLayout(listOf(placed(stored(mail.packageName, device.serial(work)), Container.Home, 0, 0)))
+
+        val vm = viewModel()
+        waitUntil("the work app") { vm.homeItems.value.singleOrNull()?.tile is Tile.App }
+
+        FakeSystem.quiet += work
+        vm.onHomeVisible()
+        waitUntil("the paused placeholder") { vm.homeItems.value.singleOrNull()?.tile is Tile.Unavailable }
+        val tile = vm.homeItems.value.single().tile as Tile.Unavailable
+        assertEquals(UnavailableReason.WorkPaused, tile.reason)
+        assertEquals(AppKey(mail, work), tile.app?.key)
+        assertTrue(vm.appsState.value.profileOf(work)!!.kindKnown)
+    }
+
+    @Test
     fun `profile rules for home`() {
         val user = device.me
         assertTrue(mayPlaceOnHome(ProfileInfo(user, ProfileKind.Work, paused = false)))
