@@ -3,7 +3,9 @@ package art.calebstew.launcher.ui
 import android.content.pm.ApplicationInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
@@ -16,6 +18,7 @@ import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
@@ -73,9 +76,9 @@ class FolderPanelUiTest {
      * Page 0: the folder "Office" (docs, sheets, notes) at (0,0), a big folder at (3,0), and
      * apps at (1,1), (2,1) (both games), (1,2) and (0,2); the dock has one app.
      */
-    private fun launch(test: (ActivityScenario<MainActivity>, LauncherViewModel) -> Unit) {
+    private fun launch(bigSize: Int = BIG, test: (ActivityScenario<MainActivity>, LauncherViewModel) -> Unit) {
         val device = FakeDevice(app)
-        val big = (1..BIG).map { "app%02d".format(it) }
+        val big = (1..bigSize).map { "app%02d".format(it) }
         (listOf("docs", "sheets", "notes", "maps", "files", "camera") + big).forEach { device.install(pkg(it)) }
         listOf("chess", "puzzle").forEach { device.install(pkg(it), category = ApplicationInfo.CATEGORY_GAME) }
         device.storeLayout(
@@ -198,7 +201,136 @@ class FolderPanelUiTest {
         assertNull(posOf(vm, "camera"))
     }
 
+    @Test
+    fun `a drop inside the panel over the hidden top targets reorders`() = launch { _, vm ->
+        // The top targets (Remove, App info, Uninstall) show above home's grid while
+        // dragging; Office's panel, opened from the grid's top row, covers them (#102).
+        val gridTop = compose.onNodeWithContentDescription(folderDescription(OFFICE, 3)).fetchSemanticsNode().boundsInRoot.top
+        open(OFFICE, 3)
+        val card = panelBounds()
+        // Over the first target, Remove (App info or Uninstall would leave the folder as it is).
+        val to = Offset(card.left + card.width * 0.1f, card.top + 4f)
+        assertTrue("the panel's top ($to) isn't over the top targets (above $gridTop)", to.y < gridTop - 20f)
+        val from = bounds(pkg("notes")).center
+        compose.onRoot().performTouchInput {
+            down(from)
+            advanceEventTime(LONG_PRESS_MS)
+            dragTo(from + Offset(0f, -80f))
+        }
+        // A frame with the drag started, for the top targets to show (and have bounds):
+        // without one, the whole gesture runs before they're composed and can't be hit.
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput {
+            dragTo(to)
+            up()
+        }
+        compose.waitForIdle()
+        // Still in the folder (not removed), moved to its first row.
+        assertEquals(3, names(vm, 1).size)
+        assertTrue(names(vm, 1).indexOf("notes") < 2)
+    }
+
+    @Test
+    fun `dragged out of the panel, an item can still be dropped on Remove`() = launch { _, vm ->
+        open(OFFICE, 3)
+        val card = panelBounds()
+        // The same spot as above (Remove, under the panel), reached after leaving the panel:
+        // the panel hides and stops taking drops, so Remove gets it.
+        val remove = Offset(card.left + card.width * 0.1f, card.top + 4f)
+        val outside = Offset(card.center.x, card.bottom + 60f)
+        val from = bounds(pkg("notes")).center
+        compose.onRoot().performTouchInput {
+            down(from)
+            advanceEventTime(LONG_PRESS_MS)
+            dragTo(outside)
+        }
+        // A frame out there, for the panel to see the drag has left it.
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput {
+            dragTo(remove)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("docs", "sheets"), names(vm, 1))
+        assertNull(posOf(vm, "notes"))
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xxhdpi")
+    fun `a drop in a landscape folder's wider grid lands where it's dropped`() = launch { _, vm ->
+        open(string(R.string.folder_default_name), BIG)
+        // Pages of 8 columns by 2 rows here: app10 is in the second row, second column.
+        val to = bounds(pkg("app10")).center
+        val from = bounds(pkg("app01"))
+        item(pkg("app01")).performTouchInput {
+            down(center)
+            advanceEventTime(LONG_PRESS_MS)
+            dragTo(to - from.topLeft)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(9, names(vm, 2).indexOf("app01"))
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xxhdpi")
+    fun `a narrow screen shows a full folder in the panel`() = launch(bigSize = 12) { _, _ ->
+        assertAllInPanel(12)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-xxxhdpi", fontScale = 1.3f)
+    fun `large display and font sizes show a full folder in the panel`() = launch(bigSize = 12) { _, _ ->
+        assertAllInPanel(12)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xxhdpi")
+    fun `landscape shows a full folder in the panel`() = launch(bigSize = 12) { _, _ ->
+        assertAllInPanel(12)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xxhdpi")
+    fun `landscape shows a big folder in the panel`() = launch { _, _ ->
+        assertAllInPanel(BIG)
+    }
+
     // Helpers
+
+    private fun folderDescription(name: String, items: Int) =
+        app.resources.getQuantityString(R.plurals.folder_description, items, name, items)
+
+    /** The open panel's bounds (its card). */
+    private fun panelBounds(): Rect =
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNode().boundsInRoot
+
+    /**
+     * Opens the unnamed folder of [items] apps and turns its pages: every item shows on one,
+     * and whatever shows of an item is all of it, inside the panel (not cut off by its edge).
+     */
+    private fun assertAllInPanel(items: Int) {
+        open(string(R.string.folder_default_name), items)
+        val names = (1..items).map { pkg("app%02d".format(it)) }
+        val seen = mutableSetOf<String>()
+        repeat(items) {
+            val card = panelBounds()
+            // Mostly on the panel: on this page (the next starts at the grid's edge, in the panel's padding).
+            val shown = names.filter { card.contains(fullBounds(it).center) }
+            assertTrue("nothing shows in the panel at $card", shown.isNotEmpty())
+            shown.forEach { name ->
+                val b = fullBounds(name)
+                val inside = b.left >= card.left - 1f && b.right <= card.right + 1f && b.top >= card.top - 1f && b.bottom <= card.bottom + 1f
+                assertTrue("$name at $b is cut off by the panel at $card", inside)
+                item(name).assertIsDisplayed()
+            }
+            seen += shown
+            if (seen.size == items) return
+            item(shown.first()).performTouchInput { swipe(center, Offset(center.x - card.width, center.y), 300) }
+            compose.waitForIdle()
+        }
+        assertEquals(names.toSet(), seen)
+    }
 
     private fun open(name: String, items: Int) {
         val description = app.resources.getQuantityString(R.plurals.folder_description, items, name, items)
@@ -211,6 +343,9 @@ class FolderPanelUiTest {
         compose.onNode(hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsActions.CustomActions))
 
     private fun bounds(label: String): Rect = item(label).fetchSemanticsNode().boundsInRoot
+
+    /** An icon's bounds, not clipped by the panel (as [bounds] are). */
+    private fun fullBounds(label: String): Rect = item(label).fetchSemanticsNode().let { Rect(it.positionInRoot, it.size.toSize()) }
 
     private fun SemanticsNodeInteraction.customAction(label: String) {
         val action = fetchSemanticsNode().config[SemanticsActions.CustomActions].first { it.label == label }

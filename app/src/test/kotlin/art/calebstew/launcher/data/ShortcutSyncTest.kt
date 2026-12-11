@@ -124,4 +124,41 @@ class ShortcutSyncTest {
     fun `pinning a shortcut already placed elsewhere pins it once`() {
         assertEquals(setOf("a"), idsToPin(pinnedNow = setOf("a"), placed = setOf("a"), id = "a"))
     }
+
+    // A layout taken in from another install (#101)
+
+    @Test
+    fun `gone shortcuts are removed when no layout is settling`() {
+        val gone = setOf(chromeA, contact)
+        assertEquals(GoneShortcuts(gone, emptySet(), emptySet()), goneShortcuts(gone, settling = false, repinTried = emptySet()))
+        // Even ones tried before.
+        assertEquals(GoneShortcuts(gone, emptySet(), emptySet()), goneShortcuts(gone, settling = false, repinTried = gone))
+    }
+
+    @Test
+    fun `while a taken-in layout settles, gone shortcuts stay as placeholders and are pinned again once`() {
+        val gone = setOf(chromeA, contact)
+        assertEquals(GoneShortcuts(emptySet(), gone, gone), goneShortcuts(gone, settling = true, repinTried = emptySet()))
+        // Still gone after pinning them: kept, not pinned again (that would only loop).
+        assertEquals(GoneShortcuts(emptySet(), gone, setOf(contact)), goneShortcuts(gone, settling = true, repinTried = setOf(chromeA)))
+        assertEquals(GoneShortcuts(emptySet(), gone, emptySet()), goneShortcuts(gone, settling = true, repinTried = gone))
+    }
+
+    @Test
+    fun `restored shortcuts are pinned per owner, keeping each owner's pins and placed ids`() {
+        val chromeC = Key("chrome", "c")
+        val pinned = mapOf(Owner("chrome", 0) to setOf("x"), Owner("contacts", 10) to setOf("w"))
+        val placed = mapOf(Owner("chrome", 0) to setOf("a", "b", "c"), Owner("contacts", 0) to setOf("c"))
+        assertEquals(
+            mapOf(
+                Owner("chrome", 0) to setOf("x", "a", "b", "c"),
+                // Pins couldn't be read: the placed ids and the restored one.
+                Owner("contacts", 0) to setOf("c"),
+                // A profile is its own owner.
+                Owner("contacts", 10) to setOf("w", "c"),
+            ),
+            repinIds(listOf(chromeA, chromeC, contact, workContact), owner, id, { pinned[it] ?: if (it.user == 0 && it.pkg == "contacts") null else emptySet() }, { placed[it].orEmpty() }),
+        )
+        assertEquals(setOf("a", "b"), idsToPin(pinnedNow = null, placed = setOf("a"), ids = setOf("a", "b")))
+    }
 }

@@ -104,6 +104,26 @@ sealed interface StoredItem {
     data class Opaque(val line: String, override val spanX: Int = 1, override val spanY: Int = 1) : StoredItem, Spanned
 }
 
+/**
+ * Whether this entry may be in the dock, which only takes icons: not a widget, a widget to
+ * add again, or an unreadable widget line, nor an unreadable entry bigger than one cell. In
+ * the dock a widget can't be shown, moved or removed, and its line isn't read back.
+ */
+val StoredItem.mayDock: Boolean
+    get() = when (this) {
+        is StoredItem.Widget, is StoredItem.PendingWidget -> false
+        is StoredItem.Opaque -> spanX <= 1 && spanY <= 1 && !WorkspaceFormat.isWidgetLine(line)
+        is StoredItem.App, is StoredItem.Shortcut, is StoredItem.Folder -> true
+    }
+
+/** Whether this item may be in the dock ([StoredItem.mayDock]): anything but a widget, resolved or not. */
+val WorkspaceItem.mayDock: Boolean
+    get() = when (this) {
+        is WorkspaceItem.Widget -> false
+        is WorkspaceItem.Unresolved -> stored.mayDock
+        is WorkspaceItem.App, is WorkspaceItem.Shortcut, is WorkspaceItem.Folder -> true
+    }
+
 /** The user profile a stored entry belongs to, or null if that can't be told ([StoredItem.Opaque]). */
 val StoredItem.userSerial: Long?
     get() = when (this) {

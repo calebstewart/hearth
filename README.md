@@ -16,7 +16,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   and it lands where it was dropped. Moving away puts them back. If they can't all fit
   elsewhere on the page, the old rules apply: two same-size items swap, otherwise the
   dropped item goes to the nearest free area. In the dock, dropping on an occupied slot
-  swaps. An app dragged from the drawer into the dock when it is already there is not
+  swaps. A widget never ends up in the dock: a dock icon dropped on a 1×1 widget goes to the
+  nearest free cell instead of swapping (or isn't moved, on a full page). An app dragged from the drawer into the dock when it is already there is not
   pinned a second time.
 - Drop targets at the top while dragging, as on Pixel: *Remove* takes an already-placed
   item off home (*Cancel* instead for something new from the drawer, a suggestion or an
@@ -397,6 +398,14 @@ install:
   hours apps that never arrived go. `LauncherPrefs.layoutTakenInAt()` /
   `isSettlingAfterTakeIn()` tell other features (auto-adding new apps) that a restore is
   settling. The rule is `LayoutRestore.mayPrune`.
+- **Shortcuts**: a launcher only sees the shortcuts it pinned itself, and a restored or
+  imported layout's were pinned by another install. While the layout settles, a shortcut
+  found not pinned is pinned again (`LauncherApps.pinShortcuts`, keeping the app's other
+  pins; only as the default home app), once, again when its app is installed, and again
+  the first time the app lists it (manifest shortcuts can be published after the install,
+  dynamic ones once the app has run): that brings back each shortcut its app still has. Until then it stays as a placeholder rather
+  than being removed; after the 72 hours, one still not pinned goes as usual. The rule is
+  `goneShortcuts` (`data/ShortcutSync.kt`).
 
 **Export / Import** (Home settings → *Backup*) saves the layout and settings to a JSON file
 with the system file picker, and reads one back (after a confirmation). An imported layout

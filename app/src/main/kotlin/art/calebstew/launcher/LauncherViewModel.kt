@@ -49,7 +49,9 @@ import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.data.unpinAfterChange
 import art.calebstew.launcher.data.ItemOrigin
 import art.calebstew.launcher.data.addsDockDuplicate
+import art.calebstew.launcher.data.checkedDrop
 import art.calebstew.launcher.data.dropItem
+import art.calebstew.launcher.data.mayDock
 import art.calebstew.launcher.data.reflowFor
 import art.calebstew.launcher.data.entries
 import art.calebstew.launcher.data.folderAt
@@ -296,6 +298,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         pinned.onGone = { gone ->
             prefs.updateWorkspace { ws -> ws.removeDeep(prefs.folders) { it is WorkspaceItem.Shortcut && it.key in gone } }
         }
+        // A restored or imported layout's shortcuts were pinned by another install, not this
+        // one: while it settles they are pinned again rather than dropped as gone (#101).
+        pinned.isSettling = { prefs.isSettlingAfterTakeIn() }
         pinned.start()
         viewModelScope.launch {
             var before: List<ShortcutKey>? = null
@@ -323,6 +328,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         repo.refreshProfiles()
         // Shortcuts can only be read by the default home app, which may have just changed.
         shortcutIndex.refreshPermission()
+        // Shortcuts kept while a taken-in layout settled: once it has, those still gone go.
+        pinned.refreshHeld()
         // Contacts access revoked (or never granted after the setting sent the user to App
         // info): the setting goes off rather than silently coming back with the permission.
         val app = getApplication<Application>()
@@ -413,8 +420,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      * space; a widget outside home pages), or the drop would put a second copy of something
      * in the dock. Like [pinToDock], an app already in the dock isn't pinned there again,
      * whether dragged from the drawer, as its home copy (unless swapped with the dock's own
-     * copy), out of a folder, or inside a folder ([addsDockDuplicate]). Called under the
-     * layout's lock.
+     * copy), out of a folder, or inside a folder ([addsDockDuplicate]). Nor does it ever put
+     * a widget, or a widget's placeholder, in the dock, even by swapping a 1×1 one into the
+     * dragged item's dock slot ([checkedDrop]). Called under the layout's lock.
      */
     private fun dropResult(
         ws: Workspace<WorkspaceItem>,
@@ -431,10 +439,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             is WorkspaceItem.Folder -> if (origin !is ItemOrigin.Placed) return null
             is WorkspaceItem.Unresolved -> return null
         }
-        // Widgets only go on home pages.
+        // Widgets only go on home pages: not dropped in the dock, nor swapped into it (#100).
         if (item is WorkspaceItem.Widget && to.container != Container.Home) return null
-        val out = ws.dropItem(item, origin, to, grid.value, prefs.folders, intoFolder, span, reflow) ?: return null
-        return out.takeUnless { ws.addsDockDuplicate(it, prefs.folders) }
+        return ws.checkedDrop(item, origin, to, grid.value, prefs.folders, intoFolder, span, reflow) { it.mayDock }
     }
 
     /**
