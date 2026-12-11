@@ -73,7 +73,8 @@ internal fun LazyListScope.glanceSection() {
 
 /**
  * At a Glance's page: on or off, then a switch for each item, with the item's own settings
- * under it while it's on (calendar access; the weather's location and units; notification
+ * under it while it's on (calendar access; the weather's location, units, rain-soon line and
+ * evening forecast for tomorrow; notification
  * access for the timer and now playing). The date always shows.
  */
 internal fun LazyListScope.glancePage(
@@ -101,6 +102,9 @@ internal fun LazyListScope.glancePage(
     if (shows(GlanceItem.Weather)) {
         item(key = "weather-location") { WeatherLocationItem() }
         item(key = "temperature-unit") { TemperatureUnitItem() }
+        // Parts of the weather (the same reading): only offered with it on.
+        itemSwitch(GlanceItem.RainSoon, R.string.settings_glance_rain_soon, R.string.settings_glance_rain_soon_summary)
+        itemSwitch(GlanceItem.Tomorrow, R.string.settings_glance_tomorrow, R.string.settings_glance_tomorrow_summary)
     }
     itemSwitch(GlanceItem.Alarm, R.string.settings_glance_alarm, R.string.settings_glance_alarm_summary)
     itemSwitch(GlanceItem.Timer, R.string.settings_glance_timer, R.string.settings_glance_timer_summary)

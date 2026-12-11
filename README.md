@@ -7,7 +7,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 
 - Home screen: At a Glance, a 5×5 app grid, a five-slot dock, and a search pill.
 - **At a Glance** (see below): the date (tap for your calendar), your next calendar event in
-  the next few hours (tap to open it), the current weather (tap for the forecast), a running timer, the next alarm,
+  the next few hours (tap to open it), the current weather (tap for the forecast), rain or snow
+  starting or stopping soon, tomorrow's forecast in the evening, a running timer, the next alarm,
   Do Not Disturb, and what's playing. Turn it off, or any of its items, in its settings
   (long-press it → *Customise At a Glance*).
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
@@ -274,8 +275,9 @@ While you type, they make way for a button that clears the search.
 Glance*). *Show At a Glance* turns the whole thing off: home drops it, and the grid takes
 its space except for a strip at the top where the drag targets (*Remove*, *App info*,
 *Uninstall*) appear, kept so that the grid doesn't move when a drag starts. Below that, a
-switch for each item (all on by default): calendar event, weather, next alarm, timer, Do
-Not Disturb and now playing, each with its own settings underneath while it's on. The date
+switch for each item (all on by default): calendar event, weather (and under it, *Rain soon*
+and *Tomorrow's forecast*), next alarm, timer, Do Not Disturb and now playing, each with its
+own settings underneath while it's on. The date
 always shows while At a Glance does. An item switched off isn't just hidden: nothing runs
 for it (no calendar observer or query, weather fetch, alarm or Do Not Disturb receiver,
 media session listener, or timer reading in the notification listener). The one overlap:
@@ -293,7 +295,8 @@ Each line is optional and only appears once it is set up (and switched on):
   [Open-Meteo](https://open-meteo.com), which needs no account or API key. There is no
   location permission: the city search sends what you type to Open-Meteo's geocoding API, and
   weather requests send the chosen place's coordinates rounded to about 1 km. The reading is
-  cached and refreshed every 30 minutes while the home screen is visible; nothing is fetched in
+  cached and refreshed every 30 minutes (15 while rain is about to start or stop, see *Rain
+  soon*) while the home screen is visible; nothing is fetched in
   the background. Units follow your locale (or Android 14+ regional preferences) unless you
   pick °C or °F. Tap the weather for the **forecast**: a sheet with the current conditions,
   the next 24 hours and the next 7 days (temperatures, conditions, chance of precipitation of
@@ -302,6 +305,25 @@ Each line is optional and only appears once it is set up (and switched on):
   *More on Google* in the sheet searches Google for the place's weather (in the Google app when
   it's installed, else a browser). There's no standard intent for "the weather app", so Hearth
   doesn't guess at one.
+- **Rain soon** (part of the weather, with its own switch): "Rain starting in ~15 min" or
+  "Rain stopping in ~40 min" (or snow, when most of it is snow) as the top line, next to a rain
+  symbol; tap it for the forecast. It comes from Open-Meteo's 15-minute precipitation for the
+  next 4 hours, asked for in the same request as the rest (the same rounded coordinates, a few
+  more fields; no request of its own). A quarter hour with at least 0.2 mm is rain; rain is
+  *starting* when one begins within 2 hours while it's dry now, and *stopping* when, while it
+  rains, a dry half hour (each quarter hour under 0.1 mm, so a short lull doesn't count) begins
+  within 2 hours. Times are rounded (to 5 minutes, or 15 past an hour) since the data is in
+  quarter hours. So that the line doesn't come and go as forecasts wobble around those
+  thresholds, a line already showing stays on looser terms (starting: rain of 0.1 mm within
+  2½ hours; stopping: it's raining at least 0.1 mm now and the dry half hour is under
+  0.2 mm). A reading over an hour old shows no line. While the line shows or could, the
+  weather refreshes every 15 minutes instead of 30 (still only while home is visible): the
+  countdown is only as good as the latest data, which Open-Meteo updates about that often.
+  Where no high-resolution model covers the place, Open-Meteo interpolates the 15-minute data
+  from hourly forecasts, so it's coarser.
+- **Tomorrow's forecast** (part of the weather, with its own switch): from 6 PM to midnight at
+  the place, a chip after the date with a weather symbol and "Tomorrow 14° / 6°" (tomorrow's
+  high and low); tap it for the forecast. From the cached daily forecast: no request.
 - **Running timer**: needs notification access (At a Glance settings → *Notification access*, or Home settings → *Notification dots*). Shows
   a timer icon and "4:32 left", counting down each second; tap it to open the clock app.
   Best effort, since there's no API for other apps' timers: it reads the clock app's ongoing
@@ -325,14 +347,15 @@ Each line is optional and only appears once it is set up (and switched on):
   the media session that's playing (paused ones don't show), the one your media keys would
   control. Tap it to open the player.
 
-Only one item gets the big top line; the date line below keeps the weather, alarm and Do Not
-Disturb chips. When several apply, the first of these wins (the others come back once it's
-gone):
+Only one item gets the big top line; the date line below keeps the weather, tomorrow, alarm
+and Do Not Disturb chips. When several apply, the first of these wins (the others come back
+once it's gone):
 
 1. an event happening now or within the hour;
-2. a running timer;
-3. a later event (up to 3 hours ahead);
-4. now playing.
+2. a running timer (something you just started and are watching);
+3. rain or snow starting or stopping soon (news you don't have yet, and gone once it happens);
+4. a later event (up to 3 hours ahead);
+5. now playing.
 
 Everything refreshes only while home is visible, from the system's change broadcasts (alarm,
 Do Not Disturb), media session callbacks and the notification listener. The listener itself
