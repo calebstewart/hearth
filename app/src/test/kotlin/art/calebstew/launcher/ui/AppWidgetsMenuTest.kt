@@ -1,12 +1,15 @@
 package art.calebstew.launcher.ui
 
+import android.content.Intent
 import android.os.UserManager
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.SemanticsNodeInteractionCollection
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -16,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
 import art.calebstew.launcher.CalendarPermissionShadow
 import art.calebstew.launcher.FakeDevice
 import art.calebstew.launcher.FakeDevice.Companion.placed
@@ -155,6 +159,34 @@ class AppWidgetsMenuTest {
         assertGone(string(R.string.show_all_widgets))
         assertEquals(0, count(drawerIcon(pkg("maps"))))
         assertShown(pkg("camera"))
+    }
+
+    @Test
+    fun `Home closes the filtered picker, and home's own Widgets entry opens it unfiltered`() = launch { scenario ->
+        longPress(pkg("clock"))
+        compose.onNodeWithText(string(R.string.widgets)).performClick()
+        compose.waitForIdle()
+        assertShown(app.getString(R.string.widgets_for_app, pkg("clock")))
+
+        homePressed(scenario)
+        assertGone(CLOCK_WIDGET)
+        assertGone(app.getString(R.string.widgets_for_app, pkg("clock")))
+
+        // Home's menu (a long-press on the background, clear of everything else): every widget.
+        compose.onAllNodes(isRoot())[0].performTouchInput { longClick(Offset(4f, 4f)) }
+        compose.waitForIdle()
+        compose.onNodeWithText(string(R.string.widgets)).performClick()
+        compose.waitForIdle()
+        assertGone(app.getString(R.string.widgets_for_app, pkg("clock")))
+        assertGone(string(R.string.show_all_widgets))
+        listOf(CLOCK_WIDGET, NOTES_WIDGET, WORK_CLOCK_WIDGET).forEach(::assertShown)
+    }
+
+    /** The Home button pressed while home is showing: the activity gets a new home intent. */
+    private fun homePressed(scenario: ActivityScenario<MainActivity>) {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, home) }
+        compose.waitForIdle()
     }
 
     private fun back(scenario: ActivityScenario<MainActivity>) {

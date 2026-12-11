@@ -86,6 +86,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
@@ -216,6 +217,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             repo.apps,
             widgets.providersChanged,
         ) { users, _, _ -> users }
+            // A burst of changes (an install's several reloads): only the latest is looked up.
+            .conflate()
             .map { users ->
                 try {
                     users.flatMapTo(HashSet()) { user ->
