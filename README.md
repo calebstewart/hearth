@@ -335,7 +335,8 @@ A start-up crash is an uncaught exception on any thread within 60 s of home star
 same process. Crashes in a process where home never started (the pin-shortcut sheet or the
 notification-dots service running on their own) don't count, since they don't leave the
 phone without a home screen. A normal start that gets through those 60 s without crashing
-clears the count and leaves safe mode. The crash recorder (`safemode/CrashGuard.kt`,
+clears the count and leaves safe mode. Installing or updating Hearth (which may fix the
+crash) also clears it. The crash recorder (`safemode/CrashGuard.kt`,
 installed from `HearthApplication`) writes to its own small prefs file with `commit()` before
 passing the crash on to the system; a failed write is logged (tag `CrashGuard`).
 

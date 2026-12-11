@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -28,6 +29,9 @@ object CrashGuard {
     private const val KEY_SAFE_MODE_CRASHES = "safe_mode_crashes"
     private const val KEY_LAST_CRASH = "last_crash"
     private const val KEY_TRY_ONCE_FOR = "try_once_for"
+
+    /** The install the crash histories were recorded by ([installStamp]). */
+    private const val KEY_INSTALL = "install"
     private const val MAX_TRACE_CHARS = 32_000
 
     /**
@@ -47,6 +51,13 @@ object CrashGuard {
 
     /** When this process started safe mode (elapsed realtime), or null; reset like [homeStartedAt]. */
     @Volatile private var safeModeStartedAt: Long? = null
+
+    /**
+     * This install's [PackageInfo.lastUpdateTime], set by [decide], or null if unknown.
+     * Crash histories recorded by another install (an update, which may fix the crash, or a
+     * version from before this was stored) don't count.
+     */
+    @Volatile private var installStamp: Long? = null
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val markHealthy = Runnable { clearCrashes() }
@@ -91,15 +102,19 @@ object CrashGuard {
         if (homeStartedAt != null) return false
         if (safeModeStartedAt != null) return true
         return try {
-            decide(prefs(context))
+            decide(context, prefs(context))
         } catch (t: Throwable) {
             Log.w(TAG, "crash history unreadable; starting normally", t)
             false
         }
     }
 
-    private fun decide(prefs: SharedPreferences): Boolean {
-        val history = CrashWindow.decode(read(prefs, KEY_CRASHES))
+    private fun decide(context: Context, prefs: SharedPreferences): Boolean {
+        installStamp = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        }.getOrNull()
+        forgetOtherInstalls(prefs)
+        val history = history(prefs, KEY_CRASHES)
         val tryOnceFor = read(prefs, KEY_TRY_ONCE_FOR)?.let(CrashWindow::decode)
         if (CrashWindow.shouldStartInSafeMode(history, tryOnceFor)) {
             Log.w(TAG, "${history.size} start-up crashes: starting in safe mode")
@@ -119,7 +134,7 @@ object CrashGuard {
      * so home should show [SafeModeFallback] instead of [SafeModeScreen].
      */
     fun safeModeKeepsCrashing(context: Context): Boolean = try {
-        CrashWindow.useFallback(CrashWindow.decode(read(prefs(context), KEY_SAFE_MODE_CRASHES)))
+        CrashWindow.useFallback(history(prefs(context), KEY_SAFE_MODE_CRASHES))
     } catch (t: Throwable) {
         Log.w(TAG, "safe-mode crash history unreadable", t)
         false
@@ -148,7 +163,7 @@ object CrashGuard {
      */
     fun allowOneTry(context: Context): Boolean = try {
         val prefs = prefs(context)
-        val history = CrashWindow.decode(read(prefs, KEY_CRASHES))
+        val history = history(prefs, KEY_CRASHES)
         write(prefs, "allow one try") { putString(KEY_TRY_ONCE_FOR, CrashWindow.encode(history)) }
     } catch (t: Throwable) {
         Log.w(TAG, "couldn't allow one try", t)
@@ -193,11 +208,12 @@ object CrashGuard {
         val context = appContext ?: return
         val now = System.currentTimeMillis()
         val prefs = prefs(context)
-        val history = CrashWindow.record(CrashWindow.decode(read(prefs, key)), now)
+        val history = CrashWindow.record(history(prefs, key), now)
         // Building the report allocates; if that fails (out of memory), still count the crash.
         val report = runCatching { report(context, thread, error, now) }.getOrNull()
         write(prefs, "record the crash") {
             putString(key, CrashWindow.encode(history))
+            installStamp?.let { putLong(KEY_INSTALL, it) }
             if (report != null) putString(KEY_LAST_CRASH, report)
         }
     }
@@ -211,6 +227,30 @@ object CrashGuard {
             "Thread: ${thread.name}\n\n"
         return (header + error.stackTraceToString()).take(MAX_TRACE_CHARS)
     }
+
+    /**
+     * The crash history stored at [key]: empty if another install recorded it (see
+     * [installStamp]), so installing a fix leaves safe mode even if clearing it fails.
+     */
+    private fun history(prefs: SharedPreferences, key: String): List<Long> {
+        val stamp = installStamp
+        if (stamp != null && recordedBy(prefs) != stamp) return emptyList()
+        return CrashWindow.decode(read(prefs, key))
+    }
+
+    /** Clear crash state another install left (see [history]); if that fails, it's ignored anyway. */
+    private fun forgetOtherInstalls(prefs: SharedPreferences) {
+        val stamp = installStamp ?: return
+        if (recordedBy(prefs) == stamp) return
+        val stale = listOf(KEY_CRASHES, KEY_SAFE_MODE_CRASHES, KEY_TRY_ONCE_FOR).filter { runCatching { prefs.contains(it) }.getOrDefault(false) }
+        if (stale.isEmpty()) return
+        Log.i(TAG, "app installed or updated since the last crashes: forgetting them")
+        write(prefs, "forget the earlier crashes") { stale.forEach { remove(it) } }
+    }
+
+    /** [KEY_INSTALL], or null if missing (recorded before it was stored) or unreadable. */
+    private fun recordedBy(prefs: SharedPreferences): Long? =
+        runCatching { if (prefs.contains(KEY_INSTALL)) prefs.getLong(KEY_INSTALL, 0) else null }.getOrNull()
 
     /** [key]'s string, or null if it's missing or not a string. */
     private fun read(prefs: SharedPreferences, key: String): String? =

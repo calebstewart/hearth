@@ -40,9 +40,11 @@ class SafeModeStartTest {
         return (1..count).joinToString(",") { (now - it * 1_000L).toString() }
     }
 
-    /** Stores [count] start-up crashes; returns their stored form. */
-    private fun recordCrashes(count: Int): String =
-        crashTimes(count).also { prefs.edit().putString("startup_crashes", it).commit() }
+    private val installed get() = app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime
+
+    /** Stores [count] start-up crashes, recorded by [install]; returns their stored form. */
+    private fun recordCrashes(count: Int, install: Long = installed): String =
+        crashTimes(count).also { prefs.edit().putString("startup_crashes", it).putLong("install", install).commit() }
 
     private fun shown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes(atLeastOneRootRequired = false).size
     private fun pills() = compose.onAllNodesWithContentDescription(app.getString(R.string.search_hint))
@@ -70,6 +72,28 @@ class SafeModeStartTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.waitForIdle()
             assertEquals(0, shown(app.getString(R.string.safe_mode_title)))
+            assertEquals(1, pills())
+        }
+    }
+
+    @Test
+    fun `crashes recorded before an update don't open safe mode`() {
+        recordCrashes(3, install = installed - 1)
+        prefs.edit().putString("safe_mode_crashes", crashTimes(3)).commit()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitForIdle()
+            assertEquals(0, shown(app.getString(R.string.safe_mode_title)))
+            assertEquals(1, pills())
+            assertFalse("forgotten", prefs.contains("startup_crashes") || prefs.contains("safe_mode_crashes"))
+        }
+    }
+
+    @Test
+    fun `crashes recorded before the install was stored don't open safe mode`() {
+        recordCrashes(3)
+        prefs.edit().remove("install").commit()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitForIdle()
             assertEquals(1, pills())
         }
     }
