@@ -5,7 +5,10 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.os.Process
+import android.util.Log
 import java.io.File
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 /**
  * Where suggestion history comes from.
@@ -28,9 +31,16 @@ class UsageHistory(context: Context) {
             appContext.packageName,
         ) == AppOpsManager.MODE_ALLOWED
 
-    /** Record a launch made from the launcher UI (used when Usage access is not granted). */
+    /**
+     * Record a launch made from the launcher UI (used when Usage access is not granted).
+     * Written in the background, in order: it's file I/O, and launches happen on the main
+     * thread. A failed write is logged; the launch itself went ahead anyway.
+     */
     fun recordLaunch(packageName: String, timeMillis: Long = System.currentTimeMillis()) {
-        launchLog.append(UsageEvent(packageName, timeMillis))
+        val event = UsageEvent(packageName, timeMillis)
+        writer.execute {
+            runCatching { launchLog.append(event) }.onFailure { Log.w(TAG, "Can't record a launch", it) }
+        }
     }
 
     /** Foreground sessions since [sinceMillis], oldest first. */
@@ -60,6 +70,10 @@ class UsageHistory(context: Context) {
 
     private companion object {
         const val SESSION_GAP_MILLIS = 5 * 60_000L
+        const val TAG = "UsageHistory"
+
+        /** Writes the launch log: one thread for the process, so launches are logged in order. */
+        val writer: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "launch-log").apply { isDaemon = true } }
     }
 }
 

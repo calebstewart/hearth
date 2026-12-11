@@ -64,6 +64,7 @@ import art.calebstew.launcher.data.SESSION_WAIT_MS
 import art.calebstew.launcher.data.appsToAdd
 import art.calebstew.launcher.data.findNewInstalls
 import art.calebstew.launcher.data.tracksNewInstalls
+import art.calebstew.launcher.data.knownKind
 import art.calebstew.launcher.data.mayPlaceOnHome
 import art.calebstew.launcher.data.mayRecordLaunch
 import art.calebstew.launcher.data.mayShowLastKnown
@@ -74,9 +75,12 @@ import art.calebstew.launcher.notifications.PackageUser
 import art.calebstew.launcher.predict.Predictor
 import art.calebstew.launcher.predict.UsageHistory
 import art.calebstew.launcher.system.SystemActions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -106,6 +110,28 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     /** Bumped to look again at new apps still waiting for their install reason. */
     private val newInstallRecheck = MutableStateFlow(0)
     private var newInstallRecheckJob: Job? = null
+
+    /**
+     * For the view model's own coroutines: background work that fails (a system service
+     * throwing, say) is logged rather than crashing home. The long-lived collectors also
+     * catch each change's failure ([collectGuarded]) and go on with the next one, so this
+     * only stops work outside them. Before the init blocks that use it.
+     */
+    private val guard = CoroutineExceptionHandler { _, e -> BackgroundFailures.report(TAG, "Background work failed", e) }
+
+    /**
+     * [collect], except that a change whose [action] fails is logged and skipped: the
+     * collector goes on with the next one, rather than stopping until home restarts.
+     */
+    private suspend fun <T> Flow<T>.collectGuarded(what: String, action: suspend (T) -> Unit) = collect { value ->
+        try {
+            action(value)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            BackgroundFailures.report(TAG, "Can't $what", e)
+        }
+    }
 
     /** Apps with their profiles' states, published together. Drives the drawer. */
     val appsState: StateFlow<AppsState> = repo.state
@@ -247,8 +273,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         repo.start()
-        viewModelScope.launch {
-            repo.apps.collect { apps ->
+        viewModelScope.launch(guard) {
+            repo.apps.collectGuarded("follow the app list") { apps ->
                 refreshSuggestions(force = true)
                 // Also covers uninstalls that happened while the launcher wasn't running.
                 if (apps.isNotEmpty()) launch(Dispatchers.IO) { tidyLayout() }
@@ -259,12 +285,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         // Once the profiles are known, and whenever they change (one added or removed, ...):
         // resolve items whose profile wasn't available at start-up, and drop those of
         // profiles that have been removed.
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + guard) {
             repo.state
                 .map { state -> state.profiles.map { it.user } }
                 .filter { it.isNotEmpty() }
                 .distinctUntilChanged()
-                .collect { users ->
+                .collectGuarded("follow the profiles") { users ->
                     prefs.reconcileProfiles(users)
                     // And forget the new-app records of removed profiles.
                     try {
@@ -279,7 +305,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         // setting is on. Every listing is compared with the last one, setting on or not, so
         // turning it on later doesn't bring a pile of apps installed meanwhile. Looked at
         // again when an install reason comes in, and once a waiting app has waited long enough.
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO + guard) {
             combine(repo.state.filter { it.profiles.isNotEmpty() }, newInstalls.sessionsChanged, newInstallRecheck) { state, _, _ -> state }
                 .collect { state ->
                     try {
@@ -291,7 +317,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 }
         }
         // Fit the layout whenever the grid size changes (including at start-up).
-        viewModelScope.launch { grid.collect { size -> prefs.updateWorkspace { it.fitTo(size) { placed -> minSpan(placed, size) } } } }
+        viewModelScope.launch(guard) { grid.collectGuarded("fit the layout") { size -> prefs.updateWorkspace { it.fitTo(size) { placed -> minSpan(placed, size) } } } }
 
         // Widget ids the host holds but the layout doesn't (lost placements) only waste the
         // provider's updates: free them once at start-up, except those of adds in progress.
@@ -300,9 +326,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         // entry out of the layout: a smaller grid, or an entry that can't be read or
         // resolved, never does.
         widgets.deleteOrphans(prefs.referencedWidgetIds())
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             var before: Set<Int>? = null
-            prefs.workspace.collect { ws ->
+            prefs.workspace.collectGuarded("free removed widgets") { ws ->
                 val after = prefs.referencedWidgetIds(ws)
                 before?.let { old -> WidgetIds.freedByChange(old, after, widgets.inFlightIds()).forEach(widgets::delete) }
                 before = after
@@ -312,11 +338,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         // Shortcut search indexes the profiles whose apps are listed: not a paused work
         // profile, and private space only while unlocked.
         shortcutIndex.start()
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             repo.state
                 .map { state -> state.profiles.filterNot { it.paused }.mapTo(HashSet()) { it.user } }
                 .distinctUntilChanged()
-                .collect(shortcutIndex::setUsers)
+                .collectGuarded("index shortcuts") { shortcutIndex.setUsers(it) }
         }
 
         pinned.onGone = { gone ->
@@ -326,9 +352,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         // one: while it settles they are pinned again rather than dropped as gone (#101).
         pinned.isSettling = { prefs.isSettlingAfterTakeIn() }
         pinned.start()
-        viewModelScope.launch {
+        viewModelScope.launch(guard) {
             var before: List<ShortcutKey>? = null
-            prefs.workspace.collect { ws ->
+            prefs.workspace.collectGuarded("follow placed shortcuts") { ws ->
                 // Shortcuts in folders are placed too: moving one into a folder keeps it pinned.
                 // So are those inside entries this build can't read.
                 val after = runCatching { prefs.placedShortcuts(ws) }
@@ -363,7 +389,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun launch(app: AppEntry, view: android.view.View, bounds: android.graphics.Rect?) {
-        if (mayRecordLaunch(app.profile)) history.recordLaunch(app.packageName)
+        if (mayRecord(app.key.user)) history.recordLaunch(app.packageName)
         actions.launch(app, view, bounds)
     }
 
@@ -375,9 +401,17 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun launch(shortcut: PinnedShortcut, view: android.view.View, bounds: android.graphics.Rect?): ShortcutUnavailable? {
         if (!shortcut.enabled) return ShortcutUnavailable(shortcut.disabledMessage)
         if (!actions.launchPinned(shortcut.info, view, bounds)) return ShortcutUnavailable(null)
-        val kind = repo.state.value.profileOf(shortcut.key.user)?.kind ?: ProfileKind.Personal
-        if (mayRecordLaunch(kind)) history.recordLaunch(shortcut.key.packageName)
+        if (mayRecord(shortcut.key.user)) history.recordLaunch(shortcut.key.packageName)
         return null
+    }
+
+    /**
+     * Whether a launch in [user]'s profile may go in the launch log ([mayRecordLaunch]). A
+     * profile that isn't listed, or whose kind is unknown, might be private space: not recorded.
+     */
+    private fun mayRecord(user: UserHandle): Boolean {
+        if (user == android.os.Process.myUserHandle()) return true
+        return repo.state.value.profileOf(user).knownKind()?.let(::mayRecordLaunch) ?: false
     }
 
     /**
@@ -632,7 +666,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     /** Look at new apps again once those waiting for their install reason have waited long enough. */
     private fun scheduleNewInstallRecheck() {
         newInstallRecheckJob?.cancel()
-        newInstallRecheckJob = viewModelScope.launch {
+        newInstallRecheckJob = viewModelScope.launch(guard) {
             delay(SESSION_WAIT_MS + 1_000)
             newInstallRecheck.value++
         }
@@ -695,7 +729,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val pm = app.packageManager
         val known = repo.state.value.profiles
-        val profiles = known.filter { mayPlaceOnHome(it.kind) }.map { it.user to it.kind }
+        val profiles = known.filter { mayPlaceOnHome(it) }.map { it.user to it.kind }
             .ifEmpty { listOf(android.os.Process.myUserHandle() to ProfileKind.Personal) }
         val labels = repo.apps.value.associate { (it.packageName to it.key.user) to it.label }
         profiles.flatMap { (user, kind) ->
@@ -750,8 +784,13 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         val item = WorkspaceItem.Widget(pending.appWidgetId, pending.provider, pending.user)
         var page: Int? = null
         val ok = mayPlace(item.user) && prefs.updateWorkspace { ws ->
-            // Re-added: in its placeholder's place, if that is still there.
-            val placeholder = pending.replaces?.let { pos -> ws.items.firstOrNull { it.pos == pos && isPlaceholderFor(it.key, pending) } }
+            // Re-added: in its placeholder's place, if that is still there. It may have moved
+            // while the widget was bound or configured (a page before it removed, say): then
+            // it is found by its provider and profile, rather than left beside the new widget.
+            val placeholder = pending.replaces?.let { pos ->
+                val candidates = ws.items.filter { isPlaceholderFor(it.key, pending) }
+                candidates.firstOrNull { it.pos == pos } ?: candidates.firstOrNull()
+            }
             if (placeholder != null) {
                 page = placeholder.pos.page
                 return@updateWorkspace Workspace(ws.items.map { if (it === placeholder) it.copy(key = item) else it })
@@ -855,8 +894,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             is WorkspaceItem.Resolved -> item
         }
         val profile = state.profileOf(resolved.user)
-        val reason = unavailableReason(profile?.kind, profile?.paused ?: false)
-        val visible = profile != null && mayPlaceOnHome(profile.kind) && !profile.paused
+        // A profile of unknown kind might be private space: nothing of it is shown.
+        val reason = unavailableReason(profile.knownKind(), profile?.paused ?: false)
+        val visible = profile != null && mayPlaceOnHome(profile) && !profile.paused
         val lastKnown = mayShowLastKnown(reason)
         return when (resolved) {
             is WorkspaceItem.App -> placeable[resolved.key]?.takeIf { visible }?.let(Tile::App)
@@ -883,7 +923,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         val stored = item.stored as? StoredItem.PendingWidget ?: return null
         val user = prefs.userFor(stored.userSerial) ?: return null
         val profile = state.profileOf(user) ?: return null
-        if (!mayPlaceOnHome(profile.kind)) return null
+        if (!mayPlaceOnHome(profile)) return null
         val info = ComponentName.unflattenFromString(stored.provider)
             ?.takeUnless { profile.paused }
             ?.let { widgets.providerInfo(it, user) }
@@ -894,9 +934,13 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private fun placeable(apps: List<AppEntry>): Map<AppKey, AppEntry> =
         apps.filter { mayPlaceOnHome(it.profile) }.associateBy { it.key }
 
-    /** Whether an item of [user] may go on the home grid or dock: not private space ([mayPlaceOnHome]). */
+    /**
+     * Whether an item of [user] may go on the home grid or dock ([mayPlaceOnHome]): not
+     * private space, nor a profile that isn't listed or whose kind is unknown (it might be
+     * private space).
+     */
     private fun mayPlace(user: UserHandle): Boolean =
-        mayPlaceOnHome(repo.state.value.profileOf(user)?.kind ?: ProfileKind.Personal)
+        mayPlaceOnHome(repo.state.value.profileOf(user), isMainProfile = user == android.os.Process.myUserHandle())
 
     /** Hide [app] from suggestions; it disappears from the dock and drawer immediately. */
     fun dontSuggest(app: AppEntry) {
@@ -908,7 +952,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastRefresh < REFRESH_THROTTLE_MS) return
         lastRefresh = now
-        viewModelScope.launch(Dispatchers.Default) {
+        viewModelScope.launch(Dispatchers.Default + guard) {
             val candidates = repo.apps.value.filter { it.isSuggestible }.mapTo(HashSet()) { it.packageName }
             if (candidates.isEmpty()) return@launch
             val nowMillis = System.currentTimeMillis()
@@ -921,7 +965,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     /** Start an app shortcut found by search. False if it didn't start. */
     fun launch(shortcut: SearchShortcut, bounds: android.graphics.Rect?): Boolean {
         if (!actions.launchShortcut(shortcut.shortcut.info, bounds)) return false
-        if (mayRecordLaunch(shortcut.app.profile)) history.recordLaunch(shortcut.app.packageName)
+        if (mayRecord(shortcut.app.key.user)) history.recordLaunch(shortcut.app.packageName)
         return true
     }
 

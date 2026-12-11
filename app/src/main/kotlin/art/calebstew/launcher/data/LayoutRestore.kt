@@ -15,7 +15,8 @@ package art.calebstew.launcher.data
  *  - **Widget ids.** They belong to the widget host that allocated them; here they are
  *    unknown, or another widget's. Every widget becomes a [StoredItem.PendingWidget] that
  *    keeps its place, span and provider, and the user can add it again. Widget lines this
- *    build can't read lose their id too ([WorkspaceFormat.withoutWidgetId]).
+ *    build can't read lose their id too ([WorkspaceFormat.withoutWidgetId]). The exception
+ *    is a file this install exported itself: widgets still bound here keep their id.
  */
 object LayoutRestore {
     /**
@@ -30,24 +31,37 @@ object LayoutRestore {
     /**
      * [layout] as written by an install whose main profile had serial [from] (null if not
      * recorded: [DEFAULT_MAIN_SERIAL]), for this one, whose main profile has serial [to].
+     *
+     * [keepWidget] says which widgets keep their id after all: only for a layout this very
+     * install wrote (an import of its own export), and only widgets whose id is still bound
+     * to the same provider and profile here. Every other widget becomes a placeholder.
      */
-    fun adopt(layout: StoredLayout, from: Long?, to: Long): StoredLayout {
+    fun adopt(layout: StoredLayout, from: Long?, to: Long, keepWidget: (StoredItem.Widget) -> Boolean = { false }): StoredLayout {
         val serials = SerialMap(from ?: DEFAULT_MAIN_SERIAL, to)
+        // An id is only ever kept once: two entries must never share a widget.
+        val kept = HashSet<Int>()
+        val keepOnce = { widget: StoredItem.Widget -> widget.appWidgetId !in kept && keepWidget(widget) && kept.add(widget.appWidgetId) }
         return StoredLayout(
-            workspace = layout.workspace.mapKeysNotNull { adoptItem(it, serials) },
+            workspace = layout.workspace.mapKeysNotNull { adoptItem(it, serials, keepOnce) },
             unplaced = layout.unplaced.map(WorkspaceFormat::withoutWidgetId),
         )
     }
 
     /** A single entry, as in [adopt]: for layouts stored in older formats. */
-    fun adoptItem(item: StoredItem, from: Long?, to: Long): StoredItem = adoptItem(item, SerialMap(from ?: DEFAULT_MAIN_SERIAL, to))
+    fun adoptItem(item: StoredItem, from: Long?, to: Long): StoredItem =
+        adoptItem(item, SerialMap(from ?: DEFAULT_MAIN_SERIAL, to)) { false }
 
-    private fun adoptItem(item: StoredItem, serials: SerialMap): StoredItem = when (item) {
+    private fun adoptItem(item: StoredItem, serials: SerialMap, keepWidget: (StoredItem.Widget) -> Boolean): StoredItem = when (item) {
         is StoredItem.App -> item.copy(userSerial = serials(item.userSerial))
         is StoredItem.Shortcut -> item.copy(userSerial = serials(item.userSerial))
-        is StoredItem.Widget -> StoredItem.PendingWidget(item.provider, serials(item.userSerial))
+        // Asked about as written: for a layout of this install, its serials are this device's.
+        is StoredItem.Widget -> if (keepWidget(item)) {
+            item.copy(userSerial = serials(item.userSerial))
+        } else {
+            StoredItem.PendingWidget(item.provider, serials(item.userSerial))
+        }
         is StoredItem.PendingWidget -> item.copy(userSerial = serials(item.userSerial))
-        is StoredItem.Folder -> item.copy(children = item.children.map { adoptItem(it, serials) })
+        is StoredItem.Folder -> item.copy(children = item.children.map { adoptItem(it, serials, keepWidget) })
         is StoredItem.Opaque -> item.copy(line = WorkspaceFormat.withoutWidgetId(item.line))
     }
 

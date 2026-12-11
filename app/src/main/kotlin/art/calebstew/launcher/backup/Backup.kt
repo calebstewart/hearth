@@ -6,12 +6,15 @@ import android.app.backup.BackupDataOutput
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.ParcelFileDescriptor
+import android.os.UserManager
 import android.util.Log
 import androidx.core.content.edit
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
+import art.calebstew.launcher.data.StoredItem
 import art.calebstew.launcher.data.WorkspaceFormat
 import art.calebstew.launcher.data.glance.GlanceSettings
+import art.calebstew.launcher.widgets.Widgets
 import java.util.UUID
 import kotlin.reflect.KClass
 
@@ -63,19 +66,33 @@ object Backup {
                 .mapNotNull { (key, value) -> value?.takeIf { keys[key]?.isInstance(it) == true }?.let { key to it } }
                 .toMap()
         }
-        return LayoutFile.encode(LayoutFile.Contents(layout, mainUser, prefs))
+        return LayoutFile.encode(LayoutFile.Contents(layout, mainUser, prefs, install = InstallId.get(context)))
     }
+
+    /**
+     * Whether [widget], in a file this install exported, is still the widget whose id it
+     * has: bound here, to the same provider in the same profile. Widget ids are never
+     * reused for another widget, but one removed since the export isn't bound any more.
+     */
+    private fun isStillBound(context: Context, widget: StoredItem.Widget): Boolean = runCatching {
+        val info = Widgets.get(context).info(widget.appWidgetId) ?: return false
+        val serial = context.getSystemService(UserManager::class.java).getSerialNumberForUser(info.profile)
+        info.provider?.flattenToString() == widget.provider && serial == widget.userSerial
+    }.getOrDefault(false)
 
     /**
      * Replace the home layout and settings with those of an exported file. False if [text]
      * isn't one (nothing changes then). The layout is taken in as one from another install
-     * (`LauncherPrefs.replaceWithForeign`): widgets come back as *Re-add widget* placeholders.
+     * (`LauncherPrefs.replaceWithForeign`): widgets come back as *Re-add widget* placeholders,
+     * unless this install exported the file and the widget is still bound here: then it
+     * stays as it is (importing your own export doesn't take every widget off home).
      * Settings take effect straight away (every settings instance listens for changes).
      */
     fun import(context: Context, text: String): Boolean {
         val contents = LayoutFile.decode(text) ?: return false
         val layout = runCatching { WorkspaceFormat.decode(contents.layout, WorkspaceFormat.CURRENT) }.getOrNull() ?: return false
-        LauncherPrefs.get(context).replaceWithForeign(layout, contents.mainUser)
+        val ownExport = contents.install != null && contents.install == InstallId.get(context)
+        LauncherPrefs.get(context).replaceWithForeign(layout, contents.mainUser) { widget -> ownExport && isStillBound(context, widget) }
         exportedPrefs.forEach { (file, keys) ->
             val values = contents.prefs[file] ?: return@forEach
             val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
