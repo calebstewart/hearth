@@ -172,6 +172,9 @@ fun <K> Workspace<K>.moveInFolder(folderPos: ItemPos, from: Int, to: Int, key: K
  * item, as in [Workspace.drop], except for a folder, which is refused rather than copied.
  * Folders left with one item are collapsed ([collapseFolders]).
  *
+ * Items for which [mayDock] is false (widgets) never end up in the dock: not dropped there,
+ * and not swapped into the dock slot [key] came from ([Workspace.drop]).
+ *
  * @return the new layout, or null if the drop is refused.
  */
 fun <K> Workspace<K>.dropItem(
@@ -183,11 +186,44 @@ fun <K> Workspace<K>.dropItem(
     intoFolder: Boolean = false,
     span: Span = Span.ONE,
     reflow: Boolean = false,
+    mayDock: (K) -> Boolean = { true },
 ): Workspace<K>? {
     val (base, from) = resolveOrigin(key, origin, folders)
     if (folders.folderId(key) != null && from == null) return null
-    val out = if (intoFolder) base.putInFolder(key, from, to, folders) else base.drop(key, from, to, size, span, reflow)
+    val out = if (intoFolder) base.putInFolder(key, from, to, folders) else base.drop(key, from, to, size, span, reflow, mayDock)
     return out?.collapseFolders(folders)
+}
+
+/**
+ * [dropItem], as the launcher does it: refused (null) if the result would put a second copy
+ * of something in the dock ([addsDockDuplicate]) or an item that may not be there (a widget,
+ * [mayDock]) in the dock ([putsUndockableInDock]). The outcome is checked as well as the
+ * rules [dropItem] follows, so no way of getting there is missed.
+ */
+fun <K> Workspace<K>.checkedDrop(
+    key: K,
+    origin: ItemOrigin,
+    to: ItemPos,
+    size: GridSize,
+    folders: FolderRules<K>,
+    intoFolder: Boolean = false,
+    span: Span = Span.ONE,
+    reflow: Boolean = false,
+    mayDock: (K) -> Boolean = { true },
+): Workspace<K>? =
+    dropItem(key, origin, to, size, folders, intoFolder, span, reflow, mayDock)
+        ?.takeUnless { addsDockDuplicate(it, folders) || putsUndockableInDock(it, mayDock) }
+
+/**
+ * Whether going from this layout to [after] puts an item that may not be in the dock
+ * ([mayDock] false: a widget) there. One that already was in the dock (stored that way by
+ * something else) doesn't count, so it can still be moved within the dock or out of it.
+ */
+fun <K> Workspace<K>.putsUndockableInDock(after: Workspace<K>, mayDock: (K) -> Boolean): Boolean {
+    val docked = after.inContainer(Container.Dock).filterNot { mayDock(it.key) }
+    if (docked.isEmpty()) return false
+    val before = inContainer(Container.Dock).mapTo(HashSet()) { it.key }
+    return docked.any { it.key !in before }
 }
 
 /**

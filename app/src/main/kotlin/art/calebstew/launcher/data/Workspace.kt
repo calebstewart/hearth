@@ -116,6 +116,8 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
      *   (from the drawer, a suggestion or the widget picker).
      * @param span the item's size if it is new; a moved item keeps its own span.
      * @param reflow whether items in the way on a home page may move aside ([Workspace.reflow]).
+     * @param mayDock whether an item may be in the dock (false for widgets): [key] isn't
+     *   dropped there, and an item in the way isn't swapped into the dock slot [key] came from.
      * @return the new layout, or null if there's nowhere to put it.
      *
      * Rules (with [reflow], as on Pixel; without it, simplified):
@@ -126,12 +128,22 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
      *    on that page, if they all can ([Workspace.reflow]);
      *  - the area is taken by exactly one item of the same size at exactly that position,
      *    and the item came from somewhere else: the two swap. For apps and shortcuts this is
-     *    the usual swap; two widgets of the same size swap too;
+     *    the usual swap; two widgets of the same size swap too. Not if that would put the
+     *    item in the way in the dock and it may not go there ([mayDock]: a 1×1 widget);
      *  - otherwise (an icon dropped on a widget, a widget dropped on icons, a new item on an
      *    occupied cell): the item goes to the nearest free area on the same page (or in the
      *    dock), or the drop is rejected if there is none.
      */
-    fun drop(key: K, from: ItemPos?, to: ItemPos, size: GridSize, span: Span = Span.ONE, reflow: Boolean = false): Workspace<K>? {
+    fun drop(
+        key: K,
+        from: ItemPos?,
+        to: ItemPos,
+        size: GridSize,
+        span: Span = Span.ONE,
+        reflow: Boolean = false,
+        mayDock: (K) -> Boolean = { true },
+    ): Workspace<K>? {
+        if (to.container == Container.Dock && !mayDock(key)) return null
         val source = from?.let { f -> items.firstOrNull { it.pos == f && it.key == key } }
         val itemSpan = source?.span ?: span
         if (!size.contains(to, itemSpan)) return null
@@ -146,7 +158,8 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
         return when {
             occupants.isEmpty() -> placeAt(to)
             source != null && occupant != null && occupant.pos == to && occupant.span == itemSpan &&
-                size.contains(source.pos, occupant.span) -> Workspace(
+                size.contains(source.pos, occupant.span) &&
+                (source.pos.container != Container.Dock || mayDock(occupant.key)) -> Workspace(
                 items.map {
                     when {
                         it === source -> PlacedItem(key, to, itemSpan)
