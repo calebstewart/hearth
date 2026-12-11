@@ -100,6 +100,14 @@
             </intent-filter>
         </activity>
 
+        <!-- At a Glance's settings: "Customise At a Glance" in the home menu, or Home settings. -->
+        <activity
+            android:name=".GlanceSettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_glance"
+            android:taskAffinity="art.calebstew.launcher.settings"
+            android:theme="@style/Theme.Launcher.Settings" />
+
         <!-- Shortcuts and widgets other apps ask to pin to the home screen
              (LauncherApps.PinItemRequest). Only the default home app receives these. -->
         <activity

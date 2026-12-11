@@ -499,3 +499,9 @@ class FakeCalendarProvider : ContentProvider() {
         @Volatile var title: String? = null
     }
 }
+
+/** A node whose click action has [label] (its onClickLabel, as TalkBack announces it). */
+fun hasClickLabel(label: String) = androidx.compose.ui.test.SemanticsMatcher("has the click label \"$label\"") { node ->
+    androidx.compose.ui.semantics.SemanticsActions.OnClick in node.config &&
+        node.config[androidx.compose.ui.semantics.SemanticsActions.OnClick].label == label
+}
