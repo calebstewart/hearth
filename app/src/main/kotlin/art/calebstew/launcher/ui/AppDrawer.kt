@@ -116,6 +116,13 @@ import art.calebstew.launcher.data.DrawerTab
 import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.WorkProfileState
 import art.calebstew.launcher.data.drawerPages
+import art.calebstew.launcher.BackgroundFailures
+import art.calebstew.launcher.data.SectionLetters
+import art.calebstew.launcher.data.drawerIndex
+import art.calebstew.launcher.data.fallbackLetter
+import androidx.compose.ui.semantics.heading
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import art.calebstew.launcher.data.mayPlaceOnHome
 import art.calebstew.launcher.data.searchFindsPrivateSpace
 import art.calebstew.launcher.data.searchable
@@ -184,6 +191,14 @@ fun AppDrawer(
     val pages = remember(apps, work, private) { drawerPages(apps, AppEntry::profile, work, private) }
     val tabs = remember(pages) { pages.map { it.tab } }
     SideEffect { content.tabs = tabs }
+
+    // Each app's fast scroller letter, from the user's locales: worked out off the main thread
+    // (building ICU's index takes a while). Until then, names get their first letter.
+    val locales = LocalConfiguration.current.locales
+    val letters by produceState(emptyMap<AppKey, String>(), apps, locales) {
+        value = withContext(Dispatchers.Default) { sectionLetters(apps, List(locales.size()) { locales[it] }) }
+    }
+    val onScrollerTouch: (Boolean) -> Unit = remember(content) { { content.fastScrollerTouched = it } }
 
     // Web suggestions (opt-in): fetched once typing pauses; a newer query cancels the request.
     // Nothing is sent while the query finds private space or its apps, so their names don't
@@ -368,7 +383,7 @@ fun AppDrawer(
                     )
                 }
 
-                pages.size == 1 -> DrawerPageContent(vm, pages.single(), content.grid(DrawerTab.Personal), columns, work)
+                pages.size == 1 -> DrawerPageContent(vm, pages.single(), content.grid(DrawerTab.Personal), columns, work, letters, onScrollerTouch)
 
                 else -> {
                     DrawerTabs(tabs, content.pager, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
@@ -379,7 +394,7 @@ fun AppDrawer(
                         modifier = Modifier.fillMaxSize(),
                     ) { index ->
                         val page = pages[index]
-                        DrawerPageContent(vm, page, content.grid(page.tab), columns, work)
+                        DrawerPageContent(vm, page, content.grid(page.tab), columns, work, letters, onScrollerTouch)
                     }
                 }
             }
@@ -583,12 +598,26 @@ private fun DrawerPageContent(
     state: LazyGridState,
     columns: Int,
     work: WorkProfileState,
+    letters: Map<AppKey, String>,
+    onScrollerTouch: (Boolean) -> Unit,
 ) {
     val suggestions by vm.suggestions.collectAsStateWithLifecycle()
     val hasUsageAccess by vm.hasUsageAccess.collectAsStateWithLifecycle()
     val showSuggestions by vm.settings.drawerSuggestions.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val showPause = page.tab == DrawerTab.Work && work == WorkProfileState.Active
+    val withSuggestions = page.tab == DrawerTab.Personal && showSuggestions
+    val shownSuggestions = if (withSuggestions) suggestions.take(columns) else emptyList()
+
+    // The fast scroller's sections, as grid positions: after whatever the suggestions row adds.
+    // The first app of each letter is a heading, so TalkBack users can jump letter by letter.
+    val locale = LocalConfiguration.current.locales[0]
+    val index = remember(page, letters, locale) { drawerIndex(page) { letters[it.key] ?: fallbackLetter(it.label, locale) } }
+    val lead = if (withSuggestions) suggestionRowItems(shownSuggestions.size, hasUsageAccess) else 0
+    val sections = remember(index, lead) { index.map { ScrollSection(it.label, lead + it.offset) } }
+    val headings = remember(index) { index.mapNotNullTo(HashSet()) { it.first?.key } }
+    val headingModifier = Modifier.semantics { heading() }
+    fun appModifier(app: AppEntry) = if (app.key in headings) headingModifier else Modifier
 
     fun setWorkPaused(paused: Boolean) {
         if (!vm.setWorkPaused(paused)) {
@@ -596,15 +625,20 @@ private fun DrawerPageContent(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        DrawerGrid(state, columns, extraBottomPadding = if (showPause) 88.dp else 0.dp) {
-            if (page.tab == DrawerTab.Personal && showSuggestions) {
-                suggestionRow(vm, suggestions.take(columns), hasUsageAccess)
-            }
+    val extraBottom = if (showPause) 88.dp else 0.dp
+    FastScrollerBox(
+        grid = state,
+        sections = sections,
+        bottomPadding = DrawerBottomInsets.asPaddingValues().calculateBottomPadding() + extraBottom,
+        onTouch = onScrollerTouch,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        DrawerGrid(state, columns, extraBottomPadding = extraBottom) {
+            if (withSuggestions) suggestionRow(vm, shownSuggestions, hasUsageAccess)
             for (section in page.sections) {
                 when (section) {
                     is DrawerSection.Apps -> items(section.apps, key = { "a:" + it.key }) { app ->
-                        AppIcon(app, vm, menuActions = drawerMenu(vm, app), dragSource = drawerDragSource(app))
+                        AppIcon(app, vm, modifier = appModifier(app), menuActions = drawerMenu(vm, app), dragSource = drawerDragSource(app))
                     }
                     DrawerSection.WorkPaused -> item(span = { GridItemSpan(maxLineSpan) }, key = "work-paused") {
                         WorkPausedMessage(onUnpause = { setWorkPaused(false) })
@@ -663,6 +697,22 @@ private fun DrawerGrid(
             .padding(horizontal = 8.dp),
         content = content,
     )
+}
+
+/** How many grid items [suggestionRow] adds for [suggestions] apps. */
+private fun suggestionRowItems(suggestions: Int, hasUsageAccess: Boolean): Int =
+    suggestions + (if (!hasUsageAccess) 1 else 0) + (if (suggestions > 0 || !hasUsageAccess) 1 else 0)
+
+/**
+ * Each app's fast scroller letter ([SectionLetters]) for [locales]. Never throws: a failure is
+ * reported, and the drawer falls back to first letters.
+ */
+private fun sectionLetters(apps: List<AppEntry>, locales: List<java.util.Locale>): Map<AppKey, String> = try {
+    val letters = SectionLetters(locales)
+    apps.associate { it.key to letters.letterOf(it.label) }
+} catch (e: Exception) {
+    BackgroundFailures.report("AppDrawer", "Couldn't work out the drawer's section letters", e)
+    emptyMap()
 }
 
 private fun LazyGridScope.suggestionRow(vm: LauncherViewModel, suggestions: List<AppEntry>, hasUsageAccess: Boolean) {

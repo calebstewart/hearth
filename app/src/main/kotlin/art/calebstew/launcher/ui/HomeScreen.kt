@@ -56,6 +56,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -83,6 +84,7 @@ import art.calebstew.launcher.data.UnavailableReason
 import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.data.ItemOrigin
 import art.calebstew.launcher.data.WorkspaceItem
+import art.calebstew.launcher.data.glance.GlanceSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -328,10 +330,12 @@ fun HomeScreen(
                         isListAtTop = { drawerContent.isAtTop },
                         // Also while a widget is selected (its handles take vertical drags; a
                         // touch elsewhere deselects it first, below), on a widget's list,
-                        // which scrolls instead, and while a folder is open (it scrolls too).
+                        // which scrolls instead, while a folder is open (it scrolls too), and on
+                        // the drawer's fast scroller.
                         isIconHeld = {
                             drag.iconHeld || drag.session != null ||
                                 widgetUi.selection != WidgetSelection.None || drag.scrollableWidgetTouched ||
+                                drawerContent.fastScrollerTouched ||
                                 folderUi.openId != null || pickerOpen
                         },
                         shadeTriggerPx = shadeTrigger,
@@ -447,6 +451,9 @@ private const val FOLDER_HOVER_MS = 250L
 /** How close to an icon's centre the finger must be to count as over it (for folders). */
 private val FOLDER_HOVER_RADIUS = 28.dp
 
+/** The top area's height with At a Glance off: room for the drop targets' pills. */
+private val GLANCE_OFF_HEIGHT = 64.dp
+
 @Composable
 private fun HomeContent(
     vm: LauncherViewModel,
@@ -461,8 +468,16 @@ private fun HomeContent(
 ) {
     val drag = LocalDragController.current
     var menuOpen by remember { mutableStateOf(false) }
+    // Opened from At a Glance: the menu offers *Customise At a Glance* too.
+    var menuFromGlance by remember { mutableStateOf(false) }
     val openMenu = {
         onLongPressBackground()
+        menuFromGlance = false
+        menuOpen = true
+    }
+    val openGlanceMenu = {
+        onLongPressBackground()
+        menuFromGlance = true
         menuOpen = true
     }
     // The detector below is never restarted: it calls the latest one (#103).
@@ -500,7 +515,7 @@ private fun HomeContent(
                 // and the grid gets the full height (icons shrink, labels go if they don't fit).
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     Column(Modifier.fillMaxHeight().fillMaxWidth(LANDSCAPE_SIDE_FRACTION)) {
-                        TopArea(vm, onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
+                        TopArea(vm, onLongPress = openGlanceMenu, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.weight(1f))
                         Dock(vm, dockModifier)
                     }
@@ -514,7 +529,7 @@ private fun HomeContent(
                     }
                 }
             } else {
-                TopArea(vm, onLongPress = openMenu, modifier = Modifier.fillMaxWidth())
+                TopArea(vm, onLongPress = openGlanceMenu, modifier = Modifier.fillMaxWidth())
 
                 HomePager(
                     vm,
@@ -542,6 +557,9 @@ private fun HomeContent(
         Box(Modifier.align(Alignment.Center)) {
             if (menuOpen) DismissOnHome { menuOpen = false }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                if (menuFromGlance) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.customise_glance)) }, onClick = { menuOpen = false; vm.actions.openGlanceSettings() })
+                }
                 DropdownMenuItem(text = { Text(stringResource(R.string.wallpaper_and_style)) }, onClick = { menuOpen = false; vm.actions.openWallpaperPicker() })
                 DropdownMenuItem(text = { Text(stringResource(R.string.widgets)) }, onClick = { menuOpen = false; onWidgets() })
                 DropdownMenuItem(text = { Text(stringResource(R.string.home_settings)) }, onClick = { menuOpen = false; vm.actions.openLauncherSettings() })
@@ -844,7 +862,8 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
 
 /**
  * Top of the home screen: At a Glance normally; long-pressing its text opens the home menu
- * ([onLongPress]), like the background. While something is dragged, the date fades out and
+ * ([onLongPress]), like the background. With At a Glance switched off in settings, just a
+ * strip for the drop targets. While something is dragged, the date fades out and
  * drop targets take its place, as on Pixel ([topTargets]): *Remove* (or *Cancel* for a new
  * placement), and for an app *App info* and, if it can be uninstalled, *Uninstall*. Each
  * takes an equal share of the area; the one under the finger is highlighted, with a tick.
@@ -873,13 +892,23 @@ private fun TopArea(vm: LauncherViewModel, onLongPress: () -> Unit, modifier: Mo
         if (hovered != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
     }
 
+    val context = LocalContext.current
+    val glance = remember(context) { GlanceSettings(context) }
+    val glanceOn by glance.enabled.collectAsStateWithLifecycle()
+
     Box(modifier) {
-        AtAGlance(
-            onLongPress = onLongPress,
-            modifier = Modifier
-                .padding(horizontal = 24.dp, vertical = 24.dp)
-                .graphicsLayer { alpha = 1f - targetsAlpha },
-        )
+        if (glanceOn) {
+            AtAGlance(
+                onLongPress = onLongPress,
+                modifier = Modifier
+                    .padding(horizontal = 24.dp, vertical = 24.dp)
+                    .graphicsLayer { alpha = 1f - targetsAlpha },
+            )
+        } else {
+            // At a Glance off: the grid gets its space, all but a strip for the drop targets.
+            // (Kept rather than appearing with a drag, which would move the grid under the finger.)
+            Spacer(Modifier.fillMaxWidth().height(GLANCE_OFF_HEIGHT))
+        }
         if (targetsAlpha > 0f) {
             Row(
                 Modifier

@@ -8,7 +8,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - Home screen: At a Glance, a 5×5 app grid, a five-slot dock, and a search pill.
 - **At a Glance** (see below): the date (tap for your calendar), your next calendar event in
   the next few hours (tap to open it), the current weather (tap for the forecast), a running timer, the next alarm,
-  Do Not Disturb, and what's playing.
+  Do Not Disturb, and what's playing. Turn it off, or any of its items, in its settings
+  (long-press it → *Customise At a Glance*).
 - Drag and drop: long-press any icon (home, dock, drawer or suggestion) and move it to
   place it on the home grid or dock. **Reflow**, as on Pixel: hold it over occupied home
   cells (anywhere but an icon's middle, which is for folders) and, after a moment, the items
@@ -57,6 +58,15 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   pill is the drawer's search box: swiping pulls it up and uncovers the drawer under it, and
   tapping it opens the drawer ready to type, as on Pixel. Swipe down on home pulls the
   notification shade.
+- **Fast scroller** in the drawer, as on Pixel: a thin track along the edge (the right, or
+  the left in right-to-left languages) shows while the list scrolls. Drag along that edge to
+  jump letter by letter, with a bubble showing the letter and a tick at each change. Letters
+  follow your language's alphabet and sort order (accents with their letter, Swedish Å Ä Ö
+  after Z, Chinese by pinyin, Japanese by kana row); names starting with a digit, symbol or
+  emoji go under #, and private space is one section with a lock. It works on the Personal
+  and Work tabs and is hidden while searching; taps on icons under the edge still open them,
+  and swiping down from the edge scrolls rather than closing the drawer. With TalkBack, the
+  first app of each letter is a heading, so heading navigation jumps letter by letter.
 - **Unified search** (see below): "Search your phone and more" shows a calculator result,
   matching apps and app shortcuts, matching contacts (if turned on), then a *Search “…” on
   Google* row and, if turned on, Google's search suggestions. The pill has mic (voice
@@ -119,7 +129,7 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - **Home settings** (long-press the home background, or the gear on Hearth's App info page):
   grid size (4×4 to 5×6), adding new apps to home, dock and drawer suggestion toggles,
   swipe-down for notifications, home screen rotation, restoring hidden suggestions, Usage
-  access, notification dots, calendar access, weather location and units, web search
+  access, notification dots, At a Glance (its own page, see below), web search
   suggestions, contacts in search, wallpaper and default home app.
 - **Add app icons to home screen** (on by default, as on Pixel; Home settings): a newly
   installed personal or work app gets an icon in the first free home cell (on a new page if
@@ -270,14 +280,26 @@ While you type, they make way for a button that clears the search.
 
 ## At a Glance
 
-Each line is optional and only appears once it is set up:
+**Settings**: long-press At a Glance → *Customise At a Glance* (or Home settings → *At a
+Glance*). *Show At a Glance* turns the whole thing off: home drops it, and the grid takes
+its space except for a strip at the top where the drag targets (*Remove*, *App info*,
+*Uninstall*) appear, kept so that the grid doesn't move when a drag starts. Below that, a
+switch for each item (all on by default): calendar event, weather, next alarm, timer, Do
+Not Disturb and now playing, each with its own settings underneath while it's on. The date
+always shows while At a Glance does. An item switched off isn't just hidden: nothing runs
+for it (no calendar observer or query, weather fetch, alarm or Do Not Disturb receiver,
+media session listener, or timer reading in the notification listener). The one overlap:
+the timer also watches the next alarm, to tell a clock app's alarm notification from a timer.
+These switches are in exported layout files.
+
+Each line is optional and only appears once it is set up (and switched on):
 
 - **Date**: always shown. Tap it to open your calendar app.
-- **Next event**: needs calendar access (Home settings → *Calendar*). Shows the next timed
+- **Next event**: needs calendar access (At a Glance settings → *Calendar access*). Shows the next timed
   event starting in the next 3 hours (or started in the last 10 minutes), skipping all-day,
   declined and cancelled ones, as "Standup in 15 min" or "Lunch at 12:30 PM". Tap it to open the
   event. Events are read on the device from the system calendar provider.
-- **Weather**: off until you pick a city (Home settings → *Weather location*). It comes from
+- **Weather**: off until you pick a city (At a Glance settings → *Weather location*). It comes from
   [Open-Meteo](https://open-meteo.com), which needs no account or API key. There is no
   location permission: the city search sends what you type to Open-Meteo's geocoding API, and
   weather requests send the chosen place's coordinates rounded to about 1 km. The reading is
@@ -290,7 +312,7 @@ Each line is optional and only appears once it is set up:
   *More on Google* in the sheet searches Google for the place's weather (in the Google app when
   it's installed, else a browser). There's no standard intent for "the weather app", so Hearth
   doesn't guess at one.
-- **Running timer**: needs notification access (Home settings → *Notification dots*). Shows
+- **Running timer**: needs notification access (At a Glance settings → *Notification access*, or Home settings → *Notification dots*). Shows
   a timer icon and "4:32 left", counting down each second; tap it to open the clock app.
   Best effort, since there's no API for other apps' timers: it reads the clock app's ongoing
   notification, and counts it when it comes from a known clock app (Google Clock, AOSP
@@ -379,7 +401,7 @@ prefs files (`res/xml/data_extraction_rules.xml`):
 
 - `launcher`: the home layout (pages, dock, folders, widgets' places);
 - `settings`: Home settings (grid, suggestions, icons, hidden suggestions, search options);
-- `glance`: At a Glance settings, including the weather location.
+- `glance`: At a Glance settings, including the weather location and which items show.
 
 Nothing else is backed up: the widget host's state (adds in progress, measured cell sizes),
 safe mode's crash record, the apps already seen by auto-add (`seen_apps`: restored, every

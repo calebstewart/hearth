@@ -2,6 +2,7 @@ package art.calebstew.launcher
 
 import android.content.Intent
 import android.os.UserHandle
+import android.provider.CalendarContract
 import android.os.UserManager
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.geometry.Offset
@@ -38,6 +39,7 @@ import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.PlacedItem
 import art.calebstew.launcher.data.Span
 import art.calebstew.launcher.data.StoredItem
+import art.calebstew.launcher.data.glance.GlanceSettings
 import art.calebstew.launcher.notifications.MAX_SHOWN
 import art.calebstew.launcher.notifications.NotificationDotsService
 import org.junit.After
@@ -51,6 +53,7 @@ import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import java.util.Collections
@@ -204,6 +207,7 @@ class HomeSmokeTest(private val env: Env) {
         assertEquals(if (env.dockFull) 5 else 2, vm.dock.value.count { it.pinned })
         assertGone("Drawer tabs", compose.onAllNodesWithText(string(R.string.tab_personal)))
         checkGlance()
+        checkGlanceOff()
         if (env.notifications) checkNotificationMenu(scenario)
 
         // A folder opened, then closed with back.
@@ -273,6 +277,33 @@ class HomeSmokeTest(private val env: Env) {
         val dnd = compose.onAllNodesWithContentDescription(string(R.string.glance_dnd_description))
         if (env.extras) assertShown("Next alarm", alarm) else assertGone("Next alarm", alarm)
         if (env.extras) assertShown("Do Not Disturb", dnd) else assertGone("Do Not Disturb", dnd)
+    }
+
+    /**
+     * Long-pressing At a Glance opens the home menu with *Customise At a Glance* (#117).
+     * Switched off in settings, At a Glance goes from home, calendar observer and all; back
+     * on, it returns.
+     */
+    private fun checkGlanceOff() {
+        val date = { compose.onAllNodes(hasClickLabel(string(R.string.open_calendar))) }
+        val customise = { compose.onAllNodesWithText(string(R.string.customise_glance)) }
+        date()[0].performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.waitForIdle()
+        assertShown("Customise At a Glance", customise())
+        backToPopup()
+        assertGone("Customise At a Glance", customise())
+
+        val glance = GlanceSettings(app)
+        val observers = { compose.runOnIdle { shadowOf(app.contentResolver).getContentObservers(CalendarContract.CONTENT_URI).size } }
+        glance.setEnabled(false)
+        compose.waitForIdle()
+        assertGone("At a Glance", date())
+        assertGone("Next alarm", compose.onAllNodesWithContentDescription(string(R.string.glance_alarm_description).substringBefore("%"), substring = true))
+        assertEquals(0, observers())
+        glance.setEnabled(true)
+        compose.waitForIdle()
+        assertShown("At a Glance", date())
+        if (env.calendar) compose.waitUntil(LOAD_TIMEOUT_MS) { count(compose.onAllNodesWithText(EVENT, substring = true)) > 0 }
     }
 
     /**
@@ -400,6 +431,8 @@ class HomeSmokeTest(private val env: Env) {
         compose.onAllNodes(isRoot())[0].performTouchInput { longClick(Offset(4f, 4f)) }
         compose.waitForIdle()
         assertShown("Home menu", compose.onAllNodesWithText(string(R.string.wallpaper_and_style)))
+        // Only a long-press on At a Glance offers to customise it.
+        assertGone("Customise At a Glance", compose.onAllNodesWithText(string(R.string.customise_glance)))
         homePressed(scenario)
         assertGone("Home menu after Home", compose.onAllNodesWithText(string(R.string.wallpaper_and_style)))
     }
