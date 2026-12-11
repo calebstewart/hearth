@@ -12,10 +12,10 @@ private const val TAG = "WeatherClient"
 
 /** Talks to Open-Meteo over HTTPS. Only coordinates (rounded) and search text are sent. */
 class WeatherClient {
-    /** Current weather at [location], or null if the request failed. */
-    suspend fun current(location: WeatherLocation, nowMillis: Long = System.currentTimeMillis()): CurrentWeather? =
+    /** Current weather and the forecast at [location] (one request), or null if it failed. */
+    suspend fun reading(location: WeatherLocation, nowMillis: Long = System.currentTimeMillis()): WeatherReading? =
         try {
-            OpenMeteo.parseForecast(get(OpenMeteo.forecastUrl(location)), nowMillis)
+            OpenMeteo.parseReading(get(OpenMeteo.forecastUrl(location)), nowMillis)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -58,9 +58,9 @@ class WeatherRepository(
         val location = settings.location.value ?: return
         if (!WeatherCachePolicy.shouldFetch(settings.weather.value, settings.lastAttemptMillis, nowMillis)) return
         settings.lastAttemptMillis = nowMillis
-        val weather = client.current(location, nowMillis) ?: return
+        val reading = client.reading(location, nowMillis) ?: return
         // The location may have changed while we were waiting; that reading is for the old one.
-        if (settings.location.value == location) settings.saveWeather(weather)
+        if (settings.location.value == location) settings.saveWeather(reading.current, reading.forecast)
     }
 
     fun nextCheckDelay(nowMillis: Long = System.currentTimeMillis()): Long =

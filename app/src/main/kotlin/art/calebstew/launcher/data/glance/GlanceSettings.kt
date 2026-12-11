@@ -74,19 +74,31 @@ class GlanceSettings(context: Context) {
         }
         remove(KEY_LAST_ATTEMPT)
         remove(KEY_WEATHER_AT)
+        remove(KEY_FORECAST)
     }
 
     fun setUnit(unit: TemperatureUnit) = prefs.edit { putString(KEY_UNIT, unit.name) }
 
-    fun saveWeather(weather: CurrentWeather) {
+    /** Save a reading with its [forecast] (replacing the old one, or clearing it if null). */
+    fun saveWeather(weather: CurrentWeather, forecast: WeatherForecast? = null) {
         _weather.value = weather
+        // The reading matters more than the forecast: failing to encode only drops the latter.
+        val encoded = forecast?.let { runCatching { it.encode() }.getOrNull() }
         prefs.edit {
+            if (encoded != null) putString(KEY_FORECAST, encoded) else remove(KEY_FORECAST)
             putLong(KEY_TEMP, weather.temperatureC.toRawBits())
             putString(KEY_CONDITION, weather.condition.name)
             putBoolean(KEY_IS_DAY, weather.isDay)
             putLong(KEY_WEATHER_AT, weather.fetchedAtMillis)
         }
     }
+
+    /**
+     * The forecast saved with [weather], or null (none yet, or unreadable). Decoded on each
+     * call rather than at start-up: only the forecast sheet needs it.
+     */
+    fun forecast(): WeatherForecast? =
+        WeatherForecast.decode(runCatching { prefs.getString(KEY_FORECAST, null) }.getOrNull())
 
     /** Whether to show Fahrenheit: the setting, or the locale's preference (Android 14+ regional preferences) on Automatic. */
     fun useFahrenheit(unit: TemperatureUnit = this.unit.value): Boolean = when (unit) {
@@ -136,7 +148,7 @@ class GlanceSettings(context: Context) {
         const val PREFS = "glance"
 
         /** The cached weather reading (for the location it was fetched for). */
-        val CACHE_KEYS: Set<String> get() = setOf(KEY_TEMP, KEY_CONDITION, KEY_IS_DAY, KEY_WEATHER_AT, KEY_LAST_ATTEMPT)
+        val CACHE_KEYS: Set<String> get() = setOf(KEY_TEMP, KEY_CONDITION, KEY_IS_DAY, KEY_WEATHER_AT, KEY_LAST_ATTEMPT, KEY_FORECAST)
 
         /** Keys that describe this device rather than the user's settings ([CACHE_KEYS] too): not exported or imported. */
         val DEVICE_KEYS: Set<String> get() = CACHE_KEYS + KEY_CALENDAR_ASKED
@@ -162,6 +174,7 @@ class GlanceSettings(context: Context) {
         private const val KEY_CONDITION = "weather_condition"
         private const val KEY_IS_DAY = "weather_is_day"
         private const val KEY_WEATHER_AT = "weather_fetched_at"
+        private const val KEY_FORECAST = "weather_forecast"
         private const val KEY_LAST_ATTEMPT = "weather_last_attempt"
         private const val KEY_CALENDAR_ASKED = "calendar_permission_asked"
     }
