@@ -125,6 +125,15 @@ class ShortcutSyncTest {
         assertEquals(setOf("a"), idsToPin(pinnedNow = setOf("a"), placed = setOf("a"), id = "a"))
     }
 
+    @Test
+    fun `shortcuts pinned for a refused undo are unpinned, keeping the app's other pins`() {
+        assertEquals(setOf("a", "b"), idsAfterUnpin(pinnedNow = setOf("a", "b", "x", "y"), placed = setOf("b"), ids = setOf("x", "y")))
+        // One of them still placed (another copy): it stays pinned.
+        assertEquals(setOf("a", "x"), idsAfterUnpin(pinnedNow = setOf("a", "x", "y"), placed = setOf("x"), ids = setOf("x", "y")))
+        // The pinned ones can't be read: the placed ones.
+        assertEquals(setOf("b"), idsAfterUnpin(pinnedNow = null, placed = setOf("b"), ids = setOf("x")))
+    }
+
     // A layout taken in from another install (#101)
 
     @Test

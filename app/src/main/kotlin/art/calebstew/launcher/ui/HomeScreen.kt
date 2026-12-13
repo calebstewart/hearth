@@ -357,11 +357,13 @@ fun HomeScreen(
         val offer = undo ?: return@LaunchedEffect
         val result = snackbar.showSnackbar(removedMessage, actionLabel = undoLabel, duration = SnackbarDuration.Short)
         if (result == SnackbarResult.ActionPerformed) {
-            when (val page = vm.undoRemoval(offer)) {
-                null -> Toast.makeText(context, R.string.undo_failed, Toast.LENGTH_SHORT).show()
-                -1 -> Unit // the dock
-                else -> pages.showAfterDrop(page)
+            val undone = vm.undoRemoval(offer)
+            when {
+                undone == null -> Toast.makeText(context, R.string.undo_failed, Toast.LENGTH_SHORT).show()
+                undone.someShortcutsDropped -> Toast.makeText(context, R.string.undo_some_shortcuts_dropped, Toast.LENGTH_SHORT).show()
             }
+            // -1: the dock.
+            if (undone != null && undone.page != -1) pages.showAfterDrop(undone.page)
         } else {
             vm.dismissUndo(offer)
         }

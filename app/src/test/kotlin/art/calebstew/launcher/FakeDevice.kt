@@ -409,6 +409,12 @@ object FakeSystem {
     val quiet: MutableSet<UserHandle> = ConcurrentHashMap.newKeySet()
     val shortcuts = CopyOnWriteArrayList<ShortcutInfo>()
 
+    /** Packages whose shortcuts home can't pin (as for a locked profile: pinShortcuts throws). */
+    val pinRefused: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Each pinShortcuts call home made: the package and the ids it set pinned, in order. */
+    val pinCalls = CopyOnWriteArrayList<Pair<String, Set<String>>>()
+
     /** What home started through LauncherApps: apps, apps' details in settings, and shortcuts (by id). */
     val launched = CopyOnWriteArrayList<ComponentName>()
     val appDetails = CopyOnWriteArrayList<ComponentName>()
@@ -418,6 +424,8 @@ object FakeSystem {
         profileTypes.clear()
         quiet.clear()
         shortcuts.clear()
+        pinRefused.clear()
+        pinCalls.clear()
         launched.clear()
         appDetails.clear()
         startedShortcuts.clear()
@@ -454,6 +462,14 @@ class LauncherAppsShadow : ShadowLauncherApps() {
         return FakeSystem.shortcuts.filter {
             it.userHandle == user && (pkg == null || it.`package` == pkg) && (ids == null || it.id in ids) && wanted(it)
         }
+    }
+
+    /** Recorded ([FakeSystem.pinCalls]); throws for a package in [FakeSystem.pinRefused]. */
+    @Implementation
+    override fun pinShortcuts(packageName: String, shortcutIds: List<String>, user: UserHandle) {
+        check(packageName !in FakeSystem.pinRefused) { "can't pin shortcuts of $packageName" }
+        FakeSystem.pinCalls += packageName to shortcutIds.toSet()
+        super.pinShortcuts(packageName, shortcutIds, user)
     }
 
     @Implementation

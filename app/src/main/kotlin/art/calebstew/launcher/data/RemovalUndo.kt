@@ -94,3 +94,18 @@ fun <K> Workspace<K>.restoreRemoval(removal: Removal<K>, size: GridSize, folders
         ?: return null
     return Workspace(base.items + placed.copy(pos = at))
 }
+
+/**
+ * [removal][this] without [dropped], items that can't go back (shortcuts that couldn't be
+ * pinned again, #164). A removed folder keeps its other items, in order, with its id and
+ * name; left with one, it turns back into that item as any folder does ([collapseFolders]).
+ * Null if nothing would be left: the item itself is dropped, or every item of the folder.
+ */
+fun <K> Removal<K>.without(dropped: Set<K>, folders: FolderRules<K>): Removal<K>? {
+    if (dropped.isEmpty()) return this
+    val children = folders.childrenOf(placed.key)
+    if (index != null || children == null) return takeIf { restoredKeys(folders).none { it in dropped } }
+    val kept = children.filterNot { it in dropped }
+    if (kept.isEmpty()) return null
+    return if (kept.size == children.size) this else copy(placed = placed.copy(key = folders.withChildren(placed.key, kept)))
+}
