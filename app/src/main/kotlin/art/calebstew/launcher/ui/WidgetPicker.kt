@@ -158,7 +158,7 @@ fun WidgetPicker(
     filter: WidgetPickerFilter? = null,
 ) {
     val drag = LocalDragController.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberLauncherHaptics()
     val focusManager = LocalFocusManager.current
     val changed by vm.widgets.providersChanged.collectAsStateWithLifecycle()
     val groups by produceState<List<WidgetGroup>?>(null, changed) { value = vm.widgetProviders() }
@@ -197,7 +197,7 @@ fun WidgetPicker(
             onDropped = { target ->
                 val pos = (target as? DropTarget.Cell)?.pos?.takeIf { it.container == Container.Home }
                 if (pos != null) {
-                    haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                    haptics.perform(HapticEvent.Drop)
                     currentPick(info, pos)
                 }
             },

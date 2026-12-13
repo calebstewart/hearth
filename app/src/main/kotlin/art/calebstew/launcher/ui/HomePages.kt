@@ -19,19 +19,27 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
+import art.calebstew.launcher.R
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withContext
 
@@ -136,19 +144,52 @@ fun WallpaperScroll(pages: HomePages) {
     }
 }
 
+/** How long the page dots stay after the pages come to rest on another page. */
+internal const val PAGE_DOTS_AFTER_CHANGE_MS = 1_000L
+
 /**
  * Page dots, shown only while swiping between pages or dragging an icon (and briefly after),
- * so they don't clutter the home screen.
+ * and for [PAGE_DOTS_AFTER_CHANGE_MS] after the pages come to rest on another page (Home
+ * going back to the first, a drop showing its page, ...), so they don't clutter the home
+ * screen. [onPageChanged] is called then too (home's haptic tick).
+ *
+ * For screen readers they read "Page N of M", and say it as a polite live region whenever
+ * the pages come to rest on another page (#128). Only then: not as the count changes while
+ * dragging (the spare page), nor as they first show.
  */
 @Composable
-fun PageIndicator(pages: HomePages, active: () -> Boolean, modifier: Modifier = Modifier) {
-    val visible by remember(pages) { derivedStateOf { pages.count > 1 && (pages.pager.isScrollInProgress || active()) } }
+fun PageIndicator(pages: HomePages, active: () -> Boolean, modifier: Modifier = Modifier, onPageChanged: () -> Unit = {}) {
+    val resources = LocalContext.current.resources
+    fun describe(page: Int) = resources.getString(R.string.home_page, page + 1, pages.count.coerceAtLeast(page + 1))
+    var afterChange by remember(pages) { mutableStateOf(false) }
+    var description by remember(pages) { mutableStateOf(describe(pages.pager.settledPage)) }
+    val currentOnPageChanged by rememberUpdatedState(onPageChanged)
+    LaunchedEffect(pages) {
+        snapshotFlow { pages.pager.settledPage }.drop(1).collectLatest { page ->
+            description = describe(page)
+            currentOnPageChanged()
+            afterChange = true
+            delay(PAGE_DOTS_AFTER_CHANGE_MS)
+            afterChange = false
+        }
+    }
+    val visible by remember(pages) {
+        derivedStateOf { pages.count > 1 && (pages.pager.isScrollInProgress || active() || afterChange) }
+    }
     val alpha by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = if (visible) tween(150) else tween(300, delayMillis = 600),
+        animationSpec = if (visible) tween(150) else tween(300, delayMillis = 300),
         label = "pageDots",
     )
-    Box(modifier.graphicsLayer { this.alpha = alpha }, contentAlignment = Alignment.Center) {
+    Box(
+        modifier
+            .semantics {
+                contentDescription = description
+                liveRegion = LiveRegionMode.Polite
+            }
+            .graphicsLayer { this.alpha = alpha },
+        contentAlignment = Alignment.Center,
+    ) {
         if (alpha > 0f) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 repeat(pages.count) { page ->

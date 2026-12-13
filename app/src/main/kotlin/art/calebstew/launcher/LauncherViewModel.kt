@@ -60,6 +60,11 @@ import art.calebstew.launcher.data.folderAt
 import art.calebstew.launcher.data.moveInFolder
 import art.calebstew.launcher.data.removeDeep
 import art.calebstew.launcher.data.removeFromFolder
+import art.calebstew.launcher.data.Removal
+import art.calebstew.launcher.data.removalAt
+import art.calebstew.launcher.data.removalFromFolder
+import art.calebstew.launcher.data.restoreRemoval
+import art.calebstew.launcher.data.restoredKeys
 import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.HiddenApp
 import art.calebstew.launcher.data.PillApp
@@ -701,12 +706,101 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         return page.takeIf { ok }
     }
 
-    /** Take the item at [pos] off the workspace (a shortcut is also unpinned; a folder goes with its items). */
-    fun remove(pos: ItemPos) = prefs.updateWorkspace { it.remove(pos) }
+    /**
+     * Move [item], placed on home at [pos], to home page [page] (one past the last: a new
+     * page), in its first free cell ([Workspace.moveToPage]). For the *Move to page*
+     * accessibility actions (#128). Refused if [item] is no longer at [pos].
+     *
+     * @return the page it went to (renumbered for any empty page the move removed), or null.
+     */
+    fun moveToPage(item: WorkspaceItem, pos: ItemPos, page: Int): Int? {
+        var landed: Int? = null
+        val ok = prefs.updateWorkspace { ws ->
+            if (ws.items.none { it.pos == pos && it.key == item }) return@updateWorkspace null
+            ws.moveToPage(pos, page, grid.value)?.also { landed = it.pageAfterRemovingEmpty(page) }
+        }
+        return landed.takeIf { ok }
+    }
 
-    /** Take item [index] ([item]) out of the folder at [folderPos] and off the workspace. */
-    fun removeFromFolder(folderPos: ItemPos, index: Int, item: WorkspaceItem) =
-        prefs.updateWorkspace { it.removeFromFolder(ItemOrigin.InFolder(folderPos, index), item, prefs.folders) }
+    /**
+     * Take the item at [pos] off the workspace (a shortcut is also unpinned; a folder goes
+     * with its items). Offers to undo it ([undo]) unless it was a widget.
+     */
+    fun remove(pos: ItemPos): Boolean {
+        var removal: Removal<WorkspaceItem>? = null
+        val ok = prefs.updateWorkspace { ws -> ws.also { removal = it.removalAt(pos) }.remove(pos) }
+        if (ok) offerUndo(removal)
+        return ok
+    }
+
+    /** Take item [index] ([item]) out of the folder at [folderPos] and off the workspace. Offers to undo it ([undo]). */
+    fun removeFromFolder(folderPos: ItemPos, index: Int, item: WorkspaceItem): Boolean {
+        val origin = ItemOrigin.InFolder(folderPos, index)
+        var removal: Removal<WorkspaceItem>? = null
+        val ok = prefs.updateWorkspace { ws ->
+            removal = ws.removalFromFolder(origin, item, prefs.folders)
+            ws.removeFromFolder(origin, item, prefs.folders)
+        }
+        if (ok) offerUndo(removal)
+        return ok
+    }
+
+    private val _undo = MutableStateFlow<RemovalUndo?>(null)
+    private var nextUndoId = 0L
+
+    /**
+     * The last *Remove* from home, the dock or a folder, while it can still be undone (#128):
+     * home shows a snackbar with *Undo* for it, then [undoRemoval] or [dismissUndo]. Each
+     * removal replaces the one before.
+     */
+    val undo: StateFlow<RemovalUndo?> = _undo.asStateFlow()
+
+    private fun offerUndo(removal: Removal<WorkspaceItem>?) {
+        // A widget's id is freed as it leaves the layout (see init): it can't come back, so
+        // its removal isn't offered for undo. Nor is anything holding a widget id.
+        val undoable = removal != null &&
+            runCatching { prefs.referencedWidgetIds(Workspace(listOf(removal.placed))).isEmpty() }.getOrDefault(false)
+        _undo.value = if (undoable) RemovalUndo(++nextUndoId, removal!!) else null
+    }
+
+    /**
+     * Put back what [offer] removed, where it was ([restoreRemoval]); pinned shortcuts are
+     * pinned again. Refused (false) if [offer] isn't the current one any more, or it can't
+     * be put back (that would put a second copy in the dock, a shortcut can't be pinned
+     * again, ...).
+     *
+     * @return the home page it went back to (to show), -1 for the dock, or null if refused.
+     */
+    fun undoRemoval(offer: RemovalUndo): Int? {
+        if (_undo.value?.id != offer.id) return null
+        _undo.value = null
+        val removal = offer.removal
+        val keys = removal.restoredKeys(prefs.folders)
+        if (keys.any { it is WorkspaceItem.Resolved && !mayPlace(it.user) }) return null
+        var page: Int? = null
+        val ok = prefs.updateWorkspace { ws ->
+            val out = ws.restoreRemoval(removal, grid.value, prefs.folders)
+                ?.takeUnless { ws.addsDockDuplicate(it, prefs.folders) }
+                ?: return@updateWorkspace null
+            // Unpinned as they left: pinned again, now they have somewhere to go.
+            if (!keys.filterIsInstance<WorkspaceItem.Shortcut>().all { pinned.pin(it.key) }) return@updateWorkspace null
+            // A placed item goes back at the end of the list; an item from a folder, into it.
+            val folderId = (removal.placed.key as? WorkspaceItem.Folder)?.id
+            val pos = if (removal.index == null) {
+                out.items.last().pos
+            } else {
+                out.items.firstOrNull { (it.key as? WorkspaceItem.Folder)?.id == folderId }?.pos
+            }
+            page = pos?.let { if (it.container == Container.Home) out.pageAfterRemovingEmpty(it.page) else -1 }
+            out
+        }
+        return if (ok) page ?: -1 else null
+    }
+
+    /** The snackbar for [offer] went away without *Undo*: it can't be undone any more. */
+    fun dismissUndo(offer: RemovalUndo) {
+        _undo.compareAndSet(offer, null)
+    }
 
     /** Move item [from] ([item]) of the folder at [folderPos] to index [to] in it. */
     fun moveInFolder(folderPos: ItemPos, from: Int, to: Int, item: WorkspaceItem) =
@@ -793,8 +887,20 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * The home page last shown (set by home as its pages come to rest): where *Add to home
+     * screen* puts an app if it has room (#128).
+     */
+    @Volatile
+    var lastHomePage: Int = 0
+
+    /**
+     * Put app [key] on home: in the first free cell of the page last shown ([lastHomePage]),
+     * or if it's full the first free cell from the first page on (a new page if need be).
+     */
     fun addToHome(key: AppKey) =
-        mayPlace(key.user) && prefs.updateWorkspace { it.add(WorkspaceItem.App(key), Container.Home, grid.value) }
+        mayPlace(key.user) && prefs.updateWorkspace { it.addOnPage(WorkspaceItem.App(key), lastHomePage, grid.value) }
+
     /** Pin [key] to the first free dock slot, unless it is already there ([isInDock]). */
     fun pinToDock(key: AppKey): Boolean {
         if (!mayPlace(key.user)) return false
@@ -1072,6 +1178,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         refreshSuggestions(force = true)
     }
 
+    /** Let [app] be suggested again after *Don't suggest app* (#128). */
+    fun suggestAgain(app: AppEntry) {
+        settings.unblockSuggestion(app.packageName)
+        refreshSuggestions(force = true)
+    }
+
     /**
      * Hide [app] from the drawer (#120): its package in its profile leaves the drawer's list,
      * suggestions and new-app adds; icons already placed stay. Personal and work apps only,
@@ -1221,3 +1333,6 @@ data class DockSlot(val pos: ItemPos, val tile: Tile?, val pinned: Boolean)
 
 /** A pinned shortcut that didn't launch, with the app's own reason ([appMessage]) if it gave one. */
 data class ShortcutUnavailable(val appMessage: String?)
+
+/** A *Remove* that can still be undone ([LauncherViewModel.undo]); [id] tells one from the next. */
+class RemovalUndo internal constructor(val id: Long, internal val removal: Removal<WorkspaceItem>)

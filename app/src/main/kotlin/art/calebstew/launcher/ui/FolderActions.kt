@@ -16,6 +16,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.unit.dp
@@ -42,7 +43,9 @@ data class FolderChoiceRequest(val item: WorkspaceItem, val pos: ItemPos, val cr
  * dock, for its icon's `a11yActions` (which adds its menu's): *Add to folder…* while a
  * folder is in reach ([isFolderInReach]) and *Create folder with…* while an app or shortcut
  * is next to it ([isNeighbour]), the screen reader's way to do what holding one icon over
- * another does. Each opens a list to choose from ([FolderChooser]).
+ * another does. Each opens a list to choose from ([FolderChooser]). On a home page, also
+ * *Move to page N* for each other page with room and *Move to new page*
+ * ([moveToPageTargets]), instead of dragging it to the screen's edge; the page it went to shows.
  */
 @Composable
 internal fun placedItemActions(vm: LauncherViewModel, item: WorkspaceItem, pos: ItemPos): List<CustomAccessibilityAction> {
@@ -65,12 +68,43 @@ internal fun placedItemActions(vm: LauncherViewModel, item: WorkspaceItem, pos: 
             around.any { isNeighbour(pos, it.pos) && mayMakeFolder(it.tile) }
         }
     }
+    val grid = vm.grid.collectAsStateWithLifecycle()
+    val pageCount = vm.homePageCount.collectAsStateWithLifecycle()
+    // Home icons only: the dock is on every page.
+    val moveTo by remember(pos) {
+        derivedStateOf {
+            if (pos.container != Container.Home) return@derivedStateOf emptyList()
+            val taken = home.value.groupingBy { it.pos.page }.fold(0) { cells, placed -> cells + placed.span.x * placed.span.y }
+            moveToPageTargets(pos.page, pageCount.value, taken, grid.value.homeColumns * grid.value.homeRows)
+        }
+    }
     val addLabel = stringResource(R.string.add_to_folder)
     val createLabel = stringResource(R.string.create_folder_with)
+    val resources = LocalContext.current.resources
+    val newPageLabel = stringResource(R.string.move_to_new_page)
     return buildList {
         if (canAdd) add(CustomAccessibilityAction(addLabel) { ui.choose(FolderChoiceRequest(item, pos, create = false, homePage())); true })
         if (canCreate) add(CustomAccessibilityAction(createLabel) { ui.choose(FolderChoiceRequest(item, pos, create = true, homePage())); true })
+        moveTo.forEach { page ->
+            val label = if (page >= pageCount.value) newPageLabel else resources.getString(R.string.move_to_page, page + 1)
+            add(
+                CustomAccessibilityAction(label) {
+                    vm.moveToPage(item, pos, page)?.also(drag.showPage) != null
+                },
+            )
+        }
     }
+}
+
+/**
+ * The home pages an icon on page [from] may be moved to with *Move to page N* (#128): every
+ * other page with a free cell ([taken] cells of [cellsPerPage], by page), then a new page
+ * ([pageCount]) unless the icon is alone on the last page (that would change nothing).
+ */
+internal fun moveToPageTargets(from: Int, pageCount: Int, taken: Map<Int, Int>, cellsPerPage: Int): List<Int> {
+    val others = (0 until pageCount).filter { it != from && taken.getOrElse(it) { 0 } < cellsPerPage }
+    val aloneOnLast = from == pageCount - 1 && taken.getOrElse(from) { 0 } <= 1
+    return if (aloneOnLast) others else others + pageCount
 }
 
 /** Whether an item showing as [tile] could make a folder with another. */

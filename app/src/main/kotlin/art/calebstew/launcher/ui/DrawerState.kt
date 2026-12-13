@@ -75,11 +75,19 @@ class DrawerState(
         isSettledOpen = false
     }
 
+    /**
+     * Called when a finger drag towards open passes [OPEN_THRESHOLD], past which letting go
+     * (without a flick) opens the drawer ([settle]): home gives a haptic tick there (#128).
+     */
+    var onOpenThreshold: () -> Unit = {}
+
     /** Positive [deltaPx] = finger moving down (closing). */
     fun dragBy(deltaPx: Float) {
         animation?.cancel()
         isSettledOpen = false
+        val before = progress
         progress = (progress - deltaPx / travelPx).coerceIn(0f, 1f)
+        if (crossesOpenThreshold(before, progress)) onOpenThreshold()
     }
 
     fun snapTo(value: Float) {
@@ -95,7 +103,7 @@ class DrawerState(
     fun settle(velocityPx: Float) {
         val to = when {
             abs(velocityPx) > flingThresholdPx -> if (velocityPx < 0) 1f else 0f
-            else -> if (progress > 0.5f) 1f else 0f
+            else -> if (progress > OPEN_THRESHOLD) 1f else 0f
         }
         if (to == 1f && !isOpen) opening = DrawerOpening.Swipe
         animateTo(to, velocityPx)
@@ -215,6 +223,12 @@ class DrawerContentState {
         tabGrids.values.forEach { it.requestScrollToItem(0) }
     }
 }
+
+/** How far open the drawer must be for a slow release to open it ([DrawerState.settle]). */
+internal const val OPEN_THRESHOLD = 0.5f
+
+/** Whether a drag from [before] to [after] (progress) passed [OPEN_THRESHOLD] towards open. */
+internal fun crossesOpenThreshold(before: Float, after: Float): Boolean = before <= OPEN_THRESHOLD && after > OPEN_THRESHOLD
 
 /** How far the drawer sinks while a back gesture is in progress (fraction of travel). */
 private const val BACK_PEEK = 0.12f

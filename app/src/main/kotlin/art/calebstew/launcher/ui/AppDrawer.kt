@@ -1014,10 +1014,14 @@ private fun drawerDragSource(app: AppEntry): DragSource? = if (mayPlaceOnHome(ap
 private fun drawerMenu(vm: LauncherViewModel, app: AppEntry, hidden: Boolean = false): List<IconMenuAction> {
     val context = LocalContext.current
     val hiddenMessage = stringResource(R.string.app_hidden, app.label)
+    val blocked by vm.settings.blockedSuggestions.collectAsStateWithLifecycle()
     if (!mayPlaceOnHome(app.profile)) return emptyList()
     return buildList {
         add(IconMenuAction(R.string.add_to_home_screen) { vm.addToHome(app.key) })
         if (!vm.isInDock(app.key)) add(IconMenuAction(R.string.pin_to_dock) { vm.pinToDock(app.key) })
+        // Taken out of suggestions with *Don't suggest app*: it can be let back from here
+        // too, as well as from Settings' list (#128).
+        if (app.isSuggestible && app.packageName in blocked) add(IconMenuAction(R.string.suggest_app_again) { vm.suggestAgain(app) })
         if (!vm.canHide(app)) return@buildList
         if (hidden) {
             add(IconMenuAction(R.string.unhide_app) { vm.unhideApp(app) })

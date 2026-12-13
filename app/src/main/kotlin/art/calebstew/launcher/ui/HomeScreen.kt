@@ -32,6 +32,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -52,7 +56,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -60,7 +63,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -127,7 +129,7 @@ fun HomeScreen(
 ) {
     val drawer = rememberDrawerState()
     val drawerContent = rememberDrawerContentState()
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberLauncherHaptics()
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
 
@@ -157,7 +159,7 @@ fun HomeScreen(
             DropTarget.Uninstall -> (session.item as? WorkspaceItem.App)?.let(vm::uninstall) ?: false
             null -> false
         }
-        if (dropped) haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+        if (dropped) haptics.perform(HapticEvent.Drop)
         // As Launcher3: an item landing on home or the dock tells the wallpaper where.
         if (dropped && (target is DropTarget.Cell || target is DropTarget.IntoFolder)) wallpaper.drop(session.pointer)
         dropped
@@ -172,7 +174,7 @@ fun HomeScreen(
             else -> null
         }
         if (landed != null) {
-            haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
+            haptics.perform(HapticEvent.Drop)
             if (landed.container == Container.Home) pages.showAfterDrop(landed.page)
         } else if (target is DropTarget.Cell || target is DropTarget.IntoFolder) {
             Toast.makeText(context, R.string.add_shortcut_failed, Toast.LENGTH_SHORT).show()
@@ -180,6 +182,19 @@ fun HomeScreen(
     }
     pages.isDragging = { drag.session != null }
     drag.homePage = { pages.pager.currentPage }
+    drag.showPage = pages::showAfterDrop
+    // Where *Add to home screen* puts an app (#128).
+    LaunchedEffect(pages) {
+        snapshotFlow { pages.pager.settledPage }.collect { vm.lastHomePage = it }
+    }
+    // A swipe up passing the point where letting go opens the drawer.
+    drawer.onOpenThreshold = { haptics.perform(HapticEvent.DrawerThreshold) }
+    // Items starting to move aside for a dragged one (a new reflow target, not each update).
+    LaunchedEffect(drag) {
+        snapshotFlow { drag.reflow?.target }.distinctUntilChanged().filter { it != null }.collect {
+            haptics.perform(HapticEvent.ReflowStart)
+        }
+    }
     with(LocalDensity.current) {
         drag.edgeWidthPx = PAGE_EDGE_WIDTH.toPx()
         drag.widgetInsetPx = WidgetInset.toPx()
@@ -234,7 +249,11 @@ fun HomeScreen(
             when (it) {
                 // Pixel: Home closes the drawer, or if home is already showing, goes to page 0.
                 HomeEvent.HomePressed -> if (drawer.progress > 0f) drawer.close() else launch { pages.pager.animateScrollToPage(0) }
-                HomeEvent.Hidden -> drawer.snapClosed()
+                HomeEvent.Hidden -> {
+                    drawer.snapClosed()
+                    // Leaving home: a removal can't be undone once its snackbar has gone.
+                    vm.undo.value?.let(vm::dismissUndo)
+                }
                 is HomeEvent.ShowPage -> {
                     drawer.snapClosed()
                     pages.showAfterDrop(it.page)
@@ -272,9 +291,12 @@ fun HomeScreen(
             .distinctUntilChanged().filter { it }.collect { reveal.finish() }
     }
 
-    // The drawer starting to open closes an open folder.
+    // The drawer starting to open closes an open folder, and the undo snackbar (#128).
     LaunchedEffect(folderUi) {
-        snapshotFlow { drawer.progress > 0f }.distinctUntilChanged().filter { it }.collect { folderUi.close() }
+        snapshotFlow { drawer.progress > 0f }.distinctUntilChanged().filter { it }.collect {
+            folderUi.close()
+            vm.undo.value?.let(vm::dismissUndo)
+        }
     }
 
     // An icon held over another (in its middle) for a moment goes into a folder with it when
@@ -293,7 +315,7 @@ fun HomeScreen(
             drag.folderCandidate = onIcon
             if (kind == FolderDrop.Create) delay(FOLDER_HOVER_MS)
             drag.folderArmed = hover.pos
-            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            haptics.perform(HapticEvent.FolderArmed)
         }
     }
 
@@ -320,6 +342,26 @@ fun HomeScreen(
 
     val iconStyle = rememberIconStyle(vm.settings)
     val iconSize = rememberIconSize(vm.settings)
+
+    // *Remove* from home, the dock or a folder can be undone for a few seconds (#128). A new
+    // removal replaces the snackbar (this restarts, cancelling the one showing).
+    val snackbar = remember { SnackbarHostState() }
+    val undo by vm.undo.collectAsStateWithLifecycle()
+    val removedMessage = stringResource(R.string.item_removed)
+    val undoLabel = stringResource(R.string.undo)
+    LaunchedEffect(undo) {
+        val offer = undo ?: return@LaunchedEffect
+        val result = snackbar.showSnackbar(removedMessage, actionLabel = undoLabel, duration = SnackbarDuration.Short)
+        if (result == SnackbarResult.ActionPerformed) {
+            when (val page = vm.undoRemoval(offer)) {
+                null -> Toast.makeText(context, R.string.undo_failed, Toast.LENGTH_SHORT).show()
+                -1 -> Unit // the dock
+                else -> pages.showAfterDrop(page)
+            }
+        } else {
+            vm.dismissUndo(offer)
+        }
+    }
 
     CompositionLocalProvider(
         LocalDragController provides drag,
@@ -390,7 +432,7 @@ fun HomeScreen(
                     pages = pages,
                     landscape = landscape,
                     pagerEnabled = !drawerShowing,
-                    onLongPressBackground = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                    onLongPressBackground = { haptics.perform(HapticEvent.LongPress) },
                     // Read at tap time. A selected widget is checked as the finger went down
                     // (that touch deselects it), as is a widget under the finger.
                     onTapBackground = { root, onWidget ->
@@ -435,6 +477,18 @@ fun HomeScreen(
 
                 FolderPanel(vm, folderUi)
                 FolderChooser(vm, folderUi)
+
+                // Undo for *Remove* (#128): over the dock (and an open folder), above the
+                // search pill; it goes with home as the drawer opens.
+                if (!drawerShowing) {
+                    SnackbarHost(
+                        snackbar,
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(HomeInsets)
+                            .padding(bottom = SearchPill.HomeReserve),
+                    )
+                }
 
                 // In this window rather than a dialog's, so a widget can be dragged out of it
                 // onto home (it stays composed, unseen, until that drag ends).
@@ -509,6 +563,7 @@ private fun HomeContent(
     modifier: Modifier = Modifier,
 ) {
     val drag = LocalDragController.current
+    val haptics = rememberLauncherHaptics()
     var menuOpen by remember { mutableStateOf(false) }
     // Opened from At a Glance, the menu offers *Customise At a Glance* too; with At a Glance
     // switched off there's nothing to long-press, so the background's menu does (#145).
@@ -570,6 +625,7 @@ private fun HomeContent(
                         PageIndicator(
                             pages,
                             active = { drag.session != null },
+                            onPageChanged = { haptics.perform(HapticEvent.PageSnap) },
                             modifier = Modifier.fillMaxWidth().height(PAGE_INDICATOR_HEIGHT),
                         )
                     }
@@ -590,6 +646,7 @@ private fun HomeContent(
                 PageIndicator(
                     pages,
                     active = { drag.session != null },
+                    onPageChanged = { haptics.perform(HapticEvent.PageSnap) },
                     modifier = Modifier.fillMaxWidth().height(PAGE_INDICATOR_HEIGHT),
                 )
 
@@ -919,7 +976,7 @@ private fun DockIcon(vm: LauncherViewModel, slot: DockSlot, iconSize: Dp, hidden
 @Composable
 private fun TopArea(vm: LauncherViewModel, onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     val drag = LocalDragController.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberLauncherHaptics()
     // Only changes as a drag starts or ends.
     val session = drag.session
     val app = session?.item as? WorkspaceItem.App
@@ -937,7 +994,7 @@ private fun TopArea(vm: LauncherViewModel, onLongPress: () -> Unit, modifier: Mo
     val targetsAlpha by animateFloatAsState(if (session != null) 1f else 0f, tween(150), label = "targetsAlpha")
 
     LaunchedEffect(hovered) {
-        if (hovered != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        if (hovered != null) haptics.perform(HapticEvent.TargetHover)
     }
 
     val context = LocalContext.current

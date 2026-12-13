@@ -33,6 +33,20 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   or *Uninstall* the icon goes back to its place, and an uninstalled app's icons disappear
   once it's gone. Shortcuts, widgets and folders only get *Remove*. The target under the
   finger is highlighted, with a tick.
+- **Undo after *Remove***: removing something from home, the dock or a folder (from its
+  menu, a screen reader action, or by dropping it on *Remove*) shows an *Item removed*
+  snackbar with *Undo* for a few seconds. Undo puts it back where it was: the same cell or
+  slot (its page comes back if removing it had emptied one), a folder whole with its name,
+  an item back in its folder at the same place (the folder comes back if it had turned
+  into its last item), and pinned shortcuts are pinned again. If its spot has been taken
+  since, it goes to the nearest free cell. Widgets aren't offered for undo: removing one
+  frees its id, so it can't come back as it was. Opening the drawer or leaving home ends
+  the offer.
+- **Haptics**, the same kind of tick for the same kind of moment: a drop landing (on a
+  cell, a folder or a target), a drag reaching a target at the top, a folder ready to form,
+  items starting to move aside, a swipe up passing the point where letting go opens the
+  drawer, the pages settling on another page, and a notification swiped away in an app's
+  menu. They follow the system's *Touch feedback* setting (`ui/Haptics.kt`).
 - **Folders** on home and in the dock (one slot there), as on Pixel. Hold an app or
   shortcut over another for a moment (the target grows a folder shape behind it), then let
   go: the two become a folder. Dropping one on a folder adds it. The folder icon shows its
@@ -50,12 +64,16 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   item count and notifications, and has an *Open folder* action; apps and shortcuts on home
   and in the dock have *Add to folder…* (a folder on the page or in the dock) and *Create
   folder with…* (an icon next to it), and items in an open folder have *Move earlier*,
-  *Move later*, *Move to home screen* and *Remove*. Icons' menu entries (*Remove*, *Pin to
-  dock*, ...) are screen reader actions too. Older versions of Hearth keep a folder as an
+  *Move later*, *Move to home screen* and *Remove*. Apps and shortcuts on a home page also
+  have *Move to page N* (each other page with room, to its first free cell) and *Move to
+  new page*, instead of dragging to the screen's edge; the page they went to shows. Icons'
+  menu entries (*Remove*, *Pin to dock*, ...) are screen reader actions too. Older versions of Hearth keep a folder as an
   unreadable placeholder rather than losing it, and shortcuts inside entries Hearth can't
   read stay pinned.
 - Multiple home pages: swipe sideways between them (page dots show while swiping or
-  dragging). Hold a dragged icon at the left or right edge to turn the page; at the last
+  dragging, and for a second after the page changes, e.g. when Home goes back to the
+  first). For screen readers the dots read "Page N of M", announced as the page changes.
+  Hold a dragged icon at the left or right edge to turn the page; at the last
   page's edge that makes a new page. Empty pages disappear (except the first), and Home
   returns to the first page. The wallpaper scrolls with the pages if it's wider than the
   screen. Taps on empty home space and icon drops reach a live wallpaper, as on Pixel, so
@@ -94,7 +112,10 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   and import. It isn't a privacy feature: private space has its own lock, and its apps
   can't be hidden this way.
 - Long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*, *Remove*,
-  *Don't suggest app*, *App info* and *Uninstall*. Drag a shortcut out of the menu (press
+  *Don't suggest app*, *App info* and *Uninstall*. *Add to home screen* puts the app in the
+  first free cell of the home page you last looked at, or if that's full, the first free
+  cell from the first page on. An app taken out of suggestions offers *Suggest app again* in
+  its drawer menu (as well as Home settings → *Hidden suggestions*). Drag a shortcut out of the menu (press
   and move, or hold and move) to pin it on home, in the dock or in a folder: the menu fades
   as the drag starts, and the shortcut is only pinned if it's dropped somewhere it fits
   (letting go on *Cancel* or elsewhere places nothing). It's pinned alongside the app's
