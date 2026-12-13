@@ -151,7 +151,7 @@ class WidgetUi(private val widgets: Widgets) {
     fun finishResize(appWidgetId: Int, pos: ItemPos, span: Span, apply: (ItemPos, Span) -> Boolean) {
         val proposed = resizing(appWidgetId)?.let { it.pos to it.span } ?: (pos to span)
         val shown = WidgetSizing.finishResize(pos, span, proposed, apply)
-        resize = if (shown != (pos to span)) WidgetResize(appWidgetId, shown.first, shown.second, applied = true) else null
+        resize = if (shown != (pos to span)) WidgetResize(appWidgetId, shown.first, shown.second, appliedFrom = pos to span) else null
     }
 
     /** The resize of [appWidgetId] was cut short (its gesture cancelled): back to its own size. */
@@ -159,9 +159,14 @@ class WidgetUi(private val widgets: Widgets) {
         if (resize?.let { it.appWidgetId == appWidgetId && !it.applied } == true) resize = null
     }
 
-    /** The layout has [appWidgetId] at [pos] covering [span]: an applied resize to that is done. */
+    /**
+     * The layout has [appWidgetId] at [pos] covering [span]: an applied resize is done as soon
+     * as the layout no longer has the widget where it was before. Usually that's the applied
+     * size; if something else moved or resized it meanwhile, the layout's own wins, rather than
+     * the widget staying (and its provider being told it is) at a size it doesn't have.
+     */
     fun settled(appWidgetId: Int, pos: ItemPos, span: Span) {
-        if (resizing(appWidgetId)?.let { it.applied && it.pos == pos && it.span == span } == true) resize = null
+        if (resizing(appWidgetId)?.appliedFrom?.let { it != (pos to span) } == true) resize = null
     }
 
     /** The selected widget's frame, with room for its handles, while shown. */
@@ -254,10 +259,12 @@ class WidgetUi(private val widgets: Widgets) {
 
 /**
  * Widget [appWidgetId] shown at [pos] covering [span] while it is resized: proposed, or
- * [applied] but not yet in the layout.
+ * applied over the position and span [appliedFrom] but not yet in the layout.
  */
 @Immutable
-data class WidgetResize(val appWidgetId: Int, val pos: ItemPos, val span: Span, val applied: Boolean = false)
+data class WidgetResize(val appWidgetId: Int, val pos: ItemPos, val span: Span, val appliedFrom: Pair<ItemPos, Span>? = null) {
+    val applied: Boolean get() = appliedFrom != null
+}
 
 val LocalWidgetUi = staticCompositionLocalOf<WidgetUi> { error("No WidgetUi provided") }
 

@@ -343,7 +343,11 @@ class WidgetSelectionUiTest {
         rule.waitForIdle()
         assertEquals(pos to Span(3, 2), applied)
         // Shown at the new size until the layout has it (no flash back to the old size).
-        assertEquals(WidgetResize(3, pos, Span(3, 2), applied = true), ui.resize)
+        val shown = WidgetResize(3, pos, Span(3, 2), appliedFrom = pos to span)
+        assertEquals(shown, ui.resize)
+        // The layout not yet updated (a recomposition first): still shown at the new size.
+        rule.runOnIdle { ui.settled(3, pos, span) }
+        assertEquals(shown, ui.resize)
         rule.runOnIdle {
             layout.value = Span(3, 2)
             ui.settled(3, pos, Span(3, 2))
@@ -351,6 +355,19 @@ class WidgetSelectionUiTest {
         rule.waitForIdle()
         assertNull(ui.resize)
         assertEquals(listOf(span, Span(3, 2)), reported)
+    }
+
+    @Test
+    fun `an applied resize the layout ends up without isn't shown for ever`() {
+        val ui = widgetUi()
+        val pos = ItemPos(Container.Home, 0, 1, 0)
+        val span = Span(2, 2)
+        ui.propose(3, pos, span, pos, Span(3, 2))
+        ui.finishResize(3, pos, span) { _, _ -> true }
+        assertTrue(ui.resize?.applied == true)
+        // Something else moved the widget before the layout had the resize.
+        ui.settled(3, ItemPos(Container.Home, 0, 3, 0), span)
+        assertNull(ui.resize)
     }
 
     // Removing a widget: drag it to Remove
