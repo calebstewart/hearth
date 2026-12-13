@@ -848,9 +848,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (!ok) {
             // Refused after all: what was pinned for it is unpinned, unless placed meanwhile.
+            // If what is placed can't be read, they stay pinned: unpinning one still placed
+            // (another copy) would get it dropped from the workspace as gone.
             if (repinned.isNotEmpty()) {
-                val stillPlaced = runCatching { prefs.placedShortcuts(prefs.workspace.value).toSet() }.getOrElse { emptySet() }
-                pinned.unpin(repinned, stillPlaced)
+                runCatching { prefs.placedShortcuts(prefs.workspace.value).toSet() }
+                    .onSuccess { stillPlaced -> pinned.unpin(repinned, stillPlaced) }
             }
             return null
         }
