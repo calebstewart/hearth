@@ -62,8 +62,11 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
   interactive ones can react.
 - Swipe up anywhere for the app drawer (search, suggested-apps row, A–Z grid). The search
   pill is the drawer's search box: swiping pulls it up and uncovers the drawer under it, and
-  tapping it opens the drawer ready to type, as on Pixel. Swipe down on home pulls the
-  notification shade.
+  tapping it opens the drawer ready to type, as on Pixel. Swiping it open does too, once the
+  drawer has settled open (not while your finger is still on it, or if the swipe falls back
+  closed); turn off Home settings → *App drawer* → *Show keyboard when opening the drawer*
+  (on by default) to keep the keyboard down after a swipe, as Pixel does by default. Swipe
+  down on home pulls the notification shade.
 - **Fast scroller** in the drawer, as on Pixel: a thin track along the edge (the right, or
   the left in right-to-left languages) shows while the list scrolls. Drag along that edge to
   jump letter by letter, with a bubble showing the letter and a tick at each change. Letters
@@ -76,8 +79,8 @@ A minimal, Pixel-style Android home screen (`art.calebstew.launcher`), built for
 - **Unified search** (see below): "Search your phone and more" shows a calculator result,
   matching apps and app shortcuts, matching contacts (if turned on), matching Settings
   screens, then a *Search “…” on Google* row, a *Search “…” in Play Store* row and, if turned
-  on, Google's search suggestions. The pill has mic (voice
-  search) and Google Lens buttons.
+  on, Google's search suggestions. The pill has mic (voice search) and Google Lens buttons,
+  or the button you choose (*Search bar button*, below).
 - **App suggestions** in the drawer's top row *and* in empty dock slots (see below).
 - **Hide apps from the drawer**: long-press an app in the drawer and choose *Hide app* (also
   a screen reader action). It leaves the drawer's list (and its fast scroller letters), is
@@ -327,6 +330,15 @@ app that offers voice web search. The **Lens** button opens Google Lens (in the 
 or the standalone Lens app). Each button only appears if something on the phone handles it.
 While you type, they make way for a button that clears the search.
 
+**Search bar button** (Home settings → *Search* → *Search bar button*), as on Android 17's
+Pixel Launcher: *Voice and Lens* (the default: both buttons, as above), *Voice search*,
+*Google Lens*, *App* or *None*. *App* asks which app (personal and work apps; never private
+space): its icon then sits at the end of the pill, parked and open, and tapping it opens the
+app. A choice that doesn't resolve (no voice search or Lens on the phone, or the app is
+uninstalled or its work profile is off) shows no button; the pill keeps its size either way.
+The choice and the app (by profile, mapped like hidden apps; dropped if its profile can't be
+on this phone) are in exported files and Android Backup.
+
 ## At a Glance
 
 **Settings**: long-press At a Glance → *Customise At a Glance* (or Home settings → *At a
@@ -563,6 +575,9 @@ dock (with folders), a selected widget, an open folder, the drawer and its short
 stop/start and recreation. Its cases vary calendar, notification and usage access, the work
 profile, private space and At a Glance's extras. A new system service or
 permission that home uses at startup belongs in `FakeDevice`, set both ways in the cases.
+`DrawerKeyboardTest` swipes and taps the drawer open on the same fake phone and checks when
+search takes focus; `DrawerStateTest` checks on the JVM that springing back open or a cancelled
+back peek isn't a new opening.
 
 ### Release builds
 
