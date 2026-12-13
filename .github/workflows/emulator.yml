@@ -10,7 +10,7 @@ name: Emulator
 # Label a pull request `baseline-profile`, or run this workflow by hand with
 # baseline-profile, to regenerate the baseline profile on the emulator. The new
 # app/src/main/generated/baselineProfiles/ files are uploaded as the `baseline-profile` artifact,
-# to commit (see "Baseline profile" in the README).
+# to commit (see "Baseline profile" in docs/DEVELOPMENT.md).
 
 on:
   pull_request:

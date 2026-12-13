@@ -36,7 +36,7 @@ object CrashGuard {
 
     /**
      * Debug builds only: start `MainActivity` with this boolean extra to crash right after a
-     * normal start, which counts as a start-up crash. See the README.
+     * normal start, which counts as a start-up crash. See "Safe mode" in docs/DESIGN.md.
      */
     const val EXTRA_DEBUG_CRASH = "art.calebstew.launcher.DEBUG_CRASH_ON_START"
 

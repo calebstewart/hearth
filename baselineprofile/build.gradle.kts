@@ -1,6 +1,6 @@
 // Generates app/src/main/generated/baselineProfiles/baseline-prof.txt by
 // running BaselineProfileGenerator's journeys on a device, and measures start-up with
-// StartupBenchmark. See "Baseline profile" in the README: run it on the emulator
+// StartupBenchmark. See "Baseline profile" in docs/DEVELOPMENT.md: run it on the emulator
 // (scripts/emulator.sh profile, or the baseline-profile label in CI).
 plugins {
     alias(libs.plugins.android.test)
