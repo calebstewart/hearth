@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 /** A pinned shortcut on the workspace, as last queried from its app. */
 data class PinnedShortcut(
@@ -79,6 +80,21 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
     /** One query at a time, in order, so a stale result never overwrites a newer one. */
     private val dispatcher = Dispatchers.IO.limitedParallelism(1)
 
+    /** Work queued on [dispatcher] and not yet finished (or cancelled). */
+    private val pending = AtomicInteger()
+
+    /**
+     * Whether everything queued so far (queries, pins and unpins) has finished. For tests,
+     * which wait for it rather than for a while (#171).
+     */
+    val isIdle: Boolean get() = pending.get() == 0
+
+    /** Run [block] on [dispatcher], counted in [pending] until it completes or is cancelled. */
+    private fun work(block: suspend CoroutineScope.() -> Unit) {
+        pending.incrementAndGet()
+        scope.launch(dispatcher, block = block).invokeOnCompletion { pending.decrementAndGet() }
+    }
+
     /** Held while an app's pins are read and set ([pin], [keepPinned]), so neither undoes the other. */
     private val pinLock = Any()
 
@@ -129,7 +145,7 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
     private fun refresh(packageName: String, user: UserHandle, installed: Boolean = false, listed: Set<String>? = null) {
         val keys = placed.filter { it.packageName == packageName && it.user == user }
         if (keys.isNotEmpty() && (installed || listed != null)) {
-            scope.launch(dispatcher) {
+            work {
                 if (installed) {
                     repinTried.removeAll(keys.toSet())
                     repinListed.removeAll(keys.toSet())
@@ -145,7 +161,7 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
 
     private fun refresh(keys: Collection<ShortcutKey>, forgetUnplaced: Boolean = false) {
         if (keys.isEmpty() && !forgetUnplaced) return
-        scope.launch(dispatcher) {
+        work {
             val lookups = lookupPinned(keys, { PackageUser(it.packageName, it.user) }, { it.id }, ::query)
             val state = mergePinned(_shortcuts.value, placed, lookups)
             _shortcuts.value = state.known
@@ -234,7 +250,7 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
         val dropped = keys.filterTo(HashSet()) { it !in stillPlaced }
         if (dropped.isEmpty()) return
         placed = placed - dropped
-        scope.launch(dispatcher) {
+        work {
             synchronized(pinLock) {
                 dropped.groupBy { PackageUser(it.packageName, it.user) }.forEach { (owner, ownerKeys) ->
                     val ids = idsAfterUnpin(pinnedIds(owner), idsOf(owner), ownerKeys.mapTo(HashSet()) { it.id })
@@ -251,7 +267,7 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
      * Failures are logged and ignored: the shortcut then simply stays pinned in the system.
      */
     fun keepPinned(owner: PackageUser) {
-        scope.launch(dispatcher) {
+        work {
             // Read and set under the lock [pin] holds, so a pin can't land in between (and
             // then be undone by these stale ids).
             synchronized(pinLock) {

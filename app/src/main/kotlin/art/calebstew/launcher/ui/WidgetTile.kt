@@ -679,7 +679,11 @@ fun WidgetSelectionFrame(
         ) {
             if (resizable && spec != null) {
                 Box(Modifier.padding(room).fillMaxSize().border(2.dp, Color.White, WidgetCorner))
-                ResizeHandles(appWidgetId, spec, pos, span, shown, grid, cellW, cellH, vm)
+                ResizeHandles(
+                    appWidgetId, spec, pos, span, shown, grid, cellW, cellH,
+                    canResize = { to, s -> vm.canResize(pos, to, s) },
+                    apply = { to, s -> vm.resizeWidget(pos, to, s) },
+                )
             }
         }
         // Only Widget settings: like an icon, a widget is removed by dragging it to Remove
@@ -718,7 +722,7 @@ internal fun Modifier.cellArea(pos: ItemPos, span: Span, cellW: Dp, cellH: Dp, r
  * cells is proposed in [WidgetUi.resize], which the widget's tile follows live.
  */
 @Composable
-private fun ResizeHandles(
+internal fun ResizeHandles(
     appWidgetId: Int,
     spec: WidgetSizeSpec,
     pos: ItemPos,
@@ -727,9 +731,14 @@ private fun ResizeHandles(
     grid: GridSize,
     cellW: Dp,
     cellH: Dp,
-    vm: LauncherViewModel,
+    /** Whether the widget may be resized to cover the given cells. */
+    canResize: (ItemPos, Span) -> Boolean,
+    /** Let go: resize the widget to the given cells; false if refused. */
+    apply: (ItemPos, Span) -> Boolean,
 ) {
     val ui = LocalWidgetUi.current
+    val currentCanResize by rememberUpdatedState(canResize)
+    val currentApply by rememberUpdatedState(apply)
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val cell = CellSize(cellW.value, cellH.value)
@@ -770,9 +779,15 @@ private fun ResizeHandles(
                             // coordinates, so the sum is the finger's real travel.
                             var moved = Offset.Zero
                             var last = pos to span
+                            var cancelled = false
                             try {
                                 while (true) {
-                                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (event.isCancel(change)) {
+                                        cancelled = true
+                                        break
+                                    }
                                     moved += change.positionChange()
                                     change.consume()
                                     if (!change.pressed) break
@@ -781,7 +796,7 @@ private fun ResizeHandles(
                                         Edge.Top, Edge.Bottom -> (moved.y / cellHPx).roundToInt()
                                     }
                                     val next = WidgetSizing.resize(pos, span, edge, cells, min, max, grid)
-                                    if (next != last && vm.canResize(pos, next.first, next.second)) {
+                                    if (next != last && currentCanResize(next.first, next.second)) {
                                         last = next
                                         // Only on a snap to other cells: the frame and the
                                         // widget's view follow, and its provider is told.
@@ -795,10 +810,16 @@ private fun ResizeHandles(
                                 ui.cancelResize(appWidgetId)
                                 throw e
                             }
+                            if (cancelled) {
+                                // The system took the gesture (ACTION_CANCEL, #170): it wasn't
+                                // let go, so, as when the handle goes, nothing is applied.
+                                ui.cancelResize(appWidgetId)
+                                return@awaitEachGesture
+                            }
                             // Refused (the space was taken meanwhile, e.g. by auto-add): the
                             // frame, the widget's view and its size options go back to the
                             // widget's own size (#104).
-                            ui.finishResize(appWidgetId, pos, span) { to, s -> vm.resizeWidget(pos, to, s) }
+                            ui.finishResize(appWidgetId, pos, span) { to, s -> currentApply(to, s) }
                         }
                     },
             ) {
