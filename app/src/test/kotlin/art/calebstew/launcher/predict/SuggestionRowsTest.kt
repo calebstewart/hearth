@@ -25,11 +25,11 @@ class SuggestionRowsTest {
     }
 
     @Test
-    fun `pinned dock apps aren't suggested in the dock but aren't skipped by the drawer`() {
-        // "a" and "c" are pinned: the dock suggests the best others, the drawer skips only those.
+    fun `pinned dock apps excluded from both rows`() {
+        // "a" and "c" are pinned: the dock suggests the best others, the drawer skips both.
         val rows = split(pinned = setOf("a", "c"), freeSlots = 2)
         assertEquals(listOf("b", "d"), rows.dock)
-        assertEquals(listOf("a", "c", "e", "f"), rows.drawer)
+        assertEquals(listOf("e", "f", "g", "h"), rows.drawer)
     }
 
     @Test
@@ -40,10 +40,29 @@ class SuggestionRowsTest {
     }
 
     @Test
-    fun `with every dock slot pinned the drawer shows the top-ranked apps`() {
+    fun `with dock suggestions off pinned dock apps are still excluded from the drawer`() {
+        val rows = split(pinned = setOf("a", "c"), dockSuggestions = false)
+        assertEquals(emptyList<String>(), rows.dock)
+        assertEquals(listOf("b", "d", "e", "f"), rows.drawer)
+    }
+
+    @Test
+    fun `with every dock slot pinned the drawer shows the top-ranked unpinned apps`() {
         val rows = split(pinned = setOf("x", "y", "z", "w", "v"), freeSlots = 0)
         assertEquals(emptyList<String>(), rows.dock)
         assertEquals(listOf("a", "b", "c", "d"), rows.drawer)
+        // Pinned apps the ranking has ("b", "d") are left out and the row fills on.
+        val pinnedRanked = split(pinned = setOf("b", "d", "x", "y", "z"), freeSlots = 0)
+        assertEquals(emptyList<String>(), pinnedRanked.dock)
+        assertEquals(listOf("a", "c", "e", "f"), pinnedRanked.drawer)
+    }
+
+    @Test
+    fun `pinned dock apps never fill a short drawer row`() {
+        // Five apps, two pinned: the dock takes two, the row gets the one left, then those two.
+        val rows = split(suggestions = ranked.take(5), pinned = setOf("a", "d"), freeSlots = 2)
+        assertEquals(listOf("b", "c"), rows.dock)
+        assertEquals(listOf("e", "b", "c"), rows.drawer)
     }
 
     @Test
@@ -66,11 +85,13 @@ class SuggestionRowsTest {
     }
 
     @Test
-    fun `the drawer row never repeats an app`() {
-        for (free in 0..5) for (row in 0..6) for (size in 0..10) {
-            val drawer = split(suggestions = ranked.take(size), freeSlots = free, row = row, pinned = setOf("b")).drawer
+    fun `the drawer row never repeats an app or shows a pinned one`() {
+        for (free in 0..5) for (row in 0..6) for (size in 0..10) for (suggest in listOf(true, false)) {
+            val drawer = split(suggestions = ranked.take(size), freeSlots = free, row = row, pinned = setOf("b"), dockSuggestions = suggest).drawer
             assertEquals(drawer.distinct(), drawer)
-            assertEquals(minOf(row, size), drawer.size)
+            assertEquals(false, "b" in drawer)
+            // Full whenever enough unpinned apps are ranked ("b" is ranked once size > 1).
+            assertEquals(minOf(row, if (size > 1) size - 1 else size), drawer.size)
         }
     }
 
