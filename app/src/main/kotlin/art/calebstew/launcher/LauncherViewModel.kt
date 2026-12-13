@@ -87,12 +87,14 @@ import art.calebstew.launcher.notifications.NotificationDotsService
 import art.calebstew.launcher.notifications.PackageUser
 import art.calebstew.launcher.predict.Predictor
 import art.calebstew.launcher.predict.UsageHistory
+import art.calebstew.launcher.predict.splitSuggestions
 import art.calebstew.launcher.system.SystemActions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -321,10 +323,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, prefs.workspace.value.pageCount)
 
     /**
-     * One entry per dock slot. Pinned items keep their slot; empty slots are filled, left to
-     * right, with suggestions not already pinned in the dock (like Pixel).
+     * The dock's slots and the drawer's suggestion row, from one snapshot of [suggestions] so
+     * an app can't show in both or move between them on its own ([splitSuggestions], #159).
      */
-    val dock: StateFlow<List<DockSlot>> =
+    private val suggestionLayout: StateFlow<Pair<List<DockSlot>, List<AppEntry>>> =
         combine(placedTiles, prefs.workspace, suggestions, grid, settings.dockSuggestions) { tiles, ws, suggested, size, suggest ->
             val shown = tiles.filter { it.pos.container == Container.Dock }.associate { it.pos to it.tile }
             val pinned = ws.inContainer(Container.Dock).associateBy { it.pos }
@@ -333,10 +335,15 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             val pinnedApps = ws.entries(prefs.folders)
                 .filter { it.container == Container.Dock }
                 .mapNotNullTo(HashSet()) { dockedPackage(it.key) }
-            val fill = (if (suggest) suggested else emptyList())
-                .filterNot { it.packageName in pinnedApps }
-                .iterator()
-            size.positions(Container.Dock).map { pos ->
+            val positions = size.positions(Container.Dock)
+            val rows = splitSuggestions(
+                suggested, AppEntry::packageName, pinnedApps,
+                freeDockSlots = positions.count { it !in pinned },
+                dockSuggestions = suggest,
+                rowLength = size.homeColumns,
+            )
+            val fill = rows.dock.iterator()
+            val dock = positions.map { pos ->
                 when {
                     // A pinned item that isn't currently available (e.g. paused work profile)
                     // keeps its slot reserved instead of being replaced by a suggestion.
@@ -345,9 +352,40 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     else -> DockSlot(pos, null, pinned = false)
                 }
             }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+            dock to rows.drawer
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList<DockSlot>() to emptyList())
+
+    /**
+     * One entry per dock slot. Pinned items keep their slot; empty slots are filled, left to
+     * right, with suggestions not already pinned in the dock (like Pixel).
+     */
+    val dock: StateFlow<List<DockSlot>> = suggestionLayout
+        .map { it.first }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * The drawer's suggestion row (one row of the home grid's columns): the next-best apps
+     * after those in the dock's suggested slots, or the top-ranked ones if the dock suggests
+     * none ([splitSuggestions]). Kept as it is while the drawer is open ([onDrawerOpening]).
+     */
+    val drawerSuggestions: StateFlow<List<AppEntry>> = suggestionLayout
+        .map { it.second }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private var lastRefresh = 0L
+
+    /**
+     * Whether the drawer is showing, and a ranking waiting for it to close ([onDrawerOpening]).
+     * Refreshes are numbered as they start: [openingRefresh] is the one whose result may still
+     * apply while the drawer is open (the one opening started, or one already running then),
+     * and [appliedRefresh] the newest applied or held, so a slower, older one can't replace it.
+     * Main thread only.
+     */
+    private var drawerOpen = false
+    private var heldRanking: List<String>? = null
+    private var refreshCount = 0L
+    private var openingRefresh = 0L
+    private var appliedRefresh = 0L
 
     /**
      * Bring the layout up to date with the latest app list: entries whose activity changed
@@ -1069,10 +1107,26 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     fun resizeWidget(from: ItemPos, to: ItemPos, span: Span): Boolean =
         prefs.updateWorkspace { it.resize(from, to, span, grid.value) }
 
-    /** The drawer is starting to open: make sure its suggestion row is current. */
+    /**
+     * The drawer is starting to open: make sure its suggestion row is current. The ranking
+     * this refresh finds is the one the drawer (and dock) keep until it closes: any other
+     * refresh while it's open waits for [onDrawerClosed], so its row doesn't reshuffle.
+     */
     fun onDrawerOpening() {
+        drawerOpen = true
+        // If this one is throttled, a refresh still running (say from home showing, or the
+        // app list loading at startup) is the drawer's: otherwise its result would be held and
+        // the row could stay empty, or stale, until the drawer closes.
         refreshSuggestions(force = false)
+        openingRefresh = refreshCount
         viewModelScope.launch(Dispatchers.IO) { developerOptions.value = actions.developerOptionsOn() }
+    }
+
+    /** The drawer has closed: a ranking held back while it was open ([onDrawerOpening]) applies now. */
+    fun onDrawerClosed() {
+        drawerOpen = false
+        heldRanking?.let { ranking.value = it }
+        heldRanking = null
     }
 
     /** The widget picker is opening: its *Suggested* section follows the same ranking. */
@@ -1217,19 +1271,34 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastRefresh < REFRESH_THROTTLE_MS) return
         lastRefresh = now
-        viewModelScope.launch(Dispatchers.Default + guard) {
-            // As stored, not the resolved set, which may not have caught up with a hide yet.
-            // Suggestions are main profile only, so only its entries count.
-            val mainSerial = repo.userSerial(android.os.Process.myUserHandle())
-            val hidden = settings.hiddenApps.value.mapNotNullTo(HashSet()) { key ->
-                HiddenApp.parse(key)?.takeIf { it.userSerial == mainSerial }?.packageName
+        val id = ++refreshCount
+        viewModelScope.launch(guard) {
+            val ranked = withContext(Dispatchers.Default) {
+                // As stored, not the resolved set, which may not have caught up with a hide yet.
+                // Suggestions are main profile only, so only its entries count.
+                val mainSerial = repo.userSerial(android.os.Process.myUserHandle())
+                val hidden = settings.hiddenApps.value.mapNotNullTo(HashSet()) { key ->
+                    HiddenApp.parse(key)?.takeIf { it.userSerial == mainSerial }?.packageName
+                }
+                val candidates = suggestionCandidates(repo.apps.value, AppEntry::packageName, AppEntry::isSuggestible) { it.packageName in hidden }
+                if (candidates.isEmpty()) return@withContext null
+                val nowMillis = System.currentTimeMillis()
+                val events = history.events(nowMillis - HISTORY_WINDOW_MS, nowMillis)
+                val previousApp = events.lastOrNull { it.packageName in candidates }?.packageName
+                predictor.rank(events, candidates, ZonedDateTime.now(), previousApp)
+            } ?: return@launch
+            // Back on the main thread. While the drawer is open only the refresh it started
+            // applies; others wait until it closes. (Hiding an app or *Don't suggest* still
+            // take it out at once: those are filtered after the ranking.)
+            // An older refresh finishing after a newer one doesn't replace its ranking.
+            if (id < appliedRefresh) return@launch
+            appliedRefresh = id
+            if (drawerOpen && id != openingRefresh) {
+                heldRanking = ranked
+            } else {
+                ranking.value = ranked
+                heldRanking = null
             }
-            val candidates = suggestionCandidates(repo.apps.value, AppEntry::packageName, AppEntry::isSuggestible) { it.packageName in hidden }
-            if (candidates.isEmpty()) return@launch
-            val nowMillis = System.currentTimeMillis()
-            val events = history.events(nowMillis - HISTORY_WINDOW_MS, nowMillis)
-            val previousApp = events.lastOrNull { it.packageName in candidates }?.packageName
-            ranking.value = predictor.rank(events, candidates, ZonedDateTime.now(), previousApp)
         }
     }
 

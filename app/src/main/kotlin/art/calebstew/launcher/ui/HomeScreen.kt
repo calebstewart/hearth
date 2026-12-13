@@ -342,6 +342,10 @@ fun HomeScreen(
 
     val iconStyle = rememberIconStyle(vm.settings)
     val iconSize = rememberIconSize(vm.settings)
+    // Drop renders in an old style (#155). After the composition that switched styles is
+    // applied (so before any icon in the new style is rendered and cached), and a no-op
+    // otherwise.
+    SideEffect { vm.icons.useStyle(iconStyle) }
 
     // *Remove* from home, the dock or a folder can be undone for a few seconds (#128). A new
     // removal replaces the snackbar (this restarts, cancelling the one showing).

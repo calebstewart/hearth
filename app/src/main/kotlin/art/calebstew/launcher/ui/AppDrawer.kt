@@ -278,6 +278,7 @@ fun AppDrawer(
             if (showing) {
                 vm.onDrawerOpening()
             } else {
+                vm.onDrawerClosed()
                 snapshotFlow { drag.session == null }.first { it }
                 queryState.clearText()
             }
@@ -680,7 +681,7 @@ private fun DrawerPageContent(
     letters: Map<AppKey, String>,
     onScrollerTouch: (Boolean) -> Unit,
 ) {
-    val suggestions by vm.suggestions.collectAsStateWithLifecycle()
+    val suggestions by vm.drawerSuggestions.collectAsStateWithLifecycle()
     val hasUsageAccess by vm.hasUsageAccess.collectAsStateWithLifecycle()
     val showSuggestions by vm.settings.drawerSuggestions.collectAsStateWithLifecycle()
     val context = LocalContext.current

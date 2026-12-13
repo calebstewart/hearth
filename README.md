@@ -266,6 +266,21 @@ The history comes from:
   *Home settings* → *Usage access*.
 - **Usage access not granted**: a private log of launches made from this launcher.
 
+Suggestions show in two places, both taken from the same ranking:
+
+- **Dock**: empty dock slots are filled, left to right, with the best-ranked apps not already
+  pinned in the dock (Home settings → *Suggestions in the dock*).
+- **Drawer**: the row at the top of the app list shows the *next* best apps, skipping the
+  ones the dock is suggesting: you've already seen those on your way up. Pinned dock apps
+  aren't skipped. If too few apps are left, the row is filled up with the dock's
+  suggestions so it stays full. With dock suggestions off, or every dock slot pinned, the
+  row shows the top-ranked apps. The ranking is refreshed as the drawer opens and then kept
+  until it closes, so apps don't move between the dock and the row, or around the row,
+  while you look (an app you hide or stop suggesting still goes at once).
+
+Neither suggests hidden apps, private space or work apps, or apps you've chosen *Don't
+suggest app* for.
+
 None of this leaves the device. (Hearth's only network use is the optional web suggestions
 and weather, below.)
 
