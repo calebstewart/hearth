@@ -111,11 +111,22 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
+import java.util.concurrent.atomic.AtomicInteger
 
 class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     val repo = AppRepository(app, viewModelScope)
     val prefs = LauncherPrefs.get(app)
     private val pinned = PinnedShortcuts(app, viewModelScope)
+
+    /** Layout tidies ([tidyLayout]) started and not yet finished. */
+    private val tidying = AtomicInteger()
+
+    /**
+     * Whether the layout's background work is done: tidying it after an app list, and the
+     * pinned shortcuts' queries, pins and unpins. Tests wait for this rather than for a while (#171).
+     */
+    internal val backgroundIdle: Boolean get() = tidying.get() == 0 && pinned.isIdle
+
     val widgets = Widgets.get(app)
     val settings = LauncherSettings(app)
     val icons = IconCache(app)
@@ -420,7 +431,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             repo.apps.collectGuarded("follow the app list") { apps ->
                 refreshSuggestions(force = true)
                 // Also covers uninstalls that happened while the launcher wasn't running.
-                if (apps.isNotEmpty()) launch(Dispatchers.IO) { tidyLayout() }
+                if (apps.isNotEmpty()) {
+                    tidying.incrementAndGet()
+                    launch(Dispatchers.IO) { tidyLayout() }.invokeOnCompletion { tidying.decrementAndGet() }
+                }
                 // Profiles unpaused or apps updated: shortcut states may have changed too.
                 pinned.refreshAll()
             }

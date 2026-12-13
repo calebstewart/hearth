@@ -59,6 +59,10 @@ Tests live in `app/src/test/` and all run on the JVM with `testDebugUnitTest`.
   drawer open and checks when search takes focus; `DrawerStateTest` checks that springing back
   open or a cancelled back peek isn't a new opening. Others cover safe mode start-up, layout
   storage and orientation.
+  Tests that check what the view model does in the background (pins and unpins of shortcuts,
+  tidying the layout for the app list) wait for `LauncherViewModel.backgroundIdle` and the
+  main looper (`HomePolishDeviceTest.settle`), not for a while or for the first matching call,
+  and settle before the test ends, so no work runs on into the next test.
 - **`HardcodedTextTest`** fails on string literals passed to `Text(…)`, content descriptions,
   click labels, toasts, settings titles and menu actions in Kotlin; lint fails on hard-coded
   text in XML.

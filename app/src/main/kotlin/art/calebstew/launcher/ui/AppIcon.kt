@@ -373,7 +373,10 @@ internal suspend fun AwaitPointerEventScope.trackAfterLongPress(
     var finished = false
     try {
         while (true) {
-            val change = awaitPointerEvent(pass).changes.firstOrNull { it.id == id } ?: break
+            val event = awaitPointerEvent(pass)
+            val change = event.changes.firstOrNull { it.id == id } ?: break
+            // Cancelled by the system, not lifted: no drop (abandoned below, #170).
+            if (event.isCancel(change)) break
             change.consume()
             if (!change.pressed) {
                 if (dragging) onDragEnd()
@@ -473,7 +476,10 @@ private fun Modifier.dragOutOfMenuInput(
                 onDragStart(it)
             }
             while (true) {
-                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                // Cancelled by the system, not lifted: no drop (abandoned below, #170).
+                if (event.isCancel(change)) break
                 change.consume()
                 if (!change.pressed) {
                     if (dragging) onDragEnd()

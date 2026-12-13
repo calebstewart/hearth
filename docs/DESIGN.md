@@ -330,6 +330,13 @@ space was taken meanwhile), the view and the size options go back to the widget'
 if applied, the widget stays at the new size until the layout has it, so it doesn't flash
 back.
 
+**Cancelled gestures** (`ACTION_CANCEL`: a system gesture takes over, the window loses touch
+focus) aren't lifts: a resize handle puts the widget back to its own size without applying
+anything, and a dragged icon, widget or shortcut from a menu isn't dropped. Compose has no
+cancel event type; it sends each pointer input a made-up event in which every pressed pointer
+goes up, already consumed and with no `MotionEvent`, which `ui/PointerCancel.kt` tells apart
+from a real lift.
+
 **Undo** keeps a removed item's position (bringing back an emptied page, a folder that turned
 into its last item, and re-pinning shortcuts). Widgets aren't offered: removing one frees its
 id.
