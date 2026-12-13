@@ -99,11 +99,26 @@ class AgendaBatteryTest {
 
     @Test
     fun `battery extras parse to a whole percentage`() {
-        assertEquals(BatteryState(45, pluggedIn = true, full = false), BatteryRule.parse(45, 100, BatteryManager.BATTERY_PLUGGED_USB, BatteryManager.BATTERY_STATUS_CHARGING))
-        assertEquals(BatteryState(50, pluggedIn = false, full = false), BatteryRule.parse(1, 2, 0, BatteryManager.BATTERY_STATUS_DISCHARGING))
-        assertEquals(BatteryState(100, pluggedIn = true, full = true), BatteryRule.parse(100, 100, BatteryManager.BATTERY_PLUGGED_AC, BatteryManager.BATTERY_STATUS_FULL))
-        assertNull(BatteryRule.parse(-1, 100, 0, 0))
-        assertNull(BatteryRule.parse(50, 0, 0, 0))
-        assertEquals(100, BatteryRule.parse(150, 100, 0, 0)!!.percent)
+        assertEquals(BatteryState(45, pluggedIn = true, full = false), BatteryRule.parse(45, 100, BatteryManager.BATTERY_PLUGGED_USB))
+        assertEquals(BatteryState(50, pluggedIn = false, full = false), BatteryRule.parse(1, 2, 0))
+        assertEquals(BatteryState(100, pluggedIn = true, full = true), BatteryRule.parse(100, 100, BatteryManager.BATTERY_PLUGGED_AC))
+        assertEquals(BatteryState(70, pluggedIn = true, full = false), BatteryRule.parse(70, 100, BatteryManager.BATTERY_PLUGGED_WIRELESS))
+        assertEquals(BatteryState(80, pluggedIn = true, full = false), BatteryRule.parse(80, 100, BatteryManager.BATTERY_PLUGGED_DOCK))
+        // "Charged" only when plugged in: at 100 % on battery there's no chip.
+        assertNull(BatteryRule.pick(BatteryRule.parse(100, 100, 0)))
+        assertNull(BatteryRule.parse(-1, 100, 0))
+        assertNull(BatteryRule.parse(50, 0, 0))
+        assertEquals(100, BatteryRule.parse(150, 100, 0)!!.percent)
+    }
+
+    @Test
+    fun `all-day events east of UTC, where the morning is still the previous UTC day`() {
+        val auckland = ZoneId.of("Pacific/Auckland")
+        // 9 AM on the 14th in Auckland is 8 PM on the 13th in UTC.
+        val morning = LocalDateTime.of(2026, 12, 14, 9, 0).atZone(auckland).toInstant().toEpochMilli()
+        val instances = listOf(allDay("Yesterday", day.minusDays(1)), allDay("Holiday", day))
+        assertEquals(listOf("Holiday"), (AgendaSelection.pick(instances, morning, auckland) as Agenda.AllDay).events.map { it.title })
+        val window = AgendaSelection.window(morning, auckland)
+        assertTrue(instances.all { it.beginMillis in window })
     }
 }

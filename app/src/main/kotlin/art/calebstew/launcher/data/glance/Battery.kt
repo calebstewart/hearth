@@ -41,14 +41,15 @@ object BatteryRule {
     }
 
     /**
-     * The state from a battery intent's extras: [level] of [scale] (as a whole percentage),
-     * [plugged] (a `BATTERY_PLUGGED_*` value, 0 for on battery) and [status]
-     * (`BATTERY_STATUS_*`). Null if the level isn't known.
+     * The state from a battery intent's extras: [level] of [scale] (as a whole percentage) and
+     * [plugged] (a `BATTERY_PLUGGED_*` value: AC, USB, wireless or dock; 0 for on battery).
+     * Null if the level isn't known. Full means 100 %: `BATTERY_STATUS_FULL` isn't used, as
+     * it can be reported below 100 % (a charging limit), where "Charged" would hide the level.
      */
-    fun parse(level: Int, scale: Int, plugged: Int, status: Int): BatteryState? {
+    fun parse(level: Int, scale: Int, plugged: Int): BatteryState? {
         if (level < 0 || scale <= 0) return null
         val percent = ((level * 100f) / scale).toInt().coerceIn(0, 100)
-        return BatteryState(percent, pluggedIn = plugged > 0, full = status == BatteryManager.BATTERY_STATUS_FULL)
+        return BatteryState(percent, pluggedIn = plugged > 0, full = percent >= 100)
     }
 
     fun parse(intent: Intent?): BatteryState? = intent?.let {
@@ -56,7 +57,6 @@ object BatteryRule {
             level = it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
             scale = it.getIntExtra(BatteryManager.EXTRA_SCALE, -1),
             plugged = it.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0),
-            status = it.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN),
         )
     }
 }
