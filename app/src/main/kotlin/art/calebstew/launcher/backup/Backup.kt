@@ -13,6 +13,7 @@ import androidx.core.content.edit
 import art.calebstew.launcher.data.HiddenApp
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
+import art.calebstew.launcher.data.PillApp
 import art.calebstew.launcher.data.StoredItem
 import art.calebstew.launcher.data.WorkspaceFormat
 import art.calebstew.launcher.data.glance.GlanceSettings
@@ -55,6 +56,11 @@ object Backup {
             val from = if (launcher.contains(LauncherPrefs.KEY_MAIN_SERIAL)) launcher.getLong(LauncherPrefs.KEY_MAIN_SERIAL, 0L) else null
             LauncherSettings.adoptHiddenApps(context, from, mainSerial(context))
         }.onFailure { Log.w(TAG, "Can't map hidden apps after a restore", it) }
+        // So is the search pill's app.
+        runCatching {
+            val from = if (launcher.contains(LauncherPrefs.KEY_MAIN_SERIAL)) launcher.getLong(LauncherPrefs.KEY_MAIN_SERIAL, 0L) else null
+            LauncherSettings.adoptPillApp(context, from, mainSerial(context))
+        }.onFailure { Log.w(TAG, "Can't map the search pill's app after a restore", it) }
         LauncherSettings.forgetDeviceState(context)
         GlanceSettings.forgetDeviceState(context)
     }
@@ -115,6 +121,11 @@ object Backup {
                         // Stored by profile serial: mapped as the layout's are.
                         file == LauncherSettings.PREFS && key == LauncherSettings.KEY_HIDDEN_APPS && value is Set<*> ->
                             put(key, HiddenApp.adopt(value.filterIsInstance<String>().toSet(), contents.mainUser, mainSerial(context)))
+                        // So is the pill's app: forgotten if it can't be any profile here.
+                        file == LauncherSettings.PREFS && key == LauncherSettings.KEY_PILL_APP -> {
+                            val adopted = (value as? String)?.let { PillApp.adopt(it, contents.mainUser, mainSerial(context)) }
+                            if (adopted != null) put(key, adopted) else remove(key)
+                        }
                         type.isInstance(value) -> put(key, value)
                     }
                 }

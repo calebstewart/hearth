@@ -117,6 +117,8 @@ import art.calebstew.launcher.data.AppEntry
 import art.calebstew.launcher.data.DrawerPage
 import art.calebstew.launcher.data.DrawerSection
 import art.calebstew.launcher.data.DrawerTab
+import art.calebstew.launcher.data.PillButtonKind
+import art.calebstew.launcher.data.pillButtons
 import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.WorkProfileState
 import art.calebstew.launcher.data.drawerPages
@@ -196,6 +198,10 @@ fun AppDrawer(
     val locale = LocalConfiguration.current.locales[0]
     val calculation = remember(query, locale) { Calculator.result(query, locale) }
     val entryPoints by vm.searchEntryPoints.collectAsStateWithLifecycle()
+    // The pill's button (#126): the chosen one, if what it starts is there.
+    val pillChoice by vm.settings.pillButton.collectAsStateWithLifecycle()
+    val pillApp by vm.pillApp.collectAsStateWithLifecycle()
+    val pillButtons = pillButtons(pillChoice, voice = entryPoints.voice != null, lens = entryPoints.lens != null, app = pillApp != null)
     // Settings screens (#119): which ones open is checked in the background; titles and
     // keywords come from resources here, so they follow the language.
     val settingsScreens by vm.settingsScreens.collectAsStateWithLifecycle()
@@ -353,8 +359,13 @@ fun AppDrawer(
             showing = showing,
             state = queryState,
             focusRequester = focusRequester,
-            onVoice = entryPoints.voice?.let { intent -> { startEntryPoint(intent, R.string.voice_search_failed) } },
-            onLens = entryPoints.lens?.let { intent -> { startEntryPoint(intent, R.string.google_lens_failed) } },
+            onVoice = entryPoints.voice?.takeIf { PillButtonKind.Voice in pillButtons }
+                ?.let { intent -> { startEntryPoint(intent, R.string.voice_search_failed) } },
+            onLens = entryPoints.lens?.takeIf { PillButtonKind.Lens in pillButtons }
+                ?.let { intent -> { startEntryPoint(intent, R.string.google_lens_failed) } },
+            appButton = pillApp?.takeIf { PillButtonKind.App in pillButtons }?.let { app ->
+                @Composable { PillAppButton(app, vm) { bounds -> vm.launch(app, view, bounds) } }
+            },
             // The search key opens the app if it's a clear match, otherwise searches Google
             // (see submitAction). The same app in personal and work (only that) counts as
             // clear: the personal copy opens. Typing to find a hidden private space never
@@ -440,9 +451,10 @@ fun AppDrawer(
  * field), rather than focusing a field that's still sitting on home. It's also what
  * accessibility sees then, as a "Search your phone and more" button.
  *
- * At the end, as on Pixel: the mic ([onVoice]) and Lens ([onLens]) buttons, each only if
- * something handles it (null hides it), and they work parked too. While text is typed they
- * give way to a clear button.
+ * At the end, as on Pixel: the buttons chosen in settings (#126): the mic ([onVoice]) and
+ * Lens ([onLens]) buttons, or an app ([appButton]), each only if it's there (null hides
+ * it), and they work parked too. While text is typed they give way to a clear button. The
+ * pill's size never changes with them.
  */
 @Composable
 private fun SearchHeader(
@@ -452,6 +464,7 @@ private fun SearchHeader(
     focusRequester: FocusRequester,
     onVoice: (() -> Unit)?,
     onLens: (() -> Unit)?,
+    appButton: (@Composable () -> Unit)?,
     onSubmit: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -459,7 +472,7 @@ private fun SearchHeader(
     val openColor = colors.surfaceContainerHighest
     val searchLabel = stringResource(R.string.search_hint)
     val typing = showing && state.text.isNotEmpty()
-    val trailing = typing || onVoice != null || onLens != null
+    val trailing = typing || onVoice != null || onLens != null || appButton != null
     Box(
         Modifier
             .padding(vertical = SearchPill.OpenPadding)
@@ -503,6 +516,7 @@ private fun SearchHeader(
                     } else {
                         onVoice?.let { HeaderButton(R.drawable.ic_mic, R.string.voice_search, it) }
                         onLens?.let { HeaderButton(R.drawable.ic_lens, R.string.google_lens, it) }
+                        appButton?.invoke()
                     }
                 }
             }
@@ -521,6 +535,42 @@ private fun HeaderButton(icon: Int, label: Int, onClick: () -> Unit) {
         )
     }
 }
+
+/**
+ * The pill's app button (#126): [app]'s icon (with the work badge for a work app), in the
+ * same 40 dp target as the mic. Tapping opens it, scaling up from the icon ([onOpen] gets its
+ * bounds in the window). TalkBack reads "Open <app>".
+ */
+@Composable
+private fun PillAppButton(app: AppEntry, vm: LauncherViewModel, onOpen: (android.graphics.Rect?) -> Unit) {
+    val px = with(LocalDensity.current) { PillAppIcon.roundToPx() }
+    val style = LocalIconStyle.current
+    val bitmap by produceState(vm.icons.peek(app, px, style), app.key, px, style) {
+        value = vm.icons.icon(app, px, style)
+    }
+    var bounds by remember { mutableStateOf<android.graphics.Rect?>(null) }
+    val label = stringResource(R.string.pill_open_app, app.label)
+    IconButton(
+        onClick = { onOpen(bounds) },
+        modifier = Modifier
+            .size(40.dp)
+            .semantics { contentDescription = label },
+    ) {
+        Box(
+            Modifier
+                .size(PillAppIcon)
+                .onGloballyPositioned { c ->
+                    val r = c.boundsInWindow()
+                    bounds = android.graphics.Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt())
+                },
+        ) {
+            bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.size(PillAppIcon)) }
+        }
+    }
+}
+
+/** The pill app button's icon: a little larger than the mic glyph, as app icons have padding. */
+private val PillAppIcon = 28.dp
 
 /**
  * App shortcuts matching the query, under the app results: the shortcut's icon (with the

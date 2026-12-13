@@ -125,6 +125,18 @@ class LauncherSettings(context: Context) {
      */
     val showHiddenInSearch: StateFlow<Boolean> = _showHiddenInSearch.asStateFlow()
 
+    private val _pillButton = MutableStateFlow(PillButton.of(prefs.getString(KEY_PILL_BUTTON, null)))
+
+    /** What the search pill's end button does (#126). */
+    val pillButton: StateFlow<PillButton> = _pillButton.asStateFlow()
+
+    private val _pillApp = MutableStateFlow(prefs.getString(KEY_PILL_APP, null))
+
+    /**
+     * The app [PillButton.App] opens, as a [PillApp.key] (null: none picked yet). Kept when it
+     * isn't installed or its profile is off: the button then just doesn't show.
+     */
+    val pillApp: StateFlow<String?> = _pillApp.asStateFlow()
     private val _keyboardOnSwipe = MutableStateFlow(prefs.getBoolean(KEY_KEYBOARD_ON_SWIPE, true))
 
     /**
@@ -151,6 +163,8 @@ class LauncherSettings(context: Context) {
             KEY_CONTACTS_SEARCH -> _contactsSearch.value = prefs.getBoolean(key, false)
             KEY_HIDDEN_APPS -> _hiddenApps.value = readHidden()
             KEY_HIDDEN_IN_SEARCH -> _showHiddenInSearch.value = prefs.getBoolean(key, true)
+            KEY_PILL_BUTTON -> _pillButton.value = PillButton.of(prefs.getString(key, null))
+            KEY_PILL_APP -> _pillApp.value = prefs.getString(key, null)
             KEY_KEYBOARD_ON_SWIPE -> _keyboardOnSwipe.value = prefs.getBoolean(key, true)
         }
     }
@@ -176,6 +190,15 @@ class LauncherSettings(context: Context) {
 
     fun setShowHiddenInSearch(on: Boolean) = prefs.edit { putBoolean(KEY_HIDDEN_IN_SEARCH, on) }
     fun setKeyboardOnSwipe(on: Boolean) = prefs.edit { putBoolean(KEY_KEYBOARD_ON_SWIPE, on) }
+
+    /** What the pill's button does. The picked app stays stored, for choosing *App* again. */
+    fun setPillButton(choice: PillButton) = prefs.edit { putString(KEY_PILL_BUTTON, choice.key) }
+
+    /** The pill's button opens [app]. */
+    fun setPillApp(app: PillApp) = prefs.edit {
+        putString(KEY_PILL_APP, app.key)
+        putString(KEY_PILL_BUTTON, PillButton.App.key)
+    }
 
     fun hideApp(app: HiddenApp) = setHidden(readHidden() + app.key)
     fun unhideApp(app: HiddenApp) = setHidden(readHidden() - app.key)
@@ -243,6 +266,17 @@ class LauncherSettings(context: Context) {
             prefs.edit(commit = true) { putStringSet(KEY_HIDDEN_APPS, HiddenApp.adopt(stored.toSet(), from, to)) }
         }
 
+        /**
+         * Map the stored pill app's profile serial ([PillApp.adopt]), as [adoptHiddenApps];
+         * forgotten if it can't be any profile here.
+         */
+        fun adoptPillApp(context: Context, from: Long?, to: Long) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val stored = prefs.getString(KEY_PILL_APP, null) ?: return
+            val adopted = PillApp.adopt(stored, from, to)
+            prefs.edit(commit = true) { if (adopted != null) putString(KEY_PILL_APP, adopted) else remove(KEY_PILL_APP) }
+        }
+
         /** The prefs file: backed up (`Backup`). */
         const val PREFS = "settings"
 
@@ -270,6 +304,8 @@ class LauncherSettings(context: Context) {
                 KEY_CONTACTS_SEARCH to Boolean::class,
                 KEY_HIDDEN_APPS to Set::class,
                 KEY_HIDDEN_IN_SEARCH to Boolean::class,
+                KEY_PILL_BUTTON to String::class,
+                KEY_PILL_APP to String::class,
                 KEY_KEYBOARD_ON_SWIPE to Boolean::class,
             )
 
@@ -279,6 +315,13 @@ class LauncherSettings(context: Context) {
          */
         const val KEY_HIDDEN_APPS = "hidden_apps"
         private const val KEY_HIDDEN_IN_SEARCH = "hidden_apps_in_search"
+        private const val KEY_PILL_BUTTON = "pill_button"
+
+        /**
+         * The search pill's app ([pillApp]). Stored by profile serial, so an import or a
+         * restore maps it for this device ([PillApp.adopt]).
+         */
+        const val KEY_PILL_APP = "pill_app"
         private const val KEY_KEYBOARD_ON_SWIPE = "drawer_keyboard_on_swipe"
         private const val KEY_GRID = "grid"
         private const val KEY_DOCK_SUGGESTIONS = "dock_suggestions"

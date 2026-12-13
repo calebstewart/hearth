@@ -18,6 +18,8 @@ import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.HiddenApp
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.LauncherSettings
+import art.calebstew.launcher.data.PillApp
+import art.calebstew.launcher.data.PillButton
 import art.calebstew.launcher.data.ProfileInfo
 import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.ShortcutKey
@@ -250,6 +252,34 @@ class LayoutStoreDeviceTest {
             (LauncherSettings.KEY_HIDDEN_APPS to setOf("com.example.notes#${me + 5}", "com.example.slack#10"))
         assertTrue(Backup.import(app, LayoutFile.encode(other.copy(prefs = prefs))))
         assertEquals(setOf("com.example.notes#$me", "com.example.slack#10"), settings.hiddenApps.value)
+    }
+
+    @Test
+    fun `the search pill's app is exported and imported, by profile, or dropped`() {
+        val me = device.serial(device.me)
+        val settings = LauncherSettings(app)
+        val maps = ComponentName("com.example.maps", "com.example.maps.Main")
+        settings.setPillApp(PillApp(maps, me))
+        val export = Backup.export(app)
+        settings.setPillButton(PillButton.None)
+
+        // This install's own file: as it was.
+        assertTrue(Backup.import(app, export))
+        assertEquals(PillButton.App, settings.pillButton.value)
+        assertEquals(PillApp(maps, me).key, settings.pillApp.value)
+
+        // Another device's, whose main profile had another serial: mapped to this one's.
+        val other = LayoutFile.decode(export)!!.copy(mainUser = me + 5, install = "another install")
+        fun importWithApp(key: String) {
+            val prefs = other.prefs.toMutableMap()
+            prefs[LauncherSettings.PREFS] = prefs.getValue(LauncherSettings.PREFS) + (LauncherSettings.KEY_PILL_APP to key)
+            assertTrue(Backup.import(app, LayoutFile.encode(other.copy(prefs = prefs))))
+        }
+        importWithApp(PillApp(maps, me + 5).key)
+        assertEquals(PillApp(maps, me).key, settings.pillApp.value)
+        // A profile that can't be here (this device's main serial, on the other device): dropped.
+        importWithApp(PillApp(maps, me).key)
+        assertEquals(null, settings.pillApp.value)
     }
 
     @Test

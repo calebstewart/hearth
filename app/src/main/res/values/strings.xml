@@ -108,6 +108,8 @@
     <string name="google_lens">Search with Google Lens</string>
     <string name="google_lens_failed">Couldn\'t open Google Lens</string>
     <string name="clear_search">Clear search</string>
+    <!-- Search pill button that opens the app chosen in settings (#126), for screen readers. %1$s is the app's name. -->
+    <string name="pill_open_app">Open %1$s</string>
     <!-- Calculator search result: the value of the typed expression, e.g. "= 42". -->
     <string name="calculator_result">= %1$s</string>
     <!-- Accessibility action on the calculator result row. -->
@@ -374,6 +376,25 @@
     <string name="settings_search">Search</string>
     <string name="settings_web_suggestions">Web suggestions</string>
     <string name="settings_web_suggestions_summary">Show Google search suggestions as you type in the app drawer. What you type is sent to Google.</string>
+    <!-- Settings > Search: what the button at the end of the search bar does (#126). -->
+    <string name="settings_pill_button">Search bar button</string>
+    <string name="settings_pill_button_summary">At the end of the search bar on the home screen and in the app drawer. It doesn\'t show if nothing on this phone can do it.</string>
+    <string name="pill_button_voice_and_lens">Voice and Lens</string>
+    <string name="pill_button_voice">Voice search</string>
+    <string name="pill_button_lens">Google Lens</string>
+    <string name="pill_button_app">App</string>
+    <string name="pill_button_none">None</string>
+    <!-- The app the search bar button opens, when "App" is chosen. -->
+    <string name="settings_pill_app">App on the search bar</string>
+    <!-- The chosen app isn't installed, or its profile (work) is off: the button is hidden. -->
+    <string name="settings_pill_app_unavailable">Not installed, or its profile is off</string>
+    <string name="settings_pill_app_change">Change</string>
+    <!-- Accessibility: the Change button of the search bar's app. -->
+    <string name="settings_pill_app_change_description">Change the search bar\'s app</string>
+    <!-- Title of the list of apps to choose from for the search bar button. -->
+    <string name="settings_pill_app_choose">Choose an app</string>
+    <!-- Second line of a work profile app in that list. -->
+    <string name="settings_pill_app_work">Work</string>
     <string name="settings_contacts_search">Contacts</string>
     <string name="settings_contacts_search_summary">Show matching contacts as you type in the app drawer. Needs contacts access; contacts never leave your phone.</string>
     <string name="settings_hidden_suggestions">Hidden suggestions</string>
