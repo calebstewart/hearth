@@ -337,6 +337,12 @@ class FakeDevice(private val app: Application) {
         Robolectric.setupContentProvider(FakeCalendarProvider::class.java, CalendarContract.AUTHORITY)
     }
 
+    /** An all-day event today titled [title] (with [addCalendarEvent]'s, if any). */
+    fun addAllDayEvent(title: String) {
+        FakeCalendarProvider.allDayTitle = title
+        Robolectric.setupContentProvider(FakeCalendarProvider::class.java, CalendarContract.AUTHORITY)
+    }
+
     // UserHandle.getIdentifier() is hidden; its hash code is the same number.
     private fun userId(user: UserHandle): Int = user.hashCode()
 
@@ -379,6 +385,7 @@ class FakeDevice(private val app: Application) {
             clearStatic(CrashGuard::class.java, "safeModeStartedAt")
             FakeSystem.clear()
             FakeCalendarProvider.title = null
+            FakeCalendarProvider.allDayTitle = null
         }
 
         private fun clearStatic(cls: Class<*>, name: String) {
@@ -515,6 +522,19 @@ class FakeCalendarProvider : ContentProvider() {
             CalendarContract.Instances.STATUS to CalendarContract.Events.STATUS_CONFIRMED,
         )
         if (title != null) cursor.addRow(projection.orEmpty().map { values[it] })
+        allDayTitle?.let { allDay ->
+            // All-day instances run from midnight UTC of the (local) date to the next.
+            val today = java.time.LocalDate.now()
+            val start = today.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+            val row = values + mapOf(
+                CalendarContract.Instances.EVENT_ID to 2L,
+                CalendarContract.Instances.TITLE to allDay,
+                CalendarContract.Instances.BEGIN to start,
+                CalendarContract.Instances.END to start + 24 * 60 * 60_000L,
+                CalendarContract.Instances.ALL_DAY to 1,
+            )
+            cursor.addRow(projection.orEmpty().map { row[it] })
+        }
         return cursor
     }
 
@@ -525,6 +545,7 @@ class FakeCalendarProvider : ContentProvider() {
 
     companion object {
         @Volatile var title: String? = null
+        @Volatile var allDayTitle: String? = null
     }
 }
 

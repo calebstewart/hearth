@@ -231,6 +231,26 @@
          exactly once), %2$s the formatted start time. -->
     <string name="event_at">%1$s at %2$s</string>
     <string name="event_no_title">(No title)</string>
+    <!-- In the evening, tomorrow's first event: "Standup tomorrow at 9:00 AM". %1$s is the
+         event title (keep it exactly once), %2$s the formatted start time. -->
+    <string name="event_tomorrow_at">%1$s tomorrow at %2$s</string>
+    <!-- Today's all-day events when there are several: "Holiday and 2 more". %1$s is the
+         first one's title (keep it exactly once), %2$d how many more. -->
+    <plurals name="event_all_day_more">
+        <item quantity="one">%1$s and %2$d more</item>
+        <item quantity="other">%1$s and %2$d more</item>
+    </plurals>
+    <!-- Screen readers, today's all-day events: "All day today: Holiday". %1$s is the line shown. -->
+    <string name="event_all_day_description">All day today: %1$s</string>
+    <!-- The battery chip: the charge, "45%". -->
+    <string name="glance_battery_percent">%1$d%%</string>
+    <!-- The battery chip while plugged in and full. -->
+    <string name="glance_battery_charged">Charged</string>
+    <!-- Screen readers, the battery chip: "Charging, 45%". %1$s is glance_battery_percent. -->
+    <string name="glance_battery_charging_description">Charging, %1$s</string>
+    <!-- Screen readers, the battery chip: "Battery low, 12%". %1$s is glance_battery_percent. -->
+    <string name="glance_battery_low_description">Battery low, %1$s</string>
+    <string name="open_battery_settings">Open battery settings</string>
     <!-- A running timer, next to a timer icon: "4:32 left". %1$s is the time left
          (glance_countdown_*). -->
     <string name="glance_timer">%1$s left</string>
@@ -450,7 +470,7 @@
     <!-- Section heading for the items At a Glance can show (the date always shows). -->
     <string name="settings_glance_items">What it shows</string>
     <string name="settings_glance_calendar">Calendar event</string>
-    <string name="settings_glance_calendar_summary">Your next event in the next few hours</string>
+    <string name="settings_glance_calendar_summary">Your next event in the next few hours, all-day events today, and tomorrow\'s first event in the evening</string>
     <string name="settings_glance_weather">Weather</string>
     <string name="settings_glance_weather_summary">Current conditions where you choose; tap them for the forecast</string>
     <string name="settings_glance_rain_soon">Rain soon</string>
@@ -463,6 +483,8 @@
     <string name="settings_glance_timer_summary">A running timer from your clock app. Needs notification access.</string>
     <string name="settings_glance_dnd">Do Not Disturb</string>
     <string name="settings_glance_dnd_summary">An icon while Do Not Disturb is on</string>
+    <string name="settings_glance_battery">Battery</string>
+    <string name="settings_glance_battery_summary">While charging, or when the battery is low</string>
     <string name="settings_glance_now_playing">Now playing</string>
     <string name="settings_glance_now_playing_summary">What\'s playing in a music or podcast app. Needs notification access.</string>
     <string name="settings_notification_access">Notification access</string>

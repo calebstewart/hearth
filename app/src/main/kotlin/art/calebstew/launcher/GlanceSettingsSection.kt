@@ -109,6 +109,7 @@ internal fun LazyListScope.glancePage(
     itemSwitch(GlanceItem.Alarm, R.string.settings_glance_alarm, R.string.settings_glance_alarm_summary)
     itemSwitch(GlanceItem.Timer, R.string.settings_glance_timer, R.string.settings_glance_timer_summary)
     itemSwitch(GlanceItem.DoNotDisturb, R.string.settings_glance_dnd, R.string.settings_glance_dnd_summary)
+    itemSwitch(GlanceItem.Battery, R.string.settings_glance_battery, R.string.settings_glance_battery_summary)
     itemSwitch(GlanceItem.NowPlaying, R.string.settings_glance_now_playing, R.string.settings_glance_now_playing_summary)
     if (shows(GlanceItem.Timer) || shows(GlanceItem.NowPlaying)) {
         item(key = "notification-access") {
