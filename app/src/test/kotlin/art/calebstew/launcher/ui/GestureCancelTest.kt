@@ -11,6 +11,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -128,10 +130,25 @@ class GestureCancelTest {
 
     private val events = mutableListOf<String>()
 
-    private fun icon(): Rect {
+    /**
+     * An icon with [iconGestures]. With [consumeLifts], a parent consumes every lift in the
+     * Initial pass, before the icon sees it: a real lift that comes already consumed is still
+     * a lift (it has a MotionEvent), not a cancel.
+     */
+    private fun icon(consumeLifts: Boolean = false): Rect {
         var bounds = Rect.Zero
         rule.setContent {
-            Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier.fillMaxSize().then(
+                    if (!consumeLifts) Modifier else Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (!it.pressed) it.consume() }
+                            }
+                        }
+                    },
+                ),
+            ) {
                 Box(
                     Modifier
                         .size(100.dp)
@@ -153,8 +170,8 @@ class GestureCancelTest {
         return bounds
     }
 
-    private fun dragIcon(end: Int) {
-        val start = icon().center
+    private fun dragIcon(end: Int, consumeLifts: Boolean = false) {
+        val start = icon(consumeLifts).center
         send(MotionEvent.ACTION_DOWN, start)
         rule.mainClock.advanceTimeBy(1_000)
         rule.waitForIdle()
@@ -172,6 +189,12 @@ class GestureCancelTest {
     @Test
     fun `an icon drag let go is dropped`() {
         dragIcon(MotionEvent.ACTION_UP)
+        assertEquals(listOf("long-press", "drag", "drop", "lifted"), events)
+    }
+
+    @Test
+    fun `an icon drag let go is dropped even if its lift was consumed first`() {
+        dragIcon(MotionEvent.ACTION_UP, consumeLifts = true)
         assertEquals(listOf("long-press", "drag", "drop", "lifted"), events)
     }
 
