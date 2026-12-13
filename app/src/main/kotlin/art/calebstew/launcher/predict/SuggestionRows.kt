@@ -14,11 +14,12 @@ data class SuggestionRows<T>(val dock: List<T>, val drawer: List<T>)
  *
  * - **Dock**: with [dockSuggestions] on, the best apps not already pinned in the dock
  *   ([dockPinned], by package), one per free slot ([freeDockSlots]).
- * - **Drawer**: [rowLength] apps. The user has already seen (and passed over) the dock's
- *   suggestions on the way into the drawer, so the row skips them and shows the next best.
- *   Pinned dock apps aren't skipped: they're no suggestion. If too few apps are left, the
- *   row is filled up with the dock's suggestions, best first, so it stays full. With dock
- *   suggestions off, or no free dock slot, that's just the top-ranked apps.
+ * - **Drawer**: up to [rowLength] apps. Apps pinned in the dock are always in view on home,
+ *   so the row leaves them out in every mode (#161). The user has also already seen (and
+ *   passed over) the dock's suggestions on the way into the drawer, so the row skips them
+ *   and shows the next best. If too few apps are left, the row is filled up with the dock's
+ *   suggestions, best first, so it stays full. With dock suggestions off, or no free dock
+ *   slot, that's just the top-ranked apps not pinned in the dock.
  */
 fun <T> splitSuggestions(
     suggestions: List<T>,
@@ -28,12 +29,9 @@ fun <T> splitSuggestions(
     dockSuggestions: Boolean,
     rowLength: Int,
 ): SuggestionRows<T> {
-    val dock = if (dockSuggestions && freeDockSlots > 0) {
-        suggestions.filterNot { packageOf(it) in dockPinned }.take(freeDockSlots)
-    } else {
-        emptyList()
-    }
+    val unpinned = suggestions.filterNot { packageOf(it) in dockPinned }
+    val dock = if (dockSuggestions && freeDockSlots > 0) unpinned.take(freeDockSlots) else emptyList()
     val inDock = dock.mapTo(HashSet(), packageOf)
-    val (seen, next) = suggestions.partition { packageOf(it) in inDock }
+    val (seen, next) = unpinned.partition { packageOf(it) in inDock }
     return SuggestionRows(dock, (next + seen).take(rowLength.coerceAtLeast(0)))
 }

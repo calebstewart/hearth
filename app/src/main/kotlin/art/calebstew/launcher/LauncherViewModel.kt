@@ -325,8 +325,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         combine(placedTiles, prefs.workspace, suggestions, grid, settings.dockSuggestions) { tiles, ws, suggested, size, suggest ->
             val shown = tiles.filter { it.pos.container == Container.Dock }.associate { it.pos to it.tile }
             val pinned = ws.inContainer(Container.Dock).associateBy { it.pos }
-            // Counting apps in dock folders, and apps whose entry is unresolved for now (their
-            // slot is still theirs).
+            // Counting apps in dock folders (a tap away on home, so neither the dock nor the
+            // drawer row suggests them, #161), and apps whose entry is unresolved for now
+            // (their slot is still theirs).
             val pinnedApps = ws.entries(prefs.folders)
                 .filter { it.container == Container.Dock }
                 .mapNotNullTo(HashSet()) { dockedPackage(it.key) }
@@ -360,8 +361,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * The drawer's suggestion row (one row of the home grid's columns): the next-best apps
-     * after those in the dock's suggested slots, or the top-ranked ones if the dock suggests
-     * none ([splitSuggestions]). Kept as it is while the drawer is open ([onDrawerOpening]).
+     * not pinned in the dock, after those in the dock's suggested slots, or the top-ranked
+     * ones if the dock suggests none ([splitSuggestions]). Kept as it is while the drawer is open ([onDrawerOpening]).
      */
     val drawerSuggestions: StateFlow<List<AppEntry>> = suggestionLayout
         .map { it.second }
