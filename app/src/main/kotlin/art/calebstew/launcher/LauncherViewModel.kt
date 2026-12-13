@@ -796,8 +796,13 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private fun offerUndo(removal: Removal<WorkspaceItem>?) {
         // A widget's id is freed as it leaves the layout (see init): it can't come back, so
         // its removal isn't offered for undo. Nor is anything holding a widget id.
+        // referencedWidgetIds also counts ids outside the layout given (safe mode's backup,
+        // unplaced lines, newer layouts): only those the removed entry adds are its own.
         val undoable = removal != null &&
-            runCatching { prefs.referencedWidgetIds(Workspace(listOf(removal.placed))).isEmpty() }.getOrDefault(false)
+            runCatching {
+                (prefs.referencedWidgetIds(Workspace(listOf(removal.placed))) - prefs.referencedWidgetIds(Workspace(emptyList()))).isEmpty() &&
+                    removal.placed.key !is WorkspaceItem.Widget
+            }.getOrDefault(false)
         _undo.value = if (undoable) RemovalUndo(++nextUndoId, removal!!) else null
     }
 

@@ -1,5 +1,6 @@
 package art.calebstew.launcher
 
+import android.content.Context
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -12,6 +13,7 @@ import art.calebstew.launcher.data.LauncherSettings
 import art.calebstew.launcher.data.Span
 import art.calebstew.launcher.data.StoredItem
 import art.calebstew.launcher.data.WorkspaceItem
+import art.calebstew.launcher.safemode.SafeModeLayout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -121,6 +123,24 @@ class HomePolishDeviceTest {
         waitUntil("the widget") { vm.homeItems.value.isNotEmpty() }
         assertTrue(vm.remove(home(0, 0)))
         assertNull(vm.undo.value)
+    }
+
+    @Test
+    fun `undo is still offered while safe mode's backup holds a widget`() {
+        device.install("com.example.a")
+        device.install("com.example.clock")
+        val provider = device.bindWidget(7, "com.example.clock", "Clock", reconfigurable = false)
+        val widget = placed(StoredItem.Widget(7, provider.flattenToString(), device.serial(device.me)), Container.Home, 0, 0, span = Span(2, 2))
+        device.storeLayout(listOf(widget, placed(stored("com.example.a"), Container.Home, 0, 3)))
+        // A reset from safe mode keeps the layout from before it (with its widget) as a backup.
+        val stored = app.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+        stored.edit().putString(SafeModeLayout.KEY_BACKUP, stored.getString(SafeModeLayout.KEY_LAYOUT, null)).commit()
+        val vm = viewModel()
+        waitUntil("the tiles") { vm.homeItems.value.size == 2 }
+        assertTrue(vm.remove(home(0, 3)))
+        assertNotNull("an app holds no widget id", vm.undo.value)
+        assertTrue(vm.remove(home(0, 0)))
+        assertNull("a widget still isn't offered", vm.undo.value)
     }
 
     @Test
