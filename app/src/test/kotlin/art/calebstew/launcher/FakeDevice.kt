@@ -264,10 +264,13 @@ class FakeDevice(private val app: Application) {
      * "Message <index>" and posted in that order (the last is the newest). Disconnect it when
      * done: its dots are static. With [private], each (package, profile) there posts a
      * private notification (the default visibility) titled [PRIVATE_TITLE].
+     * [timerEndsAt] posts a running chronometer timer from the clock app; [pausedTimerLeft] a
+     * paused one, as Google Clock posts it on Android 17 (MetricStyle extras, #168).
      */
     fun grantNotificationAccess(
         posters: List<String>,
         timerEndsAt: Long? = null,
+        pausedTimerLeft: Long? = null,
         private: List<Pair<String, UserHandle>> = emptyList(),
     ): ServiceController<NotificationDotsService> {
         shadowOf(app.getSystemService(NotificationManager::class.java))
@@ -296,6 +299,23 @@ class FakeDevice(private val app: Application) {
             val n = Notification.Builder(app, "timers").setContentTitle("Timer").setOngoing(true)
                 .setUsesChronometer(true).setChronometerCountDown(true).setWhen(it).build()
             shadowOf(service).addActiveNotification("com.google.android.deskclock", 100, n)
+        }
+        pausedTimerLeft?.let {
+            val n = Notification.Builder(app, "timers").setOngoing(true).build()
+            n.extras.putString("android.template", "android.app.Notification\$MetricStyle")
+            val value = Bundle().apply {
+                putInt("format", 2)
+                putInt("_type", 1)
+                putBoolean("countDown", true)
+                putLong("pausedDuration", it)
+            }
+            val metric = Bundle().apply {
+                putCharSequence("label", "Timer paused")
+                putBundle("value", value)
+                putInt("semanticStyle", 0)
+            }
+            n.extras.putParcelableArrayList("android.metrics", arrayListOf(metric))
+            shadowOf(service).addActiveNotification("com.google.android.deskclock", 101, n)
         }
         service.onListenerConnected()
         return controller

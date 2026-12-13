@@ -18,6 +18,7 @@ import art.calebstew.launcher.data.glance.GlanceSettings
 import art.calebstew.launcher.data.glance.TimerDetection
 import art.calebstew.launcher.data.glance.TimerMetrics
 import art.calebstew.launcher.data.glance.TimerNotification
+import art.calebstew.launcher.data.glance.TimerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -68,10 +69,10 @@ data class NotificationPreview(
 
 typealias NotificationDot = Dot<NotificationPreview>
 
-/** A clock app's running timer, for At a Glance (see [TimerDetection]). */
-data class RunningTimer(
+/** A clock app's running or paused timer, for At a Glance (see [TimerDetection]). */
+data class ClockTimer(
     val key: String,
-    val endsAtMillis: Long,
+    val state: TimerState,
     val packageName: String,
     val contentIntent: PendingIntent?,
 )
@@ -84,7 +85,7 @@ data class RunningTimer(
  * Each change re-reads the active notifications and ranking on a background thread. There
  * are rarely more than a few dozen, and re-reading avoids keeping incremental state in sync.
  *
- * It also publishes clock apps' running [timers] for At a Glance, re-read only when a
+ * It also publishes clock apps' running and paused [timers] for At a Glance, re-read only when a
  * notification that could be a timer changes, and only while At a Glance shows timers
  * (it and its timer item are on, [GlanceSettings]). (Its component is what grants At a Glance
  * access to media sessions too, see GlanceSystem.nowPlaying.)
@@ -274,8 +275,11 @@ class NotificationDotsService : NotificationListenerService() {
         return title to text
     }
 
-    /** Running timers in the posted notifications. At a Glance checks their end again when shown. */
-    private fun readTimers(): List<RunningTimer> {
+    /**
+     * Running and paused timers in the posted notifications. At a Glance checks a running
+     * one's end again when shown.
+     */
+    private fun readTimers(): List<ClockTimer> {
         val active = runCatching { activeNotifications.orEmpty() }.getOrElse {
             Log.w(TAG, "can't read notifications", it)
             return emptyList()
@@ -300,7 +304,7 @@ class NotificationDotsService : NotificationListenerService() {
                     // MetricStyle timers (Google Clock on Android 17); only for possible timers.
                     metrics = if (TimerDetection.mayBeTimer(sbn.packageName, n.category)) TimerMetrics.read(this, n) else emptyList(),
                 )
-                TimerDetection.endsAt(facts, now, elapsed)?.let { RunningTimer(sbn.key, it, sbn.packageName, n.contentIntent) }
+                TimerDetection.state(facts, now, elapsed)?.let { ClockTimer(sbn.key, it, sbn.packageName, n.contentIntent) }
             }.onFailure { Log.w(TAG, "can't read ${sbn.key}", it) }.getOrNull()
         }
         timerKeys = timers.mapTo(HashSet()) { it.key }
@@ -308,10 +312,10 @@ class NotificationDotsService : NotificationListenerService() {
     }
 
     companion object {
-        private val _timers = MutableStateFlow<List<RunningTimer>>(emptyList())
+        private val _timers = MutableStateFlow<List<ClockTimer>>(emptyList())
 
-        /** Running timers for At a Glance; empty while notification access isn't granted. */
-        val timers: StateFlow<List<RunningTimer>> = _timers.asStateFlow()
+        /** Running and paused timers for At a Glance; empty while notification access isn't granted. */
+        val timers: StateFlow<List<ClockTimer>> = _timers.asStateFlow()
 
         private val _dots = MutableStateFlow<Map<PackageUser, NotificationDot>>(emptyMap())
 

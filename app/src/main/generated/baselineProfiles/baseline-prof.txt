@@ -19752,7 +19752,7 @@ Lart/calebstew/launcher/notifications/NotificationPreview;
 Lart/calebstew/launcher/notifications/PackageUser;
 SPLart/calebstew/launcher/notifications/PackageUser;-><clinit>()V
 SPLart/calebstew/launcher/notifications/PackageUser;-><init>(Ljava/lang/String;Landroid/os/UserHandle;)V
-Lart/calebstew/launcher/notifications/RunningTimer;
+Lart/calebstew/launcher/notifications/ClockTimer;
 Lart/calebstew/launcher/predict/LaunchLog;
 SPLart/calebstew/launcher/predict/LaunchLog;-><clinit>()V
 SPLart/calebstew/launcher/predict/LaunchLog;-><init>(Ljava/io/File;)V

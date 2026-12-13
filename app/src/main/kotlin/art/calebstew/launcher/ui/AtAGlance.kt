@@ -64,6 +64,7 @@ import art.calebstew.launcher.data.glance.Headline
 import art.calebstew.launcher.data.glance.NextAlarm
 import art.calebstew.launcher.data.glance.NowPlaying
 import art.calebstew.launcher.data.glance.TimerDetection
+import art.calebstew.launcher.data.glance.TimerState
 import art.calebstew.launcher.data.glance.nextSecondDelay
 import art.calebstew.launcher.notifications.NotificationDotsService
 import art.calebstew.launcher.data.glance.CalendarIntents
@@ -102,8 +103,8 @@ import java.util.Date
 /**
  * At a Glance: an optional headline, then the date line.
  *
- * The headline is at most one of: the next calendar event (calendar access), a running timer,
- * rain or snow starting or stopping soon ([RainSoonRule]), or what's playing (the timer and
+ * The headline is at most one of: the next calendar event (calendar access), a running or
+ * paused timer, rain or snow starting or stopping soon ([RainSoonRule]), or what's playing (the timer and
  * now playing need notification access), or failing those the calendar's agenda (today's
  * all-day events, or tomorrow's first event in the evening, [AgendaSelection]), in the order
  * [Headline.pick] decides. The date line carries chips: the weather (once a location is set),
@@ -216,10 +217,11 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
-    // A running timer ticks every second, but only while it's running and home is visible.
-    // (With the timer off the listener service doesn't look for them, so there are none.)
+    // A running timer ticks every second, but only while it's running and home is visible; a
+    // paused one doesn't. (With the timer off the listener service doesn't look for them, so
+    // there are none.)
     val timers = if (GlanceItem.Timer in items) allTimers else emptyList()
-    val timerRunning = timers.any { it.endsAtMillis > now }
+    val timerRunning = timers.any { (it.state as? TimerState.Running)?.let { r -> r.endsAtMillis > now } == true }
     LaunchedEffect(lifecycleOwner, timerRunning) {
         if (!timerRunning) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -251,7 +253,7 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     SideEffect { rainShown[0] = rain?.change }
     val tomorrow = shownForecast?.takeIf { GlanceItem.Tomorrow in items }?.let { TomorrowRule.pick(it, now) }
 
-    val timer = TimerDetection.pick(timers, now, alarm?.triggerAtMillis) { it.endsAtMillis }
+    val timer = TimerDetection.pickAny(timers, now, alarm?.triggerAtMillis) { it.state }
     val shownEvent = event.takeIf { GlanceItem.Calendar in items }
     val shownPlaying = nowPlaying.takeIf { GlanceItem.NowPlaying in items }
     val shownAgenda = agenda.takeIf { GlanceItem.Calendar in items }
@@ -271,7 +273,7 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
                 EventLine(e, now, onClick = { CalendarIntents.openEvent(context, e) }, onLongPress = onLongPress)
             }
             Headline.Timer -> timer?.let { t ->
-                TimerLine(t.endsAtMillis, now, onLongPress) { GlanceSystem.openPendingOrApp(context, t.contentIntent, t.packageName) }
+                TimerLine(t.state, now, onLongPress) { GlanceSystem.openPendingOrApp(context, t.contentIntent, t.packageName) }
             }
             Headline.RainSoon -> rain?.let { r -> RainSoonLine(r, isDay = shownWeather?.isDay ?: true, onLongPress) { forecastOpen = true } }
             Headline.NowPlaying -> shownPlaying?.let { p ->
@@ -337,15 +339,20 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun TimerLine(endsAtMillis: Long, now: Long, onLongPress: () -> Unit, onClick: () -> Unit) {
+private fun TimerLine(state: TimerState, now: Long, onLongPress: () -> Unit, onClick: () -> Unit) {
     val style = MaterialTheme.typography.titleLarge.onWallpaper()
-    val c = Countdown.until(endsAtMillis, now)
+    val c = when (state) {
+        is TimerState.Running -> Countdown.until(state.endsAtMillis, now)
+        is TimerState.Paused -> Countdown.of(state.leftMillis)
+    }
     val left = if (c.hours > 0) {
         stringResource(R.string.glance_countdown_hms, c.hours, c.minutes, c.seconds)
     } else {
         stringResource(R.string.glance_countdown_ms, c.minutes, c.seconds)
     }
-    val description = stringResource(R.string.glance_timer_description, left)
+    val paused = state is TimerState.Paused
+    val text = stringResource(if (paused) R.string.glance_timer_paused else R.string.glance_timer, left)
+    val description = stringResource(if (paused) R.string.glance_timer_paused_description else R.string.glance_timer_description, left)
     Row(
         Modifier
             .tappable(stringResource(R.string.open_timer), stringResource(R.string.home_options), onLongPress, onClick)
@@ -354,7 +361,7 @@ private fun TimerLine(endsAtMillis: Long, now: Long, onLongPress: () -> Unit, on
     ) {
         GlanceIcon(R.drawable.ic_timer, Modifier.size(24.dp))
         Spacer(Modifier.size(8.dp))
-        Text(stringResource(R.string.glance_timer, left), style = style, maxLines = 1)
+        Text(text, style = style, maxLines = 1)
     }
 }
 

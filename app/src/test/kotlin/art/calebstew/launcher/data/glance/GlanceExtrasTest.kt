@@ -99,6 +99,62 @@ class GlanceExtrasTest {
         assertEquals(alarmAt - 61_000L, TimerDetection.pick(listOf(alarmAt - 61_000L), now, alarmAt) { it })
     }
 
+    // --- Paused timers (#168) ---
+
+    private fun paused(left: Long, countsDown: Boolean = true) = TimerMetric("Timer paused", null, countsDown, pausedMillis = left)
+
+    @Test
+    fun `a paused MetricStyle timer is paused with its time left`() {
+        val n = metricTimer(paused(86_393_238L))
+        assertEquals(86_393_238L, TimerDetection.pausedLeft(n))
+        assertNull("not running", TimerDetection.endsAt(n, now, elapsed))
+        assertEquals(TimerState.Paused(86_393_238L), TimerDetection.state(n, now, elapsed))
+        // Several: the least time left.
+        assertEquals(60_000L, TimerDetection.pausedLeft(metricTimer(paused(600_000L), paused(60_000L))))
+    }
+
+    @Test
+    fun `paused stopwatches, empty paused timers and the usual rules`() {
+        assertNull("stopwatch", TimerDetection.pausedLeft(metricTimer(paused(5_000L, countsDown = false))))
+        assertNull("nothing left", TimerDetection.pausedLeft(metricTimer(paused(0L))))
+        assertNull("other app", TimerDetection.pausedLeft(metricTimer(paused(5_000L), packageName = "com.example.delivery")))
+        assertNull("not ongoing", TimerDetection.pausedLeft(metricTimer(paused(5_000L)).copy(ongoing = false)))
+        assertNull("group summary", TimerDetection.pausedLeft(metricTimer(paused(5_000L)).copy(groupSummary = true)))
+        assertNull("stopwatch category", TimerDetection.pausedLeft(metricTimer(paused(5_000L)).copy(category = Notification.CATEGORY_STOPWATCH)))
+        assertNull("no metrics", TimerDetection.state(metricTimer(), now, elapsed))
+    }
+
+    @Test
+    fun `a running countdown in the same notification outranks a paused one`() {
+        val n = metricTimer(paused(30_000L), TimerMetric("10m Timer", elapsed + 600_000L, countsDown = true))
+        assertEquals(TimerState.Running(now + 600_000L), TimerDetection.state(n, now, elapsed))
+        // A chronometer too.
+        assertEquals(TimerState.Running(now + 5 * 60_000L), TimerDetection.state(timer(metrics = listOf(paused(30_000L))), now, elapsed))
+    }
+
+    @Test
+    fun `pickAny - the earliest-ending running timer, else the paused one with least time left`() {
+        val running = listOf(TimerState.Running(now + 600_000L), TimerState.Running(now + 120_000L))
+        val pausedOnes = listOf(TimerState.Paused(90_000L), TimerState.Paused(30_000L), TimerState.Paused(3_600_000L))
+        assertEquals(TimerState.Running(now + 120_000L), TimerDetection.pickAny(pausedOnes + running, now) { it })
+        assertEquals(TimerState.Paused(30_000L), TimerDetection.pickAny(pausedOnes, now) { it })
+        // A running timer outranks a paused one with less time left.
+        assertEquals(TimerState.Running(now + 600_000L), TimerDetection.pickAny(listOf(TimerState.Paused(1_000L), TimerState.Running(now + 600_000L)), now) { it })
+        // Ended running timers and the upcoming alarm don't count: the paused one shows.
+        val alarmAt = now + 3_600_000L
+        val stale = listOf(TimerState.Running(now - 1_000L), TimerState.Running(alarmAt), TimerState.Paused(90_000L))
+        assertEquals(TimerState.Paused(90_000L), TimerDetection.pickAny(stale, now, alarmAt) { it })
+        assertNull(TimerDetection.pickAny(listOf(TimerState.Running(now), TimerState.Paused(0L)), now) { it })
+        assertNull(TimerDetection.pickAny(emptyList<TimerState>(), now) { it })
+    }
+
+    @Test
+    fun `a paused countdown rounds up to the second`() {
+        assertEquals(Countdown(0, 4, 32), Countdown.of(271_001L))
+        assertEquals(Countdown(1, 2, 3), Countdown.of(3_723_000L))
+        assertEquals(Countdown(0, 0, 0), Countdown.of(0L))
+    }
+
     @Test
     fun `mayBeTimer only lets clock apps and alarm-category notifications through`() {
         assertTrue(TimerDetection.mayBeTimer("com.android.deskclock", null))
