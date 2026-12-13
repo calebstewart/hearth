@@ -190,7 +190,10 @@ object NowPlayingSelection {
  *    yet that's gone once it happens, so above anything further off (and back once a timer
  *    ends);
  * 4. a later event ("Lunch at 12:30 PM", up to 3 hours ahead);
- * 5. now playing: the least urgent, and the media notification shows it anyway.
+ * 5. now playing: the media notification shows it anyway;
+ * 6. the calendar's agenda ([AgendaSelection], #128): tomorrow's first event in the evening,
+ *    or today's all-day events. Only when nothing else has the line, and never with a timed
+ *    event coming up.
  *
  * The hidden items come back as soon as the one above them goes away.
  */
@@ -199,15 +202,23 @@ enum class Headline {
     Timer,
     RainSoon,
     NowPlaying,
+    Agenda,
     ;
 
     companion object {
-        fun pick(event: EventSelection.When?, hasTimer: Boolean, hasNowPlaying: Boolean, hasRainSoon: Boolean = false): Headline? = when {
+        fun pick(
+            event: EventSelection.When?,
+            hasTimer: Boolean,
+            hasNowPlaying: Boolean,
+            hasRainSoon: Boolean = false,
+            hasAgenda: Boolean = false,
+        ): Headline? = when {
             event != null && event !is EventSelection.When.At -> Event
             hasTimer -> Timer
             hasRainSoon -> RainSoon
             event != null -> Event
             hasNowPlaying -> NowPlaying
+            hasAgenda -> Agenda
             else -> null
         }
     }

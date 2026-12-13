@@ -30,6 +30,9 @@ enum class GlanceItem(internal val key: String) {
     Timer("show_timer"),
     DoNotDisturb("show_dnd"),
     NowPlaying("show_now_playing"),
+
+    /** Charging, or a low battery (#128): no permission needed (`ACTION_BATTERY_CHANGED`). */
+    Battery("show_battery"),
 }
 
 /**

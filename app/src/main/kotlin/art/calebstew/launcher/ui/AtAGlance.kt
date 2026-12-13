@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -50,7 +51,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import art.calebstew.launcher.R
+import art.calebstew.launcher.data.glance.Agenda
 import art.calebstew.launcher.data.glance.AlarmSelection
+import art.calebstew.launcher.data.glance.BatteryRule
+import art.calebstew.launcher.data.glance.BatteryShown
+import art.calebstew.launcher.data.glance.BatteryState
+import art.calebstew.launcher.data.glance.GlanceBattery
 import art.calebstew.launcher.data.glance.CalendarEvents
 import art.calebstew.launcher.data.glance.Countdown
 import art.calebstew.launcher.data.glance.GlanceSystem
@@ -98,10 +104,13 @@ import java.util.Date
  *
  * The headline is at most one of: the next calendar event (calendar access), a running timer,
  * rain or snow starting or stopping soon ([RainSoonRule]), or what's playing (the timer and
- * now playing need notification access), in the order [Headline.pick] decides. The date line
- * carries chips: the weather (once a location is set), tomorrow's forecast in the evening
- * ([TomorrowRule]), the next alarm within 12 hours, and Do Not Disturb when it's on. Each
- * item is hidden when it doesn't apply or isn't permitted.
+ * now playing need notification access), or failing those the calendar's agenda (today's
+ * all-day events, or tomorrow's first event in the evening, [AgendaSelection]), in the order
+ * [Headline.pick] decides. The date line carries chips: the weather (once a location is set),
+ * tomorrow's forecast in the evening ([TomorrowRule]), the next alarm within 12 hours, Do Not
+ * Disturb when it's on, and the battery while charging or low ([BatteryRule]; its receiver is
+ * registered only while home is visible). Each item is hidden when it doesn't apply or isn't
+ * permitted.
  *
  * Each item opens its app or settings when tapped; the weather opens [ForecastSheet], built
  * from the cached reading (there's no standard intent for "the weather app"). Long-pressing any of them calls
@@ -125,6 +134,8 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
 
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var event by remember { mutableStateOf<EventInstance?>(null) }
+    var agenda by remember { mutableStateOf<Agenda?>(null) }
+    var battery by remember { mutableStateOf<BatteryState?>(null) }
     val location by glance.location.collectAsStateWithLifecycle()
     val weather by glance.weather.collectAsStateWithLifecycle()
     val unit by glance.unit.collectAsStateWithLifecycle()
@@ -145,7 +156,12 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
         val showDnd = GlanceItem.DoNotDisturb in items
         // The timer needs the next alarm too, to tell a ringing alarm's notification from a timer.
         val readAlarm = GlanceItem.Alarm in items || GlanceItem.Timer in items
-        if (!showEvent) event = null
+        val showBattery = GlanceItem.Battery in items
+        if (!showEvent) {
+            event = null
+            agenda = null
+        }
+        if (!showBattery) battery = null
         if (!showPlaying) nowPlaying = null
         if (!showDnd) doNotDisturb = false
         if (!readAlarm) alarm = null
@@ -154,6 +170,8 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
         // access granted meanwhile.
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             if (showPlaying) launch { GlanceSystem.nowPlaying(context).collect { nowPlaying = it } }
+            // Registered only while home is visible and the item is on; unregistered on stop.
+            if (showBattery) launch { GlanceBattery.changes(context).collect { battery = it } }
             if (readAlarm || showDnd) {
                 launch {
                     listOfNotNull(
@@ -188,7 +206,12 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
                 .conflate()
                 .collect {
                     now = System.currentTimeMillis()
-                    if (showEvent) event = withContext(Dispatchers.IO) { calendar.next(now) }
+                    if (showEvent) {
+                        // Null without calendar access (or if the query failed): nothing shown.
+                        val read = withContext(Dispatchers.IO) { calendar.glance(now) }
+                        event = read?.next
+                        agenda = read?.agenda
+                    }
                 }
         }
     }
@@ -231,7 +254,15 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
     val timer = TimerDetection.pick(timers, now, alarm?.triggerAtMillis) { it.endsAtMillis }
     val shownEvent = event.takeIf { GlanceItem.Calendar in items }
     val shownPlaying = nowPlaying.takeIf { GlanceItem.NowPlaying in items }
-    val headline = Headline.pick(shownEvent?.let { EventSelection.describe(it, now) }, timer != null, shownPlaying != null, hasRainSoon = rain != null)
+    val shownAgenda = agenda.takeIf { GlanceItem.Calendar in items }
+    val headline = Headline.pick(
+        shownEvent?.let { EventSelection.describe(it, now) },
+        timer != null,
+        shownPlaying != null,
+        hasRainSoon = rain != null,
+        hasAgenda = shownAgenda != null,
+    )
+    val shownBattery = BatteryRule.pick(battery.takeIf { GlanceItem.Battery in items })
 
     // Pull left by the tap targets' padding so the text lines up as before.
     Column(modifier.offset(x = -TAP_PADDING)) {
@@ -245,6 +276,15 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
             Headline.RainSoon -> rain?.let { r -> RainSoonLine(r, isDay = shownWeather?.isDay ?: true, onLongPress) { forecastOpen = true } }
             Headline.NowPlaying -> shownPlaying?.let { p ->
                 NowPlayingLine(p, onLongPress) { GlanceSystem.openPendingOrApp(context, p.sessionActivity, p.packageName) }
+            }
+            Headline.Agenda -> shownAgenda?.let { a ->
+                AgendaLine(a, onLongPress) {
+                    val first = when (a) {
+                        is Agenda.AllDay -> a.events.first()
+                        is Agenda.Tomorrow -> a.event
+                    }
+                    CalendarIntents.openEvent(context, first)
+                }
             }
             null -> Unit
         }
@@ -276,6 +316,10 @@ fun AtAGlance(onLongPress: () -> Unit, modifier: Modifier = Modifier) {
             if (doNotDisturb && GlanceItem.DoNotDisturb in items) {
                 Spacer(Modifier.size(8.dp))
                 DoNotDisturbChip(style, onLongPress) { GlanceSystem.openDoNotDisturbSettings(context) }
+            }
+            shownBattery?.let { b ->
+                Spacer(Modifier.size(12.dp))
+                BatteryChip(b, style, onLongPress) { GlanceBattery.openBatterySettings(context) }
             }
         }
     }
@@ -415,6 +459,80 @@ private fun DoNotDisturbChip(style: TextStyle, onLongPress: () -> Unit, onClick:
     }
 }
 
+/**
+ * The calendar's agenda as the top line (#128), next to a calendar icon: today's all-day
+ * events ("Holiday", "Holiday and 2 more") or, in the evening, tomorrow's first event
+ * ("Standup tomorrow at 9:00 AM"). Only the title gives way when it's too long.
+ */
+@Composable
+private fun AgendaLine(agenda: Agenda, onLongPress: () -> Unit, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val style = MaterialTheme.typography.titleLarge.onWallpaper()
+    val marker = EventLineText.TITLE_MARKER
+    val (line, title) = when (agenda) {
+        is Agenda.AllDay -> {
+            val more = agenda.events.size - 1
+            val line = if (more > 0) pluralStringResource(R.plurals.event_all_day_more, more, marker, more) else marker
+            line to agenda.events.first().title
+        }
+        is Agenda.Tomorrow ->
+            stringResource(R.string.event_tomorrow_at, marker, DateFormat.getTimeFormat(context).format(Date(agenda.event.beginMillis))) to agenda.event.title
+    }
+    val full = line.replace(marker, title)
+    val description = if (agenda is Agenda.AllDay) stringResource(R.string.event_all_day_description, full) else full
+    Row(
+        Modifier
+            .tappable(stringResource(R.string.open_event), stringResource(R.string.home_options), onLongPress, onClick)
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlanceIcon(R.drawable.ic_event, Modifier.size(24.dp))
+        Spacer(Modifier.size(8.dp))
+        TitledText(line, title, style)
+    }
+}
+
+/** [line] with the event's [title] in place of [EventLineText.TITLE_MARKER]; only the title is shortened. */
+@Composable
+private fun RowScope.TitledText(line: String, title: String, style: TextStyle) {
+    val parts = EventLineText.split(line, title)
+    if (parts == null) {
+        // A translation without the title: show what it has.
+        Text(line, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        return
+    }
+    if (parts.before.isNotEmpty()) Text(parts.before, style = style, maxLines = 1)
+    Text(title, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+    if (parts.after.isNotEmpty()) Text(parts.after, style = style, maxLines = 1)
+}
+
+/**
+ * Charging or a low battery (#128), on the date line: a battery icon and the percentage
+ * ("Charged" when full). Opens the system's battery screen.
+ */
+@Composable
+private fun BatteryChip(battery: BatteryShown, style: TextStyle, onLongPress: () -> Unit, onClick: () -> Unit) {
+    val percent = stringResource(R.string.glance_battery_percent, battery.percent)
+    val (icon, text, description) = when (battery) {
+        is BatteryShown.Charging -> if (battery.full) {
+            Triple(R.drawable.ic_battery_charging, stringResource(R.string.glance_battery_charged), stringResource(R.string.glance_battery_charged))
+        } else {
+            Triple(R.drawable.ic_battery_charging, percent, stringResource(R.string.glance_battery_charging_description, percent))
+        }
+        is BatteryShown.Low -> Triple(R.drawable.ic_battery_alert, percent, stringResource(R.string.glance_battery_low_description, percent))
+    }
+    Row(
+        Modifier
+            .tappable(stringResource(R.string.open_battery_settings), stringResource(R.string.home_options), onLongPress, onClick)
+            .clearAndSetSemantics { contentDescription = description },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlanceIcon(icon, Modifier.size(20.dp))
+        Spacer(Modifier.size(2.dp))
+        Text(text, style = style.onWallpaper(), maxLines = 1)
+    }
+}
+
 /** A white icon with the same soft shadow as the text over the wallpaper. */
 @Composable
 private fun GlanceIcon(@DrawableRes icon: Int, modifier: Modifier = Modifier) {
@@ -435,18 +553,10 @@ private fun EventLine(event: EventInstance, now: Long, onClick: () -> Unit, onLo
         is EventSelection.When.InMinutes -> pluralStringResource(R.plurals.event_in_minutes, w.minutes, title, w.minutes)
         is EventSelection.When.At -> stringResource(R.string.event_at, title, DateFormat.getTimeFormat(context).format(Date(w.beginMillis)))
     }
-    val parts = EventLineText.split(line, event.title)
     // The title is its own Text so that it gives way (ellipsis) before the time does; the
     // translation decides what goes before and after it.
     Row(Modifier.tappable(stringResource(R.string.open_event), stringResource(R.string.home_options), onLongPress, onClick)) {
-        if (parts == null) {
-            // A translation without the title: show what it has.
-            Text(line, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            return@Row
-        }
-        if (parts.before.isNotEmpty()) Text(parts.before, style = style, maxLines = 1)
-        Text(event.title, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        if (parts.after.isNotEmpty()) Text(parts.after, style = style, maxLines = 1)
+        TitledText(line, event.title, style)
     }
 }
 

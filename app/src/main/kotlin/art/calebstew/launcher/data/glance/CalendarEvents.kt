@@ -10,6 +10,10 @@ import android.provider.CalendarContract
 import android.util.Log
 import androidx.core.content.ContextCompat
 import art.calebstew.launcher.R
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 private const val TAG = "CalendarEvents"
 
@@ -70,6 +74,73 @@ object EventSelection {
 }
 
 /**
+ * What At a Glance shows from the calendar when there's no timed event coming up (#128): the
+ * first event tomorrow, in the evening, or today's all-day events.
+ */
+sealed interface Agenda {
+    /** Today's all-day events (at least one), in order. */
+    data class AllDay(val events: List<EventInstance>) : Agenda
+
+    /** Tomorrow's first timed event, shown in the evening. */
+    data class Tomorrow(val event: EventInstance) : Agenda
+}
+
+/** What At a Glance shows from the calendar: the [next] timed event ([EventSelection]) and the [agenda]. */
+data class CalendarGlance(val next: EventInstance?, val agenda: Agenda?)
+
+/** Which [Agenda] At a Glance shows. Pure, for testing. */
+object AgendaSelection {
+    /** From this hour (local time) until midnight, tomorrow's first event is shown. As [TomorrowRule]. */
+    const val EVENING_HOUR = 18
+
+    /**
+     * The query window covering every instance [pick] could choose, and [EventSelection.window]:
+     * from the start of yesterday to the end of the day after tomorrow. All-day instances begin
+     * and end at midnight UTC, which is up to a day off local midnight, so a day either side.
+     */
+    fun window(nowMillis: Long, zone: ZoneId): LongRange {
+        val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+        val start = today.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = today.plusDays(3).atStartOfDay(zone).toInstant().toEpochMilli()
+        val events = EventSelection.window(nowMillis)
+        return minOf(start, events.first)..maxOf(end, events.last)
+    }
+
+    /**
+     * In the evening ([EVENING_HOUR] on), tomorrow's first timed event; otherwise (or if
+     * there's none) today's all-day events; null if neither. Declined and cancelled events
+     * never count.
+     */
+    fun pick(instances: List<EventInstance>, nowMillis: Long, zone: ZoneId): Agenda? {
+        val local = Instant.ofEpochMilli(nowMillis).atZone(zone)
+        val today = local.toLocalDate()
+        val shown = instances.filter { !it.declined && !it.cancelled }
+        if (local.hour >= EVENING_HOUR) {
+            shown.asSequence()
+                .filter { !it.allDay && Instant.ofEpochMilli(it.beginMillis).atZone(zone).toLocalDate() == today.plusDays(1) }
+                .minWithOrNull(compareBy({ it.beginMillis }, { it.endMillis }, { it.title }))
+                ?.let { return Agenda.Tomorrow(it) }
+        }
+        return shown.filter { it.allDay && allDayCovers(it, today) }
+            .sortedWith(compareBy({ it.beginMillis }, { it.title }))
+            .takeIf { it.isNotEmpty() }
+            ?.let(Agenda::AllDay)
+    }
+
+    /**
+     * Whether all-day [event] is on [date]. Its instance runs from midnight UTC of its first
+     * day to midnight UTC after its last (the calendar provider's convention), whatever the
+     * device's time zone.
+     */
+    fun allDayCovers(event: EventInstance, date: LocalDate): Boolean {
+        val first = Instant.ofEpochMilli(event.beginMillis).atZone(ZoneOffset.UTC).toLocalDate()
+        val end = Instant.ofEpochMilli(event.endMillis).atZone(ZoneOffset.UTC).toLocalDate()
+        // A malformed one (ending where it starts) counts as its first day.
+        return if (end > first) date >= first && date < end else date == first
+    }
+}
+
+/**
  * The event line ("Standup in 5 min") is one translatable format string, so a translation can
  * put the time before the title. The title is laid out on its own, though, so that it alone
  * gives way (ellipsis) when the line is too long. To find where it goes, the string is formatted
@@ -108,6 +179,22 @@ class CalendarEvents(context: Context) {
     fun next(nowMillis: Long = System.currentTimeMillis()): EventInstance? {
         if (!hasPermission()) return null
         return runCatching { EventSelection.pick(query(EventSelection.window(nowMillis)), nowMillis) }
+            .onFailure { Log.w(TAG, "calendar query failed", it) }
+            .getOrNull()
+    }
+
+    /**
+     * The event to show now and, with [agenda], today's all-day events or (in the evening)
+     * tomorrow's first event ([AgendaSelection]), from one query. Null if calendar access
+     * isn't granted, or the query failed.
+     */
+    fun glance(nowMillis: Long = System.currentTimeMillis(), agenda: Boolean = true, zone: ZoneId = ZoneId.systemDefault()): CalendarGlance? {
+        if (!hasPermission()) return null
+        if (!agenda) return CalendarGlance(next(nowMillis), null)
+        return runCatching {
+            val instances = query(AgendaSelection.window(nowMillis, zone))
+            CalendarGlance(EventSelection.pick(instances, nowMillis), AgendaSelection.pick(instances, nowMillis, zone))
+        }
             .onFailure { Log.w(TAG, "calendar query failed", it) }
             .getOrNull()
     }

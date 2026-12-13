@@ -383,11 +383,11 @@ Glance*). *Show At a Glance* turns the whole thing off: home drops it, and the g
 its space except for a strip at the top where the drag targets (*Remove*, *App info*,
 *Uninstall*) appear, kept so that the grid doesn't move when a drag starts. Below that, a
 switch for each item (all on by default): calendar event, weather (and under it, *Rain soon*
-and *Tomorrow's forecast*), next alarm, timer, Do Not Disturb and now playing, each with its
-own settings underneath while it's on. The date
+and *Tomorrow's forecast*), next alarm, timer, Do Not Disturb, now playing and battery, each
+with its own settings underneath while it's on. The date
 always shows while At a Glance does. An item switched off isn't just hidden: nothing runs
-for it (no calendar observer or query, weather fetch, alarm or Do Not Disturb receiver,
-media session listener, or timer reading in the notification listener). The one overlap:
+for it (no calendar observer or query, weather fetch, alarm, Do Not Disturb or battery
+receiver, media session listener, or timer reading in the notification listener). The one overlap:
 the timer also watches the next alarm, to tell a clock app's alarm notification from a timer.
 These switches are in exported layout files.
 
@@ -398,6 +398,12 @@ Each line is optional and only appears once it is set up (and switched on):
   event starting in the next 3 hours (or started in the last 10 minutes), skipping all-day,
   declined and cancelled ones, as "Standup in 15 min" or "Lunch at 12:30 PM". Tap it to open the
   event. Events are read on the device from the system calendar provider.
+- **All-day events and tomorrow** (part of the calendar item, same access): when nothing
+  else has the top line, it shows today's all-day events next to a calendar icon ("Founders
+  Day", or "Founders Day and 2 more"), and from 6 PM tomorrow's first timed event instead
+  ("Standup tomorrow at 9:00 AM") if there is one. Declined and cancelled events don't count.
+  Tap it to open the event. Read in the same query as the next event; nothing without
+  calendar access.
 - **Weather**: off until you pick a city (At a Glance settings → *Weather location*). It comes from
   [Open-Meteo](https://open-meteo.com), which needs no account or API key. There is no
   location permission: the city search sends what you type to Open-Meteo's geocoding API, and
@@ -453,16 +459,22 @@ Each line is optional and only appears once it is set up (and switched on):
 - **Now playing**: needs notification access, as above. A music note and "Title · Artist" for
   the media session that's playing (paused ones don't show), the one your media keys would
   control. Tap it to open the player.
+- **Battery**: a chip after the date while the phone is plugged in (a charging icon and
+  "45%", or "Charged" when full), or when it's down to 15% or less unplugged (a battery
+  alert icon and "12%"). Tap it for the system's battery screen. From the sticky
+  `ACTION_BATTERY_CHANGED` broadcast (no permission), listened for only while home is visible
+  and the item is on.
 
-Only one item gets the big top line; the date line below keeps the weather, tomorrow, alarm
-and Do Not Disturb chips. When several apply, the first of these wins (the others come back
+Only one item gets the big top line; the date line below keeps the weather, tomorrow, alarm,
+Do Not Disturb and battery chips. When several apply, the first of these wins (the others come back
 once it's gone):
 
 1. an event happening now or within the hour;
 2. a running timer (something you just started and are watching);
 3. rain or snow starting or stopping soon (news you don't have yet, and gone once it happens);
 4. a later event (up to 3 hours ahead);
-5. now playing.
+5. now playing;
+6. today's all-day events, or in the evening tomorrow's first event.
 
 Everything refreshes only while home is visible, from the system's change broadcasts (alarm,
 Do Not Disturb), media session callbacks and the notification listener. The listener itself
