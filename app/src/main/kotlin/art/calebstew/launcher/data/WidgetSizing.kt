@@ -209,8 +209,9 @@ object WidgetSizing {
     /**
      * Ends a resize gesture on a widget at [pos] covering [span] that was last proposed at
      * [proposed]: applies it with [apply] (a new position and span; false if refused) if it
-     * differs, and returns the frame to show: [proposed] if applied, else the widget's
-     * current position and span (a refused resize mustn't leave the frame at the rejected size).
+     * differs, and returns the frame (and widget) to show: [proposed] if applied, else the
+     * widget's current position and span (a refused resize mustn't leave the frame, the
+     * widget's view or the size its provider was told at the rejected size).
      */
     fun finishResize(pos: ItemPos, span: Span, proposed: Pair<ItemPos, Span>, apply: (ItemPos, Span) -> Boolean): Pair<ItemPos, Span> =
         if (proposed != (pos to span) && apply(proposed.first, proposed.second)) proposed else pos to span
@@ -252,4 +253,29 @@ object WidgetSizing {
     )
 
     private fun smallest(resize: Float, min: Float) = if (resize > 0f) minOf(resize, min) else min
+}
+
+/**
+ * Which spans of a widget are sent to its provider, and when, as it is resized live: only a
+ * span other than the last one sent, and at most one every [intervalMs] (new size options make
+ * the provider redraw, so a quick drag across several cells shouldn't send each). A span held
+ * back is sent once the interval is up unless another replaces it meanwhile, so the last span
+ * is always sent. Pure, so it can be unit tested; times are in ms on any one clock.
+ */
+class SpanReportThrottle(private val intervalMs: Long) {
+    private var lastSpan: Span? = null
+    private var lastAt: Long? = null
+
+    /** How long to wait before sending [span] at [now]: 0 to send it now, null if it was the last sent. */
+    fun waitFor(span: Span, now: Long): Long? {
+        if (span == lastSpan) return null
+        val at = lastAt ?: return 0
+        return (at + intervalMs - now).coerceIn(0, intervalMs)
+    }
+
+    /** [span] was sent at [now]. */
+    fun sent(span: Span, now: Long) {
+        lastSpan = span
+        lastAt = now
+    }
 }

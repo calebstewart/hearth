@@ -108,8 +108,9 @@ Folders work on home and in the dock (one slot), as on Pixel.
 - Apps can also ask to pin a widget; Hearth confirms with a sheet, as for shortcuts.
 - **Move or remove**: long-press a widget to pick it up and move it, or drop it on *Remove*.
 - **Resize**: long-press and let go without moving. The widget stays selected with resize
-  handles (sizes snap to cells) and a *Widget settings* button if it has one. Touch elsewhere,
-  Home or Back to finish. Screen readers get actions to move, resize, open settings and remove.
+  handles (sizes snap to cells) and a *Widget settings* button if it has one. The widget
+  resizes live as you drag a handle, over its neighbours; letting go keeps the new size, or
+  puts it back if the space was taken meanwhile. Touch elsewhere, Home or Back to finish. Screen readers get actions to move, resize, open settings and remove.
 - Scrolling lists inside widgets scroll rather than opening the drawer. If the grid gets
   smaller, a widget that no longer fits shrinks or moves to a page with room.
 

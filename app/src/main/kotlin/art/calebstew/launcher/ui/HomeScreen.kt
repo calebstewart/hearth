@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.DockSlot
 import art.calebstew.launcher.FolderDrop
@@ -84,7 +85,6 @@ import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.UnavailableReason
-import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.data.ItemOrigin
 import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.data.glance.GlanceSettings
@@ -786,15 +786,13 @@ private fun HomeGrid(
 
         items.forEach { (tile, pos, span) ->
             key(pos, tile.itemKey) {
-                // Widgets fill their block; a placeholder for a multi-cell item is centred in
-                // it (within the grid).
-                val shown = WidgetSizing.shownSpan(pos, span, grid)
+                // Widgets fill their block (a widget being resized, its proposed block); a
+                // placeholder for a multi-cell item is centred in it (within the grid).
                 val slideTo by remember(pos, movedTo) { derivedStateOf { movedTo(pos) } }
                 val shift = rememberReflowShift(pos, slideTo, cellW, cellH)
                 Box(
                     Modifier
-                        .offset(cellW * pos.x, cellH * pos.y)
-                        .size(cellW * shown.x, cellH * shown.y)
+                        .homeTile(widgetUi, (tile as? Tile.Widget)?.item?.appWidgetId, pos, span, grid, cellW, cellH)
                         // Read here, so the slide only redraws.
                         .graphicsLayer {
                             translationX = shift.value.x
@@ -871,6 +869,8 @@ private fun HomeGrid(
                 cellW = cellW,
                 cellH = cellH,
                 vm = vm,
+                // Over the widget, which is drawn over its neighbours while it's resized.
+                modifier = Modifier.zIndex(2f),
             )
         }
     }

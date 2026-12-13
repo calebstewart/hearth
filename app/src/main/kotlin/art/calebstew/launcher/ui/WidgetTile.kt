@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.SystemClock
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -33,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -42,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +72,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.view.drawToBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import art.calebstew.launcher.LauncherViewModel
@@ -79,10 +83,14 @@ import art.calebstew.launcher.data.Edge
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.Span
+import art.calebstew.launcher.data.SpanReportThrottle
 import art.calebstew.launcher.data.WidgetSizeSpec
 import art.calebstew.launcher.data.WidgetSizing
 import art.calebstew.launcher.widgets.Widgets
 import art.calebstew.launcher.widgets.isReconfigurable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 
 /** Gap kept around a widget inside its cells, on each side. */
@@ -114,6 +122,46 @@ class WidgetUi(private val widgets: Widgets) {
     /** Ends resize mode and closes the menu. */
     fun deselect() {
         selection = WidgetSelection.None
+        resize = null
+    }
+
+    /**
+     * The widget being resized, shown (and its provider told it is) at the proposed size
+     * rather than its own: while a handle is dragged, and once the resize is applied, until
+     * the layout has it at that size ([settled]). Changes only when the proposal snaps to
+     * other cells, not on every pointer move.
+     */
+    var resize by mutableStateOf<WidgetResize?>(null)
+        private set
+
+    /** The resize of [appWidgetId] in progress, if it is the one being resized. */
+    fun resizing(appWidgetId: Int?): WidgetResize? = resize?.takeIf { appWidgetId != null && it.appWidgetId == appWidgetId }
+
+    /** [appWidgetId], at [pos] covering [span], is proposed to go to [to] covering [toSpan]. */
+    fun propose(appWidgetId: Int, pos: ItemPos, span: Span, to: ItemPos, toSpan: Span) {
+        resize = if (to == pos && toSpan == span) null else WidgetResize(appWidgetId, to, toSpan)
+    }
+
+    /**
+     * The handle of [appWidgetId] (at [pos] covering [span]) was let go: the last proposal
+     * is applied with [apply] ([WidgetSizing.finishResize]). Applied, the widget stays at its
+     * new size until the layout has it there; refused or unchanged, it goes back to its own
+     * size, and its provider is told that size again.
+     */
+    fun finishResize(appWidgetId: Int, pos: ItemPos, span: Span, apply: (ItemPos, Span) -> Boolean) {
+        val proposed = resizing(appWidgetId)?.let { it.pos to it.span } ?: (pos to span)
+        val shown = WidgetSizing.finishResize(pos, span, proposed, apply)
+        resize = if (shown != (pos to span)) WidgetResize(appWidgetId, shown.first, shown.second, applied = true) else null
+    }
+
+    /** The resize of [appWidgetId] was cut short (its gesture cancelled): back to its own size. */
+    fun cancelResize(appWidgetId: Int) {
+        if (resize?.let { it.appWidgetId == appWidgetId && !it.applied } == true) resize = null
+    }
+
+    /** The layout has [appWidgetId] at [pos] covering [span]: an applied resize to that is done. */
+    fun settled(appWidgetId: Int, pos: ItemPos, span: Span) {
+        if (resizing(appWidgetId)?.let { it.applied && it.pos == pos && it.span == span } == true) resize = null
     }
 
     /** The selected widget's frame, with room for its handles, while shown. */
@@ -161,6 +209,7 @@ class WidgetUi(private val widgets: Widgets) {
         views.keys.retainAll(ids)
         widgets.releaseViews(gone)
         selection = selection.retain(ids)
+        if (resize?.let { it.appWidgetId !in ids } == true) resize = null
     }
 
     /** Release every view: the home screen is going (its activity is destroyed or recreated). */
@@ -203,7 +252,47 @@ class WidgetUi(private val widgets: Widgets) {
     }
 }
 
+/**
+ * Widget [appWidgetId] shown at [pos] covering [span] while it is resized: proposed, or
+ * [applied] but not yet in the layout.
+ */
+@Immutable
+data class WidgetResize(val appWidgetId: Int, val pos: ItemPos, val span: Span, val applied: Boolean = false)
+
 val LocalWidgetUi = staticCompositionLocalOf<WidgetUi> { error("No WidgetUi provided") }
+
+/**
+ * Lays out the home item at [pos] covering [span] (the cells it's drawn on: [WidgetSizing.shownSpan])
+ * on a grid of [cellW] by [cellH] cells. The widget being resized ([WidgetUi.resize]) is laid
+ * out at its proposed size instead, so its view resizes live, and drawn over its neighbours,
+ * which stay where they are until the resize is applied.
+ */
+internal fun Modifier.homeTile(ui: WidgetUi, appWidgetId: Int?, pos: ItemPos, span: Span, grid: GridSize, cellW: Dp, cellH: Dp): Modifier {
+    val resizing = ui.resizing(appWidgetId)
+    val at = resizing?.pos ?: pos
+    val shown = WidgetSizing.shownSpan(at, resizing?.span ?: span, grid)
+    return zIndex(if (resizing != null) 1f else 0f)
+        .offset(cellW * at.x, cellH * at.y)
+        .size(cellW * shown.x, cellH * shown.y)
+}
+
+/**
+ * Tells a widget its size as [span] gives it (the layout's span, or a resize's proposal),
+ * calling [report] whenever it changes, throttled by [throttle] on [now]'s clock. A report
+ * waiting out the throttle is dropped for a newer span.
+ */
+internal suspend fun reportSpans(span: () -> Span, throttle: SpanReportThrottle, now: () -> Long, report: suspend (Span) -> Unit) {
+    snapshotFlow(span).collectLatest { s ->
+        val wait = throttle.waitFor(s, now()) ?: return@collectLatest
+        if (wait > 0) delay(wait)
+        // Recorded first: a newer span may cancel this while the report is under way.
+        throttle.sent(s, now())
+        report(s)
+    }
+}
+
+/** At most one size report every this many ms while a widget is resized live. */
+private const val LIVE_REPORT_INTERVAL_MS = 150L
 
 /**
  * For the home screen's root, whose coordinates [coordinates] gives: a touch anywhere but
@@ -260,7 +349,17 @@ fun WidgetTile(
     val measured by vm.widgets.measured.collectAsStateWithLifecycle()
     val configuration = LocalConfiguration.current // gridCells reads the display size
     val cells = remember(grid, measured, configuration) { vm.widgets.gridCells(grid, measured) }
-    LaunchedEffect(id, span, cells) { vm.widgets.reportSize(id, span, cells) }
+    // While a handle is dragged, the proposed span (throttled); a refused resize goes back
+    // to the layout's span, so the provider is told that again.
+    LaunchedEffect(id, cells) {
+        reportSpans(
+            span = { ui.resizing(id)?.span ?: currentSpan },
+            throttle = SpanReportThrottle(LIVE_REPORT_INTERVAL_MS),
+            now = SystemClock::uptimeMillis,
+        ) { vm.widgets.reportSize(id, it, cells) }
+    }
+    // An applied resize is shown until the layout has it: from here on, the layout's own.
+    LaunchedEffect(id, pos, span) { ui.settled(id, pos, span) }
 
     // Lifted while held after a long-press, before it's dragged or let go.
     val lift by animateFloatAsState(if (ui.selection == WidgetSelection.Held(id)) LIFT_SCALE else 1f, label = "widgetLift")
@@ -542,11 +641,11 @@ fun WidgetSelectionFrame(
     cellW: Dp,
     cellH: Dp,
     vm: LauncherViewModel,
+    modifier: Modifier = Modifier,
 ) {
     val ui = LocalWidgetUi.current
     val context = LocalContext.current
     val spec = info?.let(vm::widgetSpec)
-    var proposal by remember(pos, span) { mutableStateOf(pos to span) }
     DisposableEffect(ui) {
         onDispose {
             ui.frameArea = null
@@ -554,8 +653,11 @@ fun WidgetSelectionFrame(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
-        val (p, s) = proposal
+    Box(modifier.fillMaxSize()) {
+        // The proposed size while a handle is dragged, as the widget's tile (homeTile).
+        val proposal = ui.resizing(appWidgetId)
+        val p = proposal?.pos ?: pos
+        val s = proposal?.span ?: span
         // Drawn on the same cells as the widget's tile (HomeGrid).
         val shown = WidgetSizing.shownSpan(p, s, grid)
         // The widget's cells and room around them for the handles: what a touch may land on
@@ -570,7 +672,7 @@ fun WidgetSelectionFrame(
         ) {
             if (resizable && spec != null) {
                 Box(Modifier.padding(room).fillMaxSize().border(2.dp, Color.White, WidgetCorner))
-                ResizeHandles(spec, pos, span, shown, grid, cellW, cellH, vm, onPropose = { proposal = it })
+                ResizeHandles(appWidgetId, spec, pos, span, shown, grid, cellW, cellH, vm)
             }
         }
         // Only Widget settings: like an icon, a widget is removed by dragging it to Remove
@@ -604,11 +706,13 @@ internal fun Modifier.cellArea(pos: ItemPos, span: Span, cellW: Dp, cellH: Dp, r
         .size(cellW * span.x + room * 2, cellH * span.y + room * 2)
 
 /**
- * The handles of a widget at [pos] covering [span], drawn on its proposed frame of [shown]
- * cells, inside a box with [HANDLE_HIT] of room around the frame.
+ * The handles of widget [appWidgetId] at [pos] covering [span], drawn on its proposed frame of
+ * [shown] cells, inside a box with [HANDLE_HIT] of room around the frame. Each snap to other
+ * cells is proposed in [WidgetUi.resize], which the widget's tile follows live.
  */
 @Composable
 private fun ResizeHandles(
+    appWidgetId: Int,
     spec: WidgetSizeSpec,
     pos: ItemPos,
     span: Span,
@@ -617,7 +721,6 @@ private fun ResizeHandles(
     cellW: Dp,
     cellH: Dp,
     vm: LauncherViewModel,
-    onPropose: (Pair<ItemPos, Span>) -> Unit,
 ) {
     val ui = LocalWidgetUi.current
     val density = LocalDensity.current
@@ -627,7 +730,6 @@ private fun ResizeHandles(
     val max = WidgetSizing.maxSpan(spec, cell, span, grid)
     val cellWPx = with(density) { cellW.toPx() }
     val cellHPx = with(density) { cellH.toPx() }
-    val propose by rememberUpdatedState(onPropose)
     val edges = buildList {
         if (spec.resizeHorizontal) addAll(listOf(Edge.Left, Edge.Right))
         if (spec.resizeVertical) addAll(listOf(Edge.Top, Edge.Bottom))
@@ -651,7 +753,7 @@ private fun ResizeHandles(
                     // Launcher3 does. Each handle is HANDLE_HIT * 2 tall, well within the
                     // 200 dp per edge that Android 10+ honours.
                     .systemGestureExclusion()
-                    .pointerInput(edge, pos, span, min, max, grid, cellWPx, cellHPx) {
+                    .pointerInput(appWidgetId, edge, pos, span, min, max, grid, cellWPx, cellHPx) {
                         awaitEachGesture {
                             val down = awaitFirstDown()
                             down.consume()
@@ -661,25 +763,35 @@ private fun ResizeHandles(
                             // coordinates, so the sum is the finger's real travel.
                             var moved = Offset.Zero
                             var last = pos to span
-                            while (true) {
-                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                                moved += change.positionChange()
-                                change.consume()
-                                if (!change.pressed) break
-                                val cells = when (edge) {
-                                    Edge.Left, Edge.Right -> (moved.x / cellWPx).roundToInt()
-                                    Edge.Top, Edge.Bottom -> (moved.y / cellHPx).roundToInt()
+                            try {
+                                while (true) {
+                                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                    moved += change.positionChange()
+                                    change.consume()
+                                    if (!change.pressed) break
+                                    val cells = when (edge) {
+                                        Edge.Left, Edge.Right -> (moved.x / cellWPx).roundToInt()
+                                        Edge.Top, Edge.Bottom -> (moved.y / cellHPx).roundToInt()
+                                    }
+                                    val next = WidgetSizing.resize(pos, span, edge, cells, min, max, grid)
+                                    if (next != last && vm.canResize(pos, next.first, next.second)) {
+                                        last = next
+                                        // Only on a snap to other cells: the frame and the
+                                        // widget's view follow, and its provider is told.
+                                        ui.propose(appWidgetId, pos, span, next.first, next.second)
+                                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    }
                                 }
-                                val next = WidgetSizing.resize(pos, span, edge, cells, min, max, grid)
-                                if (next != last && vm.canResize(pos, next.first, next.second)) {
-                                    last = next
-                                    propose(next)
-                                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                }
+                            } catch (e: CancellationException) {
+                                // The handle went (deselected, or the layout changed under it):
+                                // nothing is applied, and the widget goes back to its own size.
+                                ui.cancelResize(appWidgetId)
+                                throw e
                             }
                             // Refused (the space was taken meanwhile, e.g. by auto-add): the
-                            // frame goes back to the widget's own size (#104).
-                            propose(WidgetSizing.finishResize(pos, span, last) { to, s -> vm.resizeWidget(pos, to, s) })
+                            // frame, the widget's view and its size options go back to the
+                            // widget's own size (#104).
+                            ui.finishResize(appWidgetId, pos, span) { to, s -> vm.resizeWidget(pos, to, s) }
                         }
                     },
             ) {

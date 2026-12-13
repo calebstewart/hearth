@@ -242,4 +242,38 @@ class WidgetSizingTest {
         assertEquals(pos to span, WidgetSizing.finishResize(pos, span, pos to span) { p, s -> applied += p to s; true })
         assertTrue(applied.isEmpty())
     }
+
+    // #167: live resizing tells the provider only of span changes, throttled
+
+    @Test
+    fun `a live resize sends the first span at once, and only changes after`() {
+        val throttle = SpanReportThrottle(intervalMs = 150)
+        assertEquals(0L, throttle.waitFor(Span(2, 2), now = 1000))
+        throttle.sent(Span(2, 2), now = 1000)
+        // The same span again (a pointer move within the cell): nothing to send.
+        assertNull(throttle.waitFor(Span(2, 2), now = 1010))
+        assertNull(throttle.waitFor(Span(2, 2), now = 5000))
+    }
+
+    @Test
+    fun `a span change within the interval waits out the rest of it`() {
+        val throttle = SpanReportThrottle(intervalMs = 150)
+        throttle.sent(Span(2, 2), now = 1000)
+        assertEquals(110L, throttle.waitFor(Span(3, 2), now = 1040))
+        // Replaced by a newer span before it went: that one waits for the same moment.
+        assertEquals(60L, throttle.waitFor(Span(4, 2), now = 1090))
+        throttle.sent(Span(4, 2), now = 1150)
+        // After the interval, a change goes at once.
+        assertEquals(0L, throttle.waitFor(Span(3, 2), now = 1400))
+        // Back to the span sent before last (a refused resize): it is a change, so it goes.
+        throttle.sent(Span(3, 2), now = 1400)
+        assertEquals(150L, throttle.waitFor(Span(4, 2), now = 1400))
+    }
+
+    @Test
+    fun `a clock that goes back never waits longer than the interval`() {
+        val throttle = SpanReportThrottle(intervalMs = 150)
+        throttle.sent(Span(2, 2), now = 1000)
+        assertEquals(150L, throttle.waitFor(Span(3, 2), now = 10))
+    }
 }
