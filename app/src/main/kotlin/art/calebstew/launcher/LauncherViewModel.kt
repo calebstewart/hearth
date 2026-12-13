@@ -362,7 +362,8 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * The drawer's suggestion row (one row of the home grid's columns): the next-best apps
      * not pinned in the dock, after those in the dock's suggested slots, or the top-ranked
-     * ones if the dock suggests none ([splitSuggestions]). Kept as it is while the drawer is open ([onDrawerOpening]).
+     * ones if the dock suggests none ([splitSuggestions]). Kept as it is while the drawer is
+     * open ([onDrawerOpening]).
      */
     val drawerSuggestions: StateFlow<List<AppEntry>> = suggestionLayout
         .map { it.second }
