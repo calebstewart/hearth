@@ -310,6 +310,18 @@ redrawn when dark theme or display size changes. The widget picker looks up whic
 widgets off the main thread, again whenever apps or providers change. At start-up, widget ids
 the host holds but the layout doesn't use are freed.
 
+**Resizing** is live, as on Pixel: while a handle is dragged, the proposed size (snapped to
+cells, within the widget's limits and the free space) is held in `WidgetUi.resize`, and the
+widget's tile is laid out at it, drawn over its neighbours, which don't move. Its
+`AppWidgetHostView` is laid out at that size, so it picks the matching size-mapped
+`RemoteViews`, and the provider is sent the new size options, but only when the proposal
+snaps to other cells, at most every 150 ms (`SpanReportThrottle`; the last one always goes),
+on the same one-at-a-time dispatcher as other size reports. Pointer moves within a cell
+change nothing, so nothing recomposes. The layout changes only on lift: if that's refused (the
+space was taken meanwhile), the view and the size options go back to the widget's own size;
+if applied, the widget stays at the new size until the layout has it, so it doesn't flash
+back.
+
 **Undo** keeps a removed item's position (bringing back an emptied page, a folder that turned
 into its last item, and re-pinning shortcuts). Widgets aren't offered: removing one frees its
 id.

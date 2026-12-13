@@ -3,6 +3,7 @@ package art.calebstew.launcher.ui
 import android.content.ComponentName
 import android.content.Context
 import android.os.Process
+import android.view.View
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -19,6 +20,9 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -38,16 +42,19 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.viewinterop.AndroidView
 import art.calebstew.launcher.data.Container
 import art.calebstew.launcher.data.GridSize
 import art.calebstew.launcher.data.ItemPos
 import art.calebstew.launcher.data.LauncherPrefs
 import art.calebstew.launcher.data.Span
+import art.calebstew.launcher.data.SpanReportThrottle
 import art.calebstew.launcher.data.WidgetIds
 import art.calebstew.launcher.data.WorkspaceItem
 import art.calebstew.launcher.widgets.Widgets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -237,6 +244,130 @@ class WidgetSelectionUiTest {
         }
         rule.waitForIdle()
         assertEquals(page.right, cells.right, 1f)
+    }
+
+    // #167: live resizing
+
+    @Test
+    fun `a widget being resized is laid out at the proposed size, and back when refused`() {
+        val ui = widgetUi()
+        val id = 3
+        val pos = ItemPos(Container.Home, 1, 1, 0)
+        val span = Span(2, 2)
+        var view: View? = null
+        var widget = Rect.Zero
+        var neighbour = Rect.Zero
+        var cell = Rect.Zero
+        home(ui) { cellW, cellH ->
+            Box(Modifier.fillMaxSize()) {
+                // As HomeGrid lays out a widget's tile, and a 1×1 neighbour to its right.
+                Box(Modifier.homeTile(ui, id, pos, span, grid, cellW, cellH)) {
+                    Box(Modifier.fillMaxSize().padding(WidgetInset)) {
+                        AndroidView(
+                            factory = { View(it).also { v -> view = v } },
+                            modifier = Modifier.fillMaxSize().onGloballyPositioned { widget = it.boundsInRoot() },
+                        )
+                    }
+                }
+                val right = ItemPos(Container.Home, 3, 1, 0)
+                Box(Modifier.homeTile(ui, null, right, Span(1, 1), grid, cellW, cellH).onGloballyPositioned { neighbour = it.boundsInRoot() })
+                Box(Modifier.cellArea(ItemPos(Container.Home, 0, 0, 0), Span(1, 1), cellW, cellH).onGloballyPositioned { cell = it.boundsInRoot() })
+            }
+        }
+        rule.waitForIdle()
+        val inset = with(rule.density) { WidgetInset.toPx() }
+        val neighbourBefore = neighbour
+        fun assertShownAt(x: Int, y: Int, s: Span) {
+            rule.waitForIdle()
+            assertEquals(cell.left + cell.width * x + inset, widget.left, 1f)
+            assertEquals(cell.top + cell.height * y + inset, widget.top, 1f)
+            // The widget's own view is laid out at that size, so it redraws for it.
+            assertEquals(cell.width * s.x - 2 * inset, view!!.width.toFloat(), 1f)
+            assertEquals(cell.height * s.y - 2 * inset, view!!.height.toFloat(), 1f)
+            assertEquals(neighbourBefore, neighbour)
+        }
+        assertShownAt(1, 1, span)
+
+        // The right edge dragged a cell out, over the neighbour (which stays put)...
+        rule.runOnIdle { ui.propose(id, pos, span, pos, Span(3, 2)) }
+        assertShownAt(1, 1, Span(3, 2))
+        // ...then the left edge a cell out instead.
+        rule.runOnIdle { ui.propose(id, pos, span, ItemPos(Container.Home, 0, 1, 0), Span(3, 2)) }
+        assertShownAt(0, 1, Span(3, 2))
+
+        // Let go and refused: back to its own size.
+        rule.runOnIdle { ui.finishResize(id, pos, span) { _, _ -> false } }
+        assertShownAt(1, 1, span)
+        assertNull(ui.resize)
+    }
+
+    /** Reports [id]'s span as a placed widget does, into [reported]; the layout's span is [layout]. */
+    private fun reportsOf(ui: WidgetUi, id: Int, layout: MutableState<Span>): List<Span> {
+        val reported = mutableListOf<Span>()
+        rule.setContent {
+            LaunchedEffect(Unit) {
+                reportSpans({ ui.resizing(id)?.span ?: layout.value }, SpanReportThrottle(intervalMs = 0), now = { 0L }) { reported += it }
+            }
+        }
+        rule.waitForIdle()
+        return reported
+    }
+
+    @Test
+    fun `a refused resize tells the provider the widget's own size again`() {
+        val ui = widgetUi()
+        val pos = ItemPos(Container.Home, 0, 1, 0)
+        val span = Span(2, 2)
+        val reported = reportsOf(ui, 3, mutableStateOf(span))
+        for (proposed in listOf(Span(3, 2), Span(3, 2), Span(4, 2))) {
+            rule.runOnIdle { ui.propose(3, pos, span, pos, proposed) }
+            rule.waitForIdle()
+        }
+        rule.runOnIdle { ui.finishResize(3, pos, span) { _, _ -> false } }
+        rule.waitForIdle()
+        // Each change once (not the repeated 3×2), then the widget's own span again.
+        assertEquals(listOf(span, Span(3, 2), Span(4, 2), span), reported)
+    }
+
+    @Test
+    fun `an applied resize keeps its size, and isn't told again once the layout has it`() {
+        val ui = widgetUi()
+        val pos = ItemPos(Container.Home, 0, 1, 0)
+        val span = Span(2, 2)
+        val layout = mutableStateOf(span)
+        val reported = reportsOf(ui, 3, layout)
+        rule.runOnIdle { ui.propose(3, pos, span, pos, Span(3, 2)) }
+        rule.waitForIdle()
+        var applied: Pair<ItemPos, Span>? = null
+        rule.runOnIdle { ui.finishResize(3, pos, span) { p, s -> applied = p to s; true } }
+        rule.waitForIdle()
+        assertEquals(pos to Span(3, 2), applied)
+        // Shown at the new size until the layout has it (no flash back to the old size).
+        val shown = WidgetResize(3, pos, Span(3, 2), appliedFrom = pos to span)
+        assertEquals(shown, ui.resize)
+        // The layout not yet updated (a recomposition first): still shown at the new size.
+        rule.runOnIdle { ui.settled(3, pos, span) }
+        assertEquals(shown, ui.resize)
+        rule.runOnIdle {
+            layout.value = Span(3, 2)
+            ui.settled(3, pos, Span(3, 2))
+        }
+        rule.waitForIdle()
+        assertNull(ui.resize)
+        assertEquals(listOf(span, Span(3, 2)), reported)
+    }
+
+    @Test
+    fun `an applied resize the layout ends up without isn't shown for ever`() {
+        val ui = widgetUi()
+        val pos = ItemPos(Container.Home, 0, 1, 0)
+        val span = Span(2, 2)
+        ui.propose(3, pos, span, pos, Span(3, 2))
+        ui.finishResize(3, pos, span) { _, _ -> true }
+        assertTrue(ui.resize?.applied == true)
+        // Something else moved the widget before the layout had the resize.
+        ui.settled(3, ItemPos(Container.Home, 0, 3, 0), span)
+        assertNull(ui.resize)
     }
 
     // Removing a widget: drag it to Remove
