@@ -270,6 +270,11 @@
     <string name="glance_timer">%1$s left</string>
     <!-- Screen readers: "Timer, 4:32 left". %1$s is the time left. -->
     <string name="glance_timer_description">Timer, %1$s left</string>
+    <!-- A paused timer, next to a timer icon: "Timer paused · 1:02:03 left". %1$s is the time
+         left (glance_countdown_*). -->
+    <string name="glance_timer_paused">Timer paused · %1$s left</string>
+    <!-- Screen readers: "Timer paused, 1:02:03 left". %1$s is the time left. -->
+    <string name="glance_timer_paused_description">Timer paused, %1$s left</string>
     <!-- Time left on a timer: minutes and seconds, "4:32". -->
     <string name="glance_countdown_ms">%1$d:%2$02d</string>
     <!-- Time left on a timer: hours, minutes and seconds, "1:02:03". -->
@@ -494,7 +499,7 @@
     <string name="settings_glance_alarm">Next alarm</string>
     <string name="settings_glance_alarm_summary">An alarm set for the next 12 hours</string>
     <string name="settings_glance_timer">Timer</string>
-    <string name="settings_glance_timer_summary">A running timer from your clock app. Needs notification access.</string>
+    <string name="settings_glance_timer_summary">A running or paused timer from your clock app. Needs notification access.</string>
     <string name="settings_glance_dnd">Do Not Disturb</string>
     <string name="settings_glance_dnd_summary">An icon while Do Not Disturb is on</string>
     <string name="settings_glance_battery">Battery</string>

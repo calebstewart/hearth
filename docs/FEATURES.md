@@ -180,13 +180,13 @@ default), and nothing runs for an item that's off.
 | Rain soon | "Rain starting in ~15 min" or "Rain stopping in ~40 min" (or snow) within the next 2 hours. | Weather |
 | Tomorrow's forecast | From 6 PM, tomorrow's high and low. | Weather |
 | Next alarm | An alarm in the next 12 hours; tap to open it in your clock app. | Nothing |
-| Timer | A running timer from your clock app ("4:32 left"), counting down. | Notification access |
+| Timer | A running timer from your clock app ("4:32 left"), counting down, or a paused one ("Timer paused · 1:02:03 left", Google Clock on Android 17). A running timer comes before a paused one. Timers some clock apps draw only in a custom layout can't be read and don't show. | Notification access |
 | Do Not Disturb | An icon while it's on; tap for its settings. | Nothing |
 | Now playing | "Title · Artist" for what's playing; tap to open the player. | Notification access |
 | Battery | While charging ("45%" or "Charged") or at 15% or less. Tap for battery settings. | Nothing |
 
-Only one item gets the top line: an event now or within the hour first, then a running timer,
-then rain soon, then a later event, then now playing, then all-day or tomorrow's event.
+Only one item gets the top line: an event now or within the hour first, then a running or
+paused timer, then rain soon, then a later event, then now playing, then all-day or tomorrow's event.
 
 Weather is the only At a Glance item that uses the network (see
 [DESIGN.md](DESIGN.md#weather)), and only once you pick a city. There's no location permission.

@@ -174,7 +174,7 @@ tomorrow, alarm, Do Not Disturb and battery chips. The first that applies wins, 
 come back once it's gone:
 
 1. an event happening now or within the hour;
-2. a running timer (something you just started and are watching);
+2. a timer, running or paused (something you just started and are watching);
 3. rain or snow starting or stopping soon (news you don't have yet, gone once it happens);
 4. a later event (up to 3 hours ahead);
 5. now playing;
@@ -191,9 +191,16 @@ come back once it's gone:
   `Notification.MetricStyle` timer metric (`Metric.TimeDifference.forTimer`, what Google Clock
   posts; read through the public API on Android 17, else from the extras), or a chronometer
   counting down (`setUsesChronometer` + `setChronometerCountDown`, `when` being the end).
-  Paused timers, finished ones, stopwatches, timers drawn only in a custom layout, and a
-  countdown ending within a minute of the next alarm (an "upcoming alarm" notification) don't
-  show. With several, the one ending first wins.
+  A paused timer shows too, as "Timer paused · 1:02:03 left" without ticking, when it's a
+  paused MetricStyle timer metric (`TimeDifference.forPausedTimer` / `getPausedDuration()`;
+  in the extras a `pausedDuration` in place of `zeroElapsedRealtime`), as Google Clock posts
+  it (#168). A running timer outranks a paused one: with several, the running one ending
+  first wins, else the paused one with the least time left. Finished timers, stopwatches,
+  paused chronometer timers (their time left is only in the text), and a countdown ending
+  within a minute of the next alarm (an "upcoming alarm" notification) don't show. Nor do
+  timers drawn only in a custom (`RemoteViews`) layout: reading their views would mean
+  inflating another app's layout and parsing text with no fixed format, so they aren't
+  supported.
 - **Next alarm**: the system's next-alarm setting, within 12 hours (no permission). Tapping
   opens the alarm's own screen, or the clock app's alarm list.
 - **Do Not Disturb**: any interruption filter but "all" (no permission).
@@ -205,7 +212,8 @@ come back once it's gone:
 **Refresh**: everything refreshes only while home is visible, from the system's change
 broadcasts (alarm, Do Not Disturb), media session callbacks and the notification listener. The
 listener (already running for notification dots) re-reads timers in the background, but only
-when a clock app's or alarm-category notification changes.
+when a clock app's or alarm-category notification changes. A running timer's line ticks every
+second while home is visible; a paused one's doesn't tick at all.
 
 ### Weather
 

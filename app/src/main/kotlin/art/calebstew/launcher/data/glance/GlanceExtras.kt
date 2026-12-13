@@ -30,21 +30,35 @@ data class TimerNotification(
 
 /**
  * One time metric of a `Notification.MetricStyle` notification (Android 17), as Google Clock
- * posts its timers: a `Notification.Metric.TimeDifference` that reaches zero at
- * [zeroElapsedRealtime] on the `SystemClock.elapsedRealtime()` clock. [countsDown] is true for
- * a timer (`TimeDifference.forTimer`), false for a stopwatch. Paused ones (no zero time, only
- * a paused duration) aren't represented: see TimerMetrics.
+ * posts its timers: a `Notification.Metric.TimeDifference` that either
+ *
+ * - runs: reaches zero at [zeroElapsedRealtime] on the `SystemClock.elapsedRealtime()` clock
+ *   (`TimeDifference.forTimer`, #79); or
+ * - is paused with [pausedMillis] left on it (`TimeDifference.forPausedTimer`, #168), and
+ *   [zeroElapsedRealtime] is null.
+ *
+ * [countsDown] is true for a timer, false for a stopwatch. See TimerMetrics.
  */
 data class TimerMetric(
     val label: String?,
-    val zeroElapsedRealtime: Long,
+    val zeroElapsedRealtime: Long?,
     val countsDown: Boolean,
+    val pausedMillis: Long? = null,
 )
 
+/** A timer's state, for At a Glance. */
+sealed interface TimerState {
+    /** Counting down: goes off at [endsAtMillis] (wall clock). */
+    data class Running(val endsAtMillis: Long) : TimerState
+
+    /** Paused with [leftMillis] left on it. Nothing changes until the clock app reposts it. */
+    data class Paused(val leftMillis: Long) : TimerState
+}
+
 /**
- * Finds a running timer among the posted notifications. Best effort: there is no API for
- * other apps' timers, so this reads the clock app's ongoing notification. A notification
- * counts as a running timer when all of these hold:
+ * Finds running and paused timers among the posted notifications. Best effort: there is no
+ * API for other apps' timers, so this reads the clock app's ongoing notification. A
+ * notification counts as a running timer when all of these hold:
  *
  * - it comes from a known clock app ([CLOCK_PACKAGES]) or has `Notification.CATEGORY_ALARM`
  *   (what AOSP DeskClock and most timer apps use for timers);
@@ -56,10 +70,16 @@ data class TimerMetric(
  *     `setChronometerCountDown`) whose end (`when`) is still in the future (AOSP DeskClock
  *     and other clock apps).
  *
- * Those are the only reliable places the end time is exposed; a countdown drawn in a custom
- * (RemoteViews) layout isn't. So paused timers (no ticking countdown), timers that already
- * went off ("Time's up", which counts up), stopwatches (`CATEGORY_STOPWATCH`, or counting up)
- * and timers drawn only in a custom layout are not shown.
+ * It counts as a paused timer ([pausedLeft]) under the same first two rules when it has a
+ * paused `MetricStyle` timer metric (`TimeDifference.forPausedTimer`: Google Clock on
+ * Android 17, #168) with time left on it.
+ *
+ * Those are the only reliable places the time left is exposed. A countdown drawn only in a
+ * custom (RemoteViews) layout isn't (its views can't be read without inflating them, and
+ * their text has no fixed format), and neither is a paused chronometer timer's (only in its
+ * text). So timers that already went off ("Time's up", which counts up), stopwatches
+ * (`CATEGORY_STOPWATCH`, or counting up), paused timers other than MetricStyle ones, and
+ * timers drawn only in a custom layout are not shown.
  */
 object TimerDetection {
     /** Clock apps whose ongoing countdown notifications are taken as timers. */
@@ -85,16 +105,39 @@ object TimerDetection {
      * countdowns in one notification, the earliest end wins.
      */
     fun endsAt(n: TimerNotification, nowMillis: Long, elapsedRealtimeMillis: Long): Long? {
-        if (!mayBeTimer(n.packageName, n.category)) return null
-        if (n.category == Notification.CATEGORY_STOPWATCH) return null
-        if (!n.ongoing || n.groupSummary) return null
+        if (!couldBeTimer(n)) return null
         val fromMetrics = n.metrics
-            .filter { it.countsDown && it.zeroElapsedRealtime > elapsedRealtimeMillis }
-            .minOfOrNull { nowMillis + (it.zeroElapsedRealtime - elapsedRealtimeMillis) }
+            .mapNotNull { m -> m.zeroElapsedRealtime?.takeIf { m.countsDown && it > elapsedRealtimeMillis } }
+            .minOfOrNull { nowMillis + (it - elapsedRealtimeMillis) }
         val fromChronometer = n.whenMillis
             .takeIf { n.showsChronometer && n.chronometerCountsDown && it > nowMillis }
         return listOfNotNull(fromMetrics, fromChronometer).minOrNull()
     }
+
+    /**
+     * The time left on the paused timer in [n] (millis), or null if it has none. With several
+     * paused countdowns in one notification, the least time left wins.
+     */
+    fun pausedLeft(n: TimerNotification): Long? {
+        if (!couldBeTimer(n)) return null
+        return n.metrics
+            .mapNotNull { m -> m.pausedMillis?.takeIf { m.countsDown && m.zeroElapsedRealtime == null && it > 0 } }
+            .minOrNull()
+    }
+
+    /**
+     * [n]'s timer: running if it has a running countdown (which outranks a paused one in the
+     * same notification), else paused, else null.
+     */
+    fun state(n: TimerNotification, nowMillis: Long, elapsedRealtimeMillis: Long): TimerState? =
+        endsAt(n, nowMillis, elapsedRealtimeMillis)?.let { TimerState.Running(it) }
+            ?: pausedLeft(n)?.let { TimerState.Paused(it) }
+
+    /** The rules running and paused timers share: where it comes from, ongoing, no summary. */
+    private fun couldBeTimer(n: TimerNotification): Boolean =
+        mayBeTimer(n.packageName, n.category) &&
+            n.category != Notification.CATEGORY_STOPWATCH &&
+            n.ongoing && !n.groupSummary
 
     /**
      * How close (either way) a countdown's end may be to the next alarm and still be taken for
@@ -112,6 +155,21 @@ object TimerDetection {
             val end = endsAt(t)
             end > nowMillis && (nextAlarmAtMillis == null || kotlin.math.abs(end - nextAlarmAtMillis) > ALARM_MATCH_MS)
         }.minByOrNull(endsAt)
+
+    /**
+     * The timer to show among running and paused ones. A running timer outranks a paused one
+     * (it's the one about to go off): the running one that goes off first, as [pick] picks it;
+     * failing that, the paused one with the least time left.
+     */
+    fun <T> pickAny(timers: Iterable<T>, nowMillis: Long, nextAlarmAtMillis: Long? = null, state: (T) -> TimerState): T? {
+        val running = timers.mapNotNull { t -> (state(t) as? TimerState.Running)?.let { t to it.endsAtMillis } }
+        pick(running, nowMillis, nextAlarmAtMillis) { it.second }?.let { return it.first }
+        return timers
+            .mapNotNull { t -> (state(t) as? TimerState.Paused)?.let { t to it.leftMillis } }
+            .filter { it.second > 0 }
+            .minByOrNull { it.second }
+            ?.first
+    }
 }
 
 /** A countdown split for display: "4:32" or "1:02:03". */
@@ -125,6 +183,9 @@ data class Countdown(val hours: Int, val minutes: Int, val seconds: Int) {
             val total = ((endMillis - nowMillis).coerceAtLeast(0) + 999) / 1000
             return Countdown((total / 3600).toInt(), (total / 60 % 60).toInt(), (total % 60).toInt())
         }
+
+        /** [leftMillis] left on a paused timer, rounded up to the second as [until] does. */
+        fun of(leftMillis: Long): Countdown = until(leftMillis, 0L)
     }
 }
 
@@ -185,7 +246,8 @@ object NowPlayingSelection {
  * weather, alarm and Do Not Disturb chips. Priority, highest first:
  *
  * 1. an event happening now or within the hour ("Standup in 15 min"): the most time-critical;
- * 2. a running timer: short-lived and something you just started, so what you're watching;
+ * 2. a timer, running or paused: short-lived and something you just started, so what you're
+ *    watching;
  * 3. rain or snow starting or stopping within 2 hours ([RainSoonRule]): news you don't have
  *    yet that's gone once it happens, so above anything further off (and back once a timer
  *    ends);
