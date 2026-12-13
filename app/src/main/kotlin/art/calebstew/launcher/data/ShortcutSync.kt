@@ -101,6 +101,15 @@ fun idsToPin(pinnedNow: Set<String>?, placed: Set<String>, ids: Set<String>): Se
     pinnedNow.orEmpty() + placed + ids
 
 /**
+ * The ids to pin for an app when [ids], pinned for something that then wasn't placed after
+ * all (an undo that was refused, #164), are unpinned again: as [idsToPin], what is pinned
+ * now ([pinnedNow], null if unknown) and the app's shortcuts on the workspace ([placed]),
+ * less [ids] unless one of them is still placed.
+ */
+fun idsAfterUnpin(pinnedNow: Set<String>?, placed: Set<String>, ids: Set<String>): Set<String> =
+    idsToPin(pinnedNow?.minus(ids), placed, emptySet())
+
+/**
  * The ids to pin for each owner of [keys] (shortcuts of a layout taken in from another
  * install, restored or imported, which this install never pinned), as [idsToPin]: what the
  * system reports pinned by Hearth for the owner ([pinnedNow], null if unknown), the owner's
