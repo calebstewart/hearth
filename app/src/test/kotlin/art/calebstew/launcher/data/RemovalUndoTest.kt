@@ -141,6 +141,42 @@ class RemovalUndoTest {
         assertNull(layout.removalAt(home(1, 1)))
     }
 
+    // Undo with shortcuts that can't be pinned again (#164)
+
+    private fun shortcut(id: String) = StoredItem.Shortcut("com.example.s", id, 0)
+
+    @Test
+    fun `a shortcut that can't be pinned again isn't put back`() {
+        val s = shortcut("s")
+        val layout = ws(home(0, 0) to s, home(1, 0) to folder(3, a, s))
+        assertNull(layout.removalAt(home(0, 0))!!.without(setOf(s), rules))
+        // Nor one taken out of a folder.
+        assertNull(layout.removalFromFolder(ItemOrigin.InFolder(home(1, 0), 1), s, rules)!!.without(setOf(s), rules))
+        // Nothing dropped: as it was.
+        val removal = layout.removalAt(home(0, 0))!!
+        assertTrue(removal.without(emptySet(), rules) === removal)
+        assertTrue(removal.without(setOf(a), rules) === removal)
+    }
+
+    @Test
+    fun `a folder comes back without the shortcuts that can't be pinned again`() {
+        val s = shortcut("s")
+        val t = shortcut("t")
+        val layout = ws(home(1, 0) to folder(4, a, s, b, name = "Mixed"), home(0, 0) to c)
+        val after = layout.remove(home(1, 0)).tidy()
+        val kept = layout.removalAt(home(1, 0))!!.without(setOf(s), rules)!!
+        assertEquals(listOf(a, b), kept.restoredKeys(rules))
+        assertEquals(mapOf(home(1, 0) to folder(4, a, b, name = "Mixed"), home(0, 0) to c), after.restoreRemoval(kept, size, rules)!!.tidy().layout())
+
+        // One item left: the folder turns back into it.
+        val pair = ws(home(1, 0) to folder(5, a, s))
+        val one = pair.removalAt(home(1, 0))!!.without(setOf(s), rules)!!
+        assertEquals(mapOf(home(1, 0) to a), pair.remove(home(1, 0)).tidy().restoreRemoval(one, size, rules)!!.tidy().layout())
+
+        // None left: not put back.
+        assertNull(ws(home(1, 0) to folder(6, s, t)).removalAt(home(1, 0))!!.without(setOf(s, t), rules))
+    }
+
     // Add to home screen: the page last shown
 
     @Test

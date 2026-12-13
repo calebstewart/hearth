@@ -65,6 +65,7 @@ import art.calebstew.launcher.data.removalAt
 import art.calebstew.launcher.data.removalFromFolder
 import art.calebstew.launcher.data.restoreRemoval
 import art.calebstew.launcher.data.restoredKeys
+import art.calebstew.launcher.data.without
 import art.calebstew.launcher.data.ProfileKind
 import art.calebstew.launcher.data.HiddenApp
 import art.calebstew.launcher.data.PillApp
@@ -810,25 +811,31 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Put back what [offer] removed, where it was ([restoreRemoval]); pinned shortcuts are
-     * pinned again. Refused (false) if [offer] isn't the current one any more, or it can't
-     * be put back (that would put a second copy in the dock, a shortcut can't be pinned
-     * again, ...).
-     *
-     * @return the home page it went back to (to show), -1 for the dock, or null if refused.
+     * pinned again. A shortcut that can't be pinned again stays out: a folder comes back
+     * without it ([Removal.without], #164). Refused (null) if [offer] isn't the current one
+     * any more, or nothing of it can be put back (that would put a second copy in the dock,
+     * its only shortcut can't be pinned again, ...); shortcuts pinned again for a refused
+     * undo are unpinned again.
      */
-    fun undoRemoval(offer: RemovalUndo): Int? {
+    fun undoRemoval(offer: RemovalUndo): UndoneRemoval? {
         if (_undo.value?.id != offer.id) return null
         _undo.value = null
         val removal = offer.removal
         val keys = removal.restoredKeys(prefs.folders)
         if (keys.any { it is WorkspaceItem.Resolved && !mayPlace(it.user) }) return null
         var page: Int? = null
+        val repinned = ArrayList<ShortcutKey>()
+        var dropped = false
         val ok = prefs.updateWorkspace { ws ->
-            val out = ws.restoreRemoval(removal, grid.value, prefs.folders)
+            // Unpinned as they left: pinned again, now they have somewhere to go. Those that
+            // can't be (the app no longer has them, ...) are left out.
+            val failed = HashSet<WorkspaceItem>()
+            keys.filterIsInstance<WorkspaceItem.Shortcut>().forEach { if (pinned.pin(it.key)) repinned += it.key else failed += it }
+            val kept = removal.without(failed, prefs.folders) ?: return@updateWorkspace null
+            val out = ws.restoreRemoval(kept, grid.value, prefs.folders)
                 ?.takeUnless { ws.addsDockDuplicate(it, prefs.folders) }
                 ?: return@updateWorkspace null
-            // Unpinned as they left: pinned again, now they have somewhere to go.
-            if (!keys.filterIsInstance<WorkspaceItem.Shortcut>().all { pinned.pin(it.key) }) return@updateWorkspace null
+            dropped = failed.isNotEmpty()
             // A placed item goes back at the end of the list; an item from a folder, into it.
             val folderId = (removal.placed.key as? WorkspaceItem.Folder)?.id
             val pos = if (removal.index == null) {
@@ -839,7 +846,17 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             page = pos?.let { if (it.container == Container.Home) out.pageAfterRemovingEmpty(it.page) else -1 }
             out
         }
-        return if (ok) page ?: -1 else null
+        if (!ok) {
+            // Refused after all: what was pinned for it is unpinned, unless placed meanwhile.
+            // If what is placed can't be read, they stay pinned: unpinning one still placed
+            // (another copy) would get it dropped from the workspace as gone.
+            if (repinned.isNotEmpty()) {
+                runCatching { prefs.placedShortcuts(prefs.workspace.value).toSet() }
+                    .onSuccess { stillPlaced -> pinned.unpin(repinned, stillPlaced) }
+            }
+            return null
+        }
+        return UndoneRemoval(page ?: -1, someShortcutsDropped = dropped)
     }
 
     /** The snackbar for [offer] went away without *Undo*: it can't be undone any more. */
@@ -1412,3 +1429,11 @@ data class ShortcutUnavailable(val appMessage: String?)
 
 /** A *Remove* that can still be undone ([LauncherViewModel.undo]); [id] tells one from the next. */
 class RemovalUndo internal constructor(val id: Long, internal val removal: Removal<WorkspaceItem>)
+
+/**
+ * A *Remove* undone ([LauncherViewModel.undoRemoval]).
+ *
+ * @param page the home page it went back to (to show), or -1 for the dock.
+ * @param someShortcutsDropped whether shortcuts that couldn't be pinned again were left out (#164).
+ */
+data class UndoneRemoval(val page: Int, val someShortcutsDropped: Boolean = false)

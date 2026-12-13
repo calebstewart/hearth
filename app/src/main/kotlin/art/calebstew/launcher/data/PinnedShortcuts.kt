@@ -224,6 +224,28 @@ class PinnedShortcuts(context: Context, private val scope: CoroutineScope) {
     }.getOrDefault(false)
 
     /**
+     * Undo [pin] for [keys], pinned for something that then wasn't placed after all (an undo
+     * that was refused, #164). Those not on the workspace ([stillPlaced]) stop counting as
+     * placed, and their apps' pins are set again without them ([idsAfterUnpin]), under the
+     * lock [pin] holds, as [keepPinned] does. Called on the main thread, as [pin] is.
+     * Failures are logged and ignored: the shortcut then stays pinned in the system.
+     */
+    fun unpin(keys: Collection<ShortcutKey>, stillPlaced: Set<ShortcutKey>) {
+        val dropped = keys.filterTo(HashSet()) { it !in stillPlaced }
+        if (dropped.isEmpty()) return
+        placed = placed - dropped
+        scope.launch(dispatcher) {
+            synchronized(pinLock) {
+                dropped.groupBy { PackageUser(it.packageName, it.user) }.forEach { (owner, ownerKeys) ->
+                    val ids = idsAfterUnpin(pinnedIds(owner), idsOf(owner), ownerKeys.mapTo(HashSet()) { it.id })
+                    runCatching { launcherApps.pinShortcuts(owner.packageName, ids.toList(), owner.user) }
+                        .onFailure { Log.i(TAG, "can't unpin shortcuts of ${owner.packageName}: ${it.message}") }
+                }
+            }
+        }
+    }
+
+    /**
      * Unpin [owner]'s shortcuts that are no longer on the workspace. The ids kept are read
      * when this runs, so a shortcut pinned ([pin]) since it was asked for stays pinned.
      * Failures are logged and ignored: the shortcut then simply stays pinned in the system.
