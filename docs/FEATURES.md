@@ -43,8 +43,9 @@ column, and a search pill.
 - **Undo**: after removing something from home, the dock or a folder, an *Item removed*
   snackbar offers *Undo* for a few seconds. It puts the item back where it was (a folder whole
   with its name, an item back in its folder, pinned shortcuts pinned again), or in the nearest
-  free cell if the spot has been taken. Widgets can't be undone. Opening the drawer or leaving
-  home ends the offer.
+  free cell if the spot has been taken. If a shortcut can't be pinned again, a folder comes back
+  without it and Hearth says so; if nothing can be put back, the undo is refused. Widgets can't
+  be undone. Opening the drawer or leaving home ends the offer.
 - **App menu**: long-press an app for its shortcuts, *Add to home screen*, *Pin to dock*,
   *Remove*, *Widgets* (if the app has any), *Don't suggest app*, *App info* and *Uninstall*.
   *Add to home screen* uses the first free cell of the page you last looked at (or the first
