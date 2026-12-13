@@ -369,9 +369,18 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     private var lastRefresh = 0L
 
-    /** Whether the drawer is showing, and a ranking waiting for it to close ([onDrawerOpening]). Main thread only. */
+    /**
+     * Whether the drawer is showing, and a ranking waiting for it to close ([onDrawerOpening]).
+     * Refreshes are numbered as they start: [openingRefresh] is the one whose result may still
+     * apply while the drawer is open (the one opening started, or one already running then),
+     * and [appliedRefresh] the newest applied or held, so a slower, older one can't replace it.
+     * Main thread only.
+     */
     private var drawerOpen = false
     private var heldRanking: List<String>? = null
+    private var refreshCount = 0L
+    private var openingRefresh = 0L
+    private var appliedRefresh = 0L
 
     /**
      * Bring the layout up to date with the latest app list: entries whose activity changed
@@ -999,7 +1008,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun onDrawerOpening() {
         drawerOpen = true
-        refreshSuggestions(force = false, opening = true)
+        // If this one is throttled, a refresh still running (say from home showing, or the
+        // app list loading at startup) is the drawer's: otherwise its result would be held and
+        // the row could stay empty, or stale, until the drawer closes.
+        refreshSuggestions(force = false)
+        openingRefresh = refreshCount
         viewModelScope.launch(Dispatchers.IO) { developerOptions.value = actions.developerOptionsOn() }
     }
 
@@ -1142,10 +1155,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         return if (serial >= 0) HiddenApp(app.packageName, serial) else null
     }
 
-    private fun refreshSuggestions(force: Boolean, opening: Boolean = false) {
+    private fun refreshSuggestions(force: Boolean) {
         val now = SystemClock.elapsedRealtime()
         if (!force && now - lastRefresh < REFRESH_THROTTLE_MS) return
         lastRefresh = now
+        val id = ++refreshCount
         viewModelScope.launch(guard) {
             val ranked = withContext(Dispatchers.Default) {
                 // As stored, not the resolved set, which may not have caught up with a hide yet.
@@ -1164,7 +1178,10 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             // Back on the main thread. While the drawer is open only the refresh it started
             // applies; others wait until it closes. (Hiding an app or *Don't suggest* still
             // take it out at once: those are filtered after the ranking.)
-            if (drawerOpen && !opening) {
+            // An older refresh finishing after a newer one doesn't replace its ranking.
+            if (id < appliedRefresh) return@launch
+            appliedRefresh = id
+            if (drawerOpen && id != openingRefresh) {
                 heldRanking = ranked
             } else {
                 ranking.value = ranked
