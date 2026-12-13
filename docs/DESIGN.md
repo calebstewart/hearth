@@ -99,7 +99,7 @@ before the web, as on Pixel.
   message and call buttons only open the messaging app or dialer; Hearth never places a call.
   Without contacts access the setting turns itself off (when home or settings next shows), so
   granting access later never turns it back on by itself. Contact results don't hold back web
-  suggestions.
+  suggestions: with those on, the query is still sent to Google.
 - **Settings screens** (from 2 letters, up to 3): Pixel searches the Settings app's own index,
   which needs a system permission, so Hearth has its own list of screens apps may open
   (`system/SettingsScreens.kt`): Wi-Fi, Bluetooth, mobile network, network & internet, data
@@ -215,9 +215,9 @@ From [Open-Meteo](https://open-meteo.com) over HTTPS (`data/glance/Weather.kt`,
 - **City search**: `geocoding-api.open-meteo.com/v1/search` with the typed name and language
   (up to 8 results).
 - **Forecast**: `api.open-meteo.com/v1/forecast` with latitude and longitude to two decimals,
-  asking for current temperature, weather code and day/night; 24 hours of hourly temperature,
-  code and precipitation probability; 7 days of daily code, high, low and precipitation
-  probability; and 4 hours of 15-minute precipitation and snowfall (`minutely_15`), with
+  asking for current temperature, weather code and day/night; hourly temperature, code,
+  day/night and precipitation probability (the next 24 hours are kept); 7 days of daily
+  code, high, low and precipitation probability; and 4 hours of 15-minute precipitation and snowfall (`minutely_15`), with
   `timezone=auto`. One request feeds the current reading, the forecast sheet, *Rain soon* and
   *Tomorrow's forecast*, so opening the sheet makes no request.
 - **Cadence**: the reading is cached and refreshed after 30 minutes (15 while rain may start or
@@ -322,6 +322,7 @@ the system's.
 **Rotation**: on large screens (smallest width 600 dp and up) home always follows auto-rotate.
 In landscape the grid takes the full height (icons shrink, and lose labels if there's no room),
 and home, the drawer and the pill keep clear of a side navigation bar or camera cutout.
+Settings and the pin-confirmation sheet rotate freely either way.
 
 ## Adding new apps
 
@@ -409,8 +410,8 @@ new phone.
 A **start-up crash** is an uncaught exception on any thread within 60 s of home starting in the
 same process. Crashes in a process where home never started (the pin-shortcut sheet or the
 notification service running alone) don't count, since they don't leave the phone without a
-home screen. Three in a row send the next start to safe mode, which loads none of home (no
-layout, widgets, At a Glance or notification dots).
+home screen. Three since the last start that got through its 60 s send the next start to
+safe mode, which loads none of home (no layout, widgets, At a Glance or notification dots).
 
 - A normal start that survives 60 s clears the count and leaves safe mode; installing or
   updating Hearth clears it too.

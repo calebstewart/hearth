@@ -25,8 +25,8 @@ column, and a search pill.
   taps on empty space and icon drops reach a live wallpaper, so interactive ones can react.
 - **Gestures**: swipe up anywhere for the app drawer; swipe down to pull the notification
   shade (*Swipe down for notifications*, on by default).
-- **Returning home** from an app (or turning the screen on), home grows and fades in, as on
-  Pixel. It's skipped with system animations off.
+- **Returning home** from an app (or turning the screen on), home grows and fades in, as
+  Launcher3 does without Quickstep. It's skipped with system animations off.
 - **Moving things**: long-press any icon (on home, in the dock, the drawer or a suggestion) and
   drag it to a home cell or dock slot. Hold it at the left or right edge to turn the page; at
   the last page's edge that makes a new page.
@@ -34,7 +34,8 @@ column, and a search pill.
   middle, which makes a folder) and, after a moment, the items in the way slide aside to the
   nearest free cells; let go and it lands where you dropped it. Moving away puts them back. If
   they can't fit, two same-size items swap, otherwise the dropped item goes to the nearest free
-  area. In the dock, dropping on an occupied slot swaps. Widgets never go in the dock.
+  area. In the dock, dropping on an occupied slot swaps; an app already in the dock (or a dock
+  folder) isn't pinned there twice. Widgets never go in the dock.
 - **Drop targets** appear at the top while dragging: *Remove* (or *Cancel* for something new
   from the drawer, a suggestion or a menu), and for apps *App info* and *Uninstall* (unless
   it's a system app or a work admin forbids it). Shortcuts, widgets and folders only get
@@ -52,8 +53,8 @@ column, and a search pill.
 - **Pinned shortcuts from other apps** (Chrome's *Add to home screen*, a contact's *Add to
   home*): Hearth shows a confirmation sheet and adds the shortcut to the first free cell, or
   touch and hold it in the sheet and drag it to any cell, page, dock slot or folder. Long-press
-  a shortcut for *Remove*. A shortcut its app disables turns grey (tap for the app's reason);
-  one its app deletes disappears. Only the default home app gets these requests.
+  a shortcut for *Remove*, which also unpins it. A shortcut its app disables turns grey (tap
+  for the app's reason); one its app deletes disappears. Only the default home app gets these requests.
 - **Shortcut badges**: shortcuts carry their app's icon as a small badge in the corner, as on
   Pixel.
 - **New apps** get an icon on home (*Add app icons to home screen*, on by default): a newly
@@ -68,7 +69,8 @@ column, and a search pill.
   by default). On large screens it always follows auto-rotate. In landscape, At a Glance and the
   dock move to the left.
 - **Haptics** for drops, drag targets, folders forming, items moving aside, the drawer opening
-  point and page changes. They follow the system's *Touch feedback* setting.
+  point, page changes and swiping away a notification in a menu. They follow the system's
+  *Touch feedback* setting.
 - **Screen readers**: icons' menu entries are accessibility actions. Apps and shortcuts on a
   page also have *Move to page N* and *Move to new page*; page dots read "Page N of M".
 
@@ -206,8 +208,8 @@ Icons settings:
 - **Themed icons** (off by default): monochrome icons in your wallpaper colours.
 - **Icon shape**: System (the default), Circle, Squircle or Rounded square. Older non-adaptive
   icons sit on a matching shape.
-- **Icon size**: Small, Medium (the default), Large or Extra large, for home, dock, drawer and
-  folders. It's the most an icon grows to; small cells still shrink icons.
+- **Icon size**: Small (48 dp), Medium (56 dp, the default), Large (64 dp) or Extra large
+  (72 dp), for home, dock, drawer and folders. It's the most an icon grows to; small cells still shrink icons.
 - **App names on home screen** (on by default): turn off for unlabelled home icons. The drawer
   and folders keep their names, and screen readers still read them.
 

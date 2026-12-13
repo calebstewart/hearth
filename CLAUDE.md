@@ -49,8 +49,8 @@ targetSdk 37). Read [docs/DESIGN.md](docs/DESIGN.md) before changing a feature's
 
 - Branch from an up-to-date `origin/main`. PRs are squash-merged only; `main` requires linear
   history and signed commits.
-- End commit messages with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
-- End PR bodies with `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+- End commit messages and PR bodies with the attribution lines Claude Code gives you
+  (`Co-Authored-By: …` and `🤖 Generated with [Claude Code](…)`).
 - Never push tags or create releases without the owner's approval (a tag publishes a release).
 
 ## Docs
