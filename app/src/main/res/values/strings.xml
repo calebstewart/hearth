@@ -22,12 +22,24 @@
     <string name="customise_glance">Customise At a Glance</string>
     <!-- Accessibility action for long-pressing At a Glance: opens the home menu. -->
     <string name="home_options">Home options</string>
+    <!-- Home's page dots, for screen readers (also said when the page changes). -->
+    <string name="home_page">Page %1$d of %2$d</string>
+    <!-- Snackbar after removing something from home, the dock or a folder. -->
+    <string name="item_removed">Item removed</string>
+    <!-- The snackbar's action: puts the removed item back. -->
+    <string name="undo">Undo</string>
+    <string name="undo_failed">Couldn\'t put it back</string>
+    <!-- Accessibility actions on a home icon, instead of dragging it to another page. -->
+    <string name="move_to_page">Move to page %1$d</string>
+    <string name="move_to_new_page">Move to new page</string>
 
     <!-- Long-press menus on icons -->
     <string name="add_to_home_screen">Add to home screen</string>
     <string name="pin_to_dock">Pin to dock</string>
     <string name="remove_from_dock">Remove from dock</string>
     <string name="dont_suggest_app">Don\'t suggest app</string>
+    <!-- Drawer long-press menu of an app taken out of suggestions: lets it be suggested again. -->
+    <string name="suggest_app_again">Suggest app again</string>
     <!-- Drawer long-press menu: takes the app out of the app drawer's list (not off home). -->
     <string name="hide_app">Hide app</string>
     <!-- Long-press menu of a hidden app found by search: puts it back in the app drawer's list. -->

@@ -143,6 +143,9 @@ class DragController(grid: GridSize, private val onDrop: (DragSession, DropTarge
     /** The home page currently shown; drops on the home grid land on it. */
     var homePage: () -> Int = { 0 }
 
+    /** Shows home page [page] once the layout has it (after a *Move to page* action, say). */
+    var showPage: (Int) -> Unit = {}
+
     /** Width of the page-turn zone inside each side of the home grid. */
     var edgeWidthPx = 0f
 

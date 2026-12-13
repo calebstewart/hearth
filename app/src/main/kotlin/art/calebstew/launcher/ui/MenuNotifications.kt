@@ -127,6 +127,7 @@ private fun SwipeableNotification(
 ) {
     val scope = rememberCoroutineScope()
     val state = rememberSwipeToDismissBoxState()
+    val haptics = rememberLauncherHaptics()
     // Only what the user could clear in the shade, and only while the listener is there to
     // clear it.
     val clearable = n.clearable && NotificationDotsService.canCancel
@@ -137,6 +138,7 @@ private fun SwipeableNotification(
         gesturesEnabled = clearable,
         onDismiss = { value ->
             if (value != SwipeToDismissBoxValue.Settled && NotificationDotsService.cancel(n.key)) {
+                haptics.perform(HapticEvent.SwipeDismiss)
                 onDismissed()
             } else {
                 scope.launch { state.reset() }

@@ -202,6 +202,33 @@ data class Workspace<K>(val items: List<PlacedItem<K>> = emptyList()) {
         return pos?.let { Workspace(items + PlacedItem(key, it, fit)) }
     }
 
+    /**
+     * Add [key] to home, on page [page] if it has room (its first free area, in reading
+     * order), otherwise as [add] does: the first free area from the first page on, a new page
+     * if none has room. For *Add to home screen*, which puts the app on the page last shown
+     * (#128). A [page] that doesn't exist (yet) isn't preferred. Null only if [span] can't fit.
+     */
+    fun addOnPage(key: K, page: Int, size: GridSize, span: Span = Span.ONE): Workspace<K>? {
+        val onPage = page.takeIf { it in 0 until pageCount }
+            ?.let { p -> size.positions(Container.Home, p).firstOrNull { isFree(it, span, size) } }
+        return onPage?.let { Workspace(items + PlacedItem(key, it, span)) } ?: add(key, Container.Home, size, span)
+    }
+
+    /**
+     * Move the home item whose top-left is [from] to home page [page]: to its first free
+     * area there (reading order), or with [page] one past the last, to the top-left of a new
+     * page. For the *Move to page* accessibility actions (#128), instead of dragging it to the
+     * edge. Null if there's no home item at [from], [page] is its own page or doesn't exist,
+     * or the item doesn't fit there.
+     */
+    fun moveToPage(from: ItemPos, page: Int, size: GridSize): Workspace<K>? {
+        if (from.container != Container.Home || page == from.page || page !in 0..pageCount) return null
+        val item = items.firstOrNull { it.pos == from } ?: return null
+        val span = item.span
+        val to = size.positions(Container.Home, page).firstOrNull { isFree(it, span, size) } ?: return null
+        return Workspace(items.map { if (it === item) it.copy(pos = to) else it })
+    }
+
     /** Where [add] would put a [span] item, or null if it can't fit. */
     fun firstFree(container: Container, size: GridSize, span: Span = Span.ONE, fromPage: Int = 0): ItemPos? {
         val candidates = when (container) {
